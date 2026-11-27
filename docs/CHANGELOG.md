@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added the Super Productivity heatmap. Each day shows tracked minutes and distinct tracked tasks from local desktop backups.
+- Added customizable **Heatmap order** in **Settings → Display** (`heatmap-order` reorderable list with ↑ / ↓ controls and **Reset heatmap order**), updating grid arrangement, consolidated statistics, and filter menu order live.
+
 ## 1.1.0 · 2026-11-26
 
 - Converted the Cinnamon desklet UI, settings schema, CLI/service messages, and documentation to English, with automatic SQLite schema v3 migration (`english_migration.py`) for status notes and Lifeprint-generated titles persisted by 1.0.x.

@@ -4,11 +4,11 @@
 function example(year, today) {
     const sources = {}, dayMs = 86400000;
     const start = Date.UTC(year, 0, 1), end = Math.min(Date.UTC(year + 1, 0, 1) - dayMs, Date.parse(today));
-    const core = ['chess','anki','github','journal','readest'];
+    const core = ['chess','anki','github','journal','readest','super_productivity'];
     [...core,'local_git','combined'].forEach((src, index) => {
         const days = {};
         let current = 0, longest = 0, total = 0, active = 0, best = null, lastRun = 0, week = 0, month = 0;
-        const scale = [2,19,3,112,12,1][index];
+        const scale = [2,19,3,112,12,15,1][index];
         const endDate = new Date(end);
         const weekStart = end - ((endDate.getUTCDay() + 6) % 7) * dayMs;
         for (let t = start, i = 0; t <= end; t += dayMs, i++) {
@@ -31,6 +31,10 @@ function example(year, today) {
             current: current || (endDate.toISOString().startsWith(today) ? lastRun : 0),
             average:active ? Math.round(total / active * 10) / 10 : 0,
             cuts:src === 'combined' ? [1,2,3] : src === 'journal' ? [99,299,699] : [2 * scale, 4 * scale, 6 * scale]}}};
+        if (src === 'super_productivity') {
+            sources[src].task_counts = Object.fromEntries(
+                Object.entries(days).map(([day, minutes]) => [day, Math.ceil(minutes / 30)]));
+        }
     });
     return sources;
 }

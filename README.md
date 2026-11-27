@@ -5,7 +5,7 @@
 <h1 align="center">Lifeprint</h1>
 
 <p align="center">
-  A minimalist annual activity heatmap desklet for <strong>Linux Mint &amp; Cinnamon</strong> — uniting <strong>Chess.com / Lichess</strong>, <strong>Anki</strong>, <strong>GitHub &amp; Local Git</strong>, <strong>Obsidian Journal</strong>, and <strong>Readest</strong> right on your desktop.
+  A minimalist annual activity heatmap desklet for <strong>Linux Mint &amp; Cinnamon</strong> — uniting <strong>Chess.com / Lichess</strong>, <strong>Anki</strong>, <strong>GitHub &amp; Local Git</strong>, <strong>Obsidian Journal</strong>, <strong>Readest</strong>, and <strong>Super Productivity</strong> right on your desktop.
 </p>
 
 <p align="center">
@@ -31,8 +31,8 @@ See your daily consistency at a glance across your games, flashcards, code, writ
 
 ## What you can do
 
-- **Track five core habits (plus Local Git & Combined).** View dedicated annual calendars for **Chess** (Chess.com or Lichess), **Anki** (AnkiConnect), **GitHub** (`gh` GraphQL), **Journal** (Obsidian Journal Insights daily notes), **Readest** (local SQLite reading telemetry), optional **Local Git** repositories, and a **Combined** multi-habit consistency calendar.
-- **Flexible grid layout & direct desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid. Drag the right edge, bottom edge, or bottom-right corner directly on your desktop to resize smoothly at 60 fps, double-click any edge to reset to automatic sizing, or click **Fit to screen** to match your monitor's usable workarea.
+- **Track six core habits (plus Local Git & Combined).** View dedicated annual calendars for **Chess** (Chess.com or Lichess), **Anki** (AnkiConnect), **GitHub** (`gh` GraphQL), **Journal** (Obsidian Journal Insights daily notes), **Readest** (local SQLite reading telemetry), **Super Productivity** (tracked minutes and tasks), optional **Local Git** repositories, and a **Combined** multi-habit consistency calendar.
+- **Flexible grid layout, custom heatmap order & direct desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid, and reorder heatmaps in any sequence under **Display → Heatmap order**. Drag the right edge, bottom edge, or bottom-right corner directly on your desktop to resize smoothly at 60 fps, double-click any edge to reset to automatic sizing, or click **Fit to screen** to match your monitor's usable workarea.
 - **Consolidated yearly statistics.** Click the minimalist bar-chart button next to Sync (`↻`) to toggle an aligned overview table with totals, active days, current and longest streaks, daily averages, and monthly totals across all visible sources.
 - **Explore any day in detail.** Hover over a square for instant counts or click any day to inspect recorded games, review decks, repository commits, daily note word counts, and book reading durations — with direct clickable links for Chess.com, Lichess, and GitHub.
 - **Offline-first & instant rendering.** Synced history persists locally in `~/.local/share/lifeprint/lifeprint.sqlite3`. Closing Anki or disconnecting from Wi-Fi never blanks your heatmaps; when Anki opens again, new reviews sync incrementally within 60 seconds.
@@ -63,7 +63,7 @@ See your daily consistency at a glance across your games, flashcards, code, writ
 <summary><strong>View interactive Day Detail panel</strong></summary>
 <br />
 
-![Expanded Day Detail panel showing recorded activity across all five sources](docs/images/day-detail.png)
+![Expanded Day Detail panel showing recorded activity across five sources](docs/images/day-detail.png)
 
 </details>
 
@@ -108,6 +108,7 @@ Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess
 | **GitHub** | Sign in with GitHub CLI (`gh auth login --hostname github.com`). Leave username blank to use the active `gh` account | Commit contributions per repository and day |
 | **Obsidian Journal** | Enter the full path to an Obsidian vault with the **Journal Insights** plugin installed | Daily note word count in the configured Daily folder (default cuts `99, 299, 699`) |
 | **Readest** | Automatic on Linux (`~/.local/share/com.bilingify.readest/Readest/statistics.db`), or specify a custom `statistics.db` / folder path | Whole reading minutes (`>= 1` minute per active day) |
+| **Super Productivity** | Detects the desktop or Flatpak automatic backups folder. You can also select a backup folder or a full JSON export in **Sources** | Tracked minutes and distinct tasks with time logged that day. Hover or click a day to see both. |
 | **Local Git** *(optional)* | Add local repository folder paths (one per line) and author email, then enable **Local Git** under **Display** | Unique commits authored across local branches |
 
 Detailed adapter behavior and data semantics are documented in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
@@ -134,7 +135,7 @@ lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 
 | Command | Purpose |
 | --- | --- |
-| `python3 -m unittest discover -s tests -v` | Run all 58 Python backend, SQLite, migration, and adapter unit tests |
+| `python3 -m unittest discover -s tests -v` | Run the Python backend, SQLite, migration, and adapter tests |
 | `./scripts/test-native.sh` | Run all 8 native Cinnamon CJS + Cairo + St test groups (146,097 calendar days verified) |
 | `./scripts/check.sh` | Verify installed files, `systemd --user` health, and live Cinnamon desklet status |
 | `./scripts/package-release.sh` | Build `releases/lifeprint-vX.Y.Z.tar.gz`, `lifeprint@phu-desklet-vX.Y.Z.zip`, and `SHA256SUMS.txt` |

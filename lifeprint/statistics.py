@@ -2,7 +2,7 @@ import math
 from datetime import date, timedelta
 
 from .config import CORE, SOURCES, file_lock, get_zone, now, thresholds, write_json
-from .database import effective, local_day
+from .database import effective, local_day, productivity_days
 
 
 def intensity(count, cuts):
@@ -20,9 +20,11 @@ def auto_cuts(counts):
     return cuts
 
 
-def summarize(days, year, today):
+def summarize(days, year, today, active_days=None):
     end = min(date(year, 12, 31), today)
-    selected = {d: n for d, n in sorted(days.items()) if int(d[:4]) == year and d <= end.isoformat() and n > 0}
+    if active_days is None:
+        active_days = {d for d, count in days.items() if count > 0}
+    selected = {d: days[d] for d in sorted(active_days) if int(d[:4]) == year and d <= end.isoformat()}
     total = sum(selected.values())
     longest = run = 0
     previous = None
@@ -34,9 +36,9 @@ def summarize(days, year, today):
     current = 0
     if year <= today.year:
         anchor = end
-        if end == today and not days.get(anchor.isoformat()):
+        if end == today and anchor.isoformat() not in active_days:
             anchor -= timedelta(days=1)
-        while days.get(anchor.isoformat(), 0) > 0:
+        while anchor.isoformat() in active_days:
             current += 1
             anchor -= timedelta(days=1)
     week = (end - timedelta(days=end.weekday())).isoformat()
@@ -51,18 +53,27 @@ def snapshot(db, cfg, moment=None):
     zone = get_zone(cfg["timezone"])
     today = instant.astimezone(zone).date()
     sources = {}
+    active = {}
     for src in SOURCES:
         state = db.execute("""SELECT s.*, h.last_success FROM sync_state s
           LEFT JOIN source_config c USING(source) LEFT JOIN history h ON h.stream=c.stream
           WHERE s.source=?""", (src,)).fetchone()
-        sources[src] = {**(dict(state) if state else {"status": "cached", "last_success": None}),
-                        "days": effective(db, src)}
+        data = dict(state) if state else {"status": "cached", "last_success": None}
+        if src == "super_productivity":
+            totals = productivity_days(db)
+            data["days"] = {day: minutes for day, (minutes, _) in totals.items()}
+            data["task_counts"] = {day: tasks for day, (_, tasks) in totals.items()}
+            active[src] = {day for day, (minutes, tasks) in totals.items() if minutes or tasks}
+        else:
+            data["days"] = effective(db, src)
+            active[src] = {day for day, count in data["days"].items() if count > 0}
+        sources[src] = data
     combined = {}
     for src in CORE:
-        for day, count in sources[src]["days"].items():
-            if count > 0:
-                combined[day] = combined.get(day, 0) + 1
+        for day in sorted(active[src]):
+            combined[day] = combined.get(day, 0) + 1
     sources["combined"] = {"days": combined}
+    active["combined"] = combined.keys()
     years = {today.year, today.year - 1}
     for data in sources.values():
         years.update(int(d[:4]) for d in data["days"])
@@ -73,7 +84,7 @@ def snapshot(db, cfg, moment=None):
         manual = thresholds(cfg["thresholds-" + src]) if src != "combined" else [1, 2, 3]
         if src == "journal" and manual is None:
             manual = [99, 299, 699]
-        data["years"] = {str(y): {**summarize(days, y, activity_today),
+        data["years"] = {str(y): {**summarize(days, y, activity_today, active[src]),
                                   "cuts": manual or auto_cuts(n for d, n in days.items() if int(d[:4]) == y)}
                          for y in sorted(years)}
     return {"schema_version": 1, "generated_at": instant.isoformat(), "timezone": str(zone),
@@ -90,5 +101,5 @@ def publish(db, paths, cfg):
             db.rollback()
         write_json(paths.cache / "snapshot.json", obj)
         diagnostics = {s: {k: v for k, v in obj["sources"][s].items()
-                            if k not in ("days", "years")} for s in SOURCES}
+                            if k not in ("days", "task_counts", "years")} for s in SOURCES}
         write_json(paths.cache / "diagnostics.json", {"generated_at": obj["generated_at"], "sources": diagnostics})

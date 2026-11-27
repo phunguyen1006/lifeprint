@@ -8,13 +8,19 @@ from pathlib import Path
 
 from .adapters.common import name, sequence, web_link
 from .config import SOURCES, get_zone, now
-from .database import COLUMNS, Event, effective, integer, stamp, transaction, valid_day
+from .database import COLUMNS, Event, effective, integer, productivity_days, stamp, transaction, valid_day
 
 
 def source_name(value):
     if value not in SOURCES:
-        raise ValueError("Select chess, anki, github, journal, readest, or local_git.")
+        raise ValueError("Select one of " + ", ".join(SOURCES) + ".")
     return value
+
+
+def import_count(value):
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    return integer(value)
 
 
 def parse_file(path, selected):
@@ -59,10 +65,13 @@ def parse_file(path, selected):
         if selected and src != selected:
             raise ValueError("The file contains a different source.")
         day = valid_day(row["date"])
-        value = row["count"]
-        if isinstance(value, str) and value.isascii() and value.isdigit():
-            value = int(value)
-        ev = Event("day:" + day, day=day, count=integer(value), kind="summary", title="Imported daily total")
+        count = import_count(row["count"])
+        meta = {}
+        if src == "super_productivity" and row.get("task_count") not in (None, ""):
+            meta["task_count"] = import_count(row["task_count"])
+            if count and not meta["task_count"]:
+                raise ValueError("Tracked minutes must belong to at least one task.")
+        ev = Event("day:" + day, day=day, count=count, kind="summary", title="Imported daily total", meta=meta)
         if (src, ev.uid) in events and events[src, ev.uid] != ev:
             raise ValueError("The file lists two different totals for the same day.")
         events[src, ev.uid] = ev
@@ -105,15 +114,25 @@ def export_file(db, dest, fmt, source=None, year=None):
     selected = [source_name(source)] if source else SOURCES
     activities = []
     for src in selected:
-        for day, n in sorted(effective(db, src).items()):
+        if src == "super_productivity":
+            totals = productivity_days(db)
+        else:
+            totals = {day: (count, None) for day, count in effective(db, src).items()}
+        for day, (count, tasks) in sorted(totals.items()):
             if not year or int(day[:4]) == year:
-                activities.append({"source": src, "date": day, "count": n})
+                row = {"source": src, "date": day, "count": count}
+                if tasks is not None:
+                    row["task_count"] = tasks
+                activities.append(row)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=dest.parent,
                                      delete=False) as fh:
         tmp = Path(fh.name)
         try:
             if fmt == "csv":
-                writer = csv.DictWriter(fh, fieldnames=["source", "date", "count"])
+                fields = ["source", "date", "count"]
+                if any("task_count" in row for row in activities):
+                    fields.append("task_count")
+                writer = csv.DictWriter(fh, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(activities)
             else:

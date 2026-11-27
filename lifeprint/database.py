@@ -229,8 +229,22 @@ def effective(db, source):
     return counts
 
 
+def productivity_days(db, day=None):
+    """Get minutes and task counts from the same summary, preferring the selected live stream."""
+    sql = """SELECT local_date, activity_count, json_extract(metadata_json, '$.task_count')
+             FROM activity_events WHERE kind='summary' AND stream IN ('import:super_productivity',
+                 (SELECT stream FROM source_config WHERE source='super_productivity'))"""
+    if day is not None:
+        sql += " AND local_date=?"
+    sql += " ORDER BY stream='import:super_productivity' DESC"
+    return {date: (minutes, tasks) for date, minutes, tasks in db.execute(sql, () if day is None else (day,))}
+
+
 def detail(db, source, day, limit=24):
     valid_day(day)
+    if source == "super_productivity":
+        minutes, tasks = productivity_days(db, day).get(day, (0, 0))
+        return {"count": minutes, "task_count": tasks, "entries": 0, "events": []}
     scope = db.execute("SELECT stream FROM source_config WHERE source=?", (source,)).fetchone()
     for stream in (scope[0] if scope else "", "import:" + source):
         rows = db.execute("SELECT kind,count,entries FROM daily_counts WHERE stream=? AND date=? "

@@ -12,21 +12,23 @@ const Calendar = require('./calendar');
 const {Heatmap} = require('./heatmap');
 const {example} = require('./demo');
 
-const CORE = ['chess','anki','github','journal','readest'];
+const CORE = ['chess','anki','github','journal','readest','super_productivity'];
 const TRACKED = [...CORE,'local_git'];
 const SOURCES = [...TRACKED,'combined'];
-const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',local_git:'Local Git',combined:'Combined'};
-const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',local_git:'commit',combined:'active source'};
+const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',
+    super_productivity:'Super Productivity',local_git:'Local Git',combined:'Combined'};
+const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',
+    super_productivity:'minute',local_git:'commit',combined:'active source'};
 const STATUS = {pending:'Not synced',cached:'Cached',connected:'Synced',disconnected:'Offline',
     needs_configuration:'Setup needed',authentication_required:'Sign-in needed',rate_limited:'Rate limited',
     syncing:'Syncing…',error:'Sync failed',demo:'Demo'};
 const CHESS_KEYS = ['chess-provider','chesscom-user','lichess-user'];
 const SOURCE_KEYS = [...CHESS_KEYS,'anki-port','anki-decks','anki-rollover',
-    'anki-all-types','github-user','journal-vault','readest-path','local-repos','local-email','timezone'];
+    'anki-all-types','github-user','journal-vault','readest-path','super-productivity-path','local-repos','local-email','timezone'];
 const TIMING = ['auto-sync',...TRACKED.map(s => 'interval-' + s),'retry-max'];
 const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
-const VISUAL = ['grid-columns','grid-rows','fit-screen','custom-width','custom-height','show-headings','show-stats',
+const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','custom-width','custom-height','show-headings','show-stats',
     'display-year','default-view','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
     'tooltips','tooltip-detail','animations','click-behavior','demo',
     ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
@@ -38,6 +40,16 @@ const dateFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',
 const prettyDate = day => dateFormat.format(new Date(day + 'T00:00:00Z'));
 const amount = n => numberFormat.format(n);
 const quantity = (n,unit) => amount(n) + ' ' + unit + (n === 1 ? '' : 's');
+
+function dayQuantity(src, day, data, detail) {
+    const count = detail?.count ?? data?.days?.[day] ?? 0;
+    if (src !== 'super_productivity') return quantity(count, UNIT[src]);
+    const tasks = detail ? detail.task_count : data?.task_counts?.[day];
+    if (tasks === null || (tasks === undefined && Object.hasOwn(data?.days || {}, day)))
+        return quantity(count, 'minute') + ' · task count unavailable';
+    const duration = count === 0 && tasks > 0 ? '<1 minute' : quantity(count, 'minute');
+    return duration + ' · ' + quantity(tasks ?? 0, 'task');
+}
 
 function label(text, cls='', align=Clutter.ActorAlign.START) {
     return new St.Label({text, style_class:cls, x_align:align, y_align:Clutter.ActorAlign.CENTER});
@@ -68,6 +80,24 @@ function dateAt(iso, zone, format) {
     if (!dt) return '';
     const tz = zone && zone !== 'localtime' ? GLib.TimeZone.new_identifier(zone) : null;
     return (tz ? dt.to_timezone(tz) : dt.to_local()).format(format);
+}
+
+function resolveOrder(raw) {
+    const seen = new Set();
+    const ordered = [];
+    if (Array.isArray(raw)) {
+        for (const item of raw) {
+            const src = typeof item === 'string' ? item : item?.source;
+            if (SOURCES.includes(src) && !seen.has(src)) {
+                seen.add(src);
+                ordered.push(src);
+            }
+        }
+    }
+    for (const src of SOURCES) {
+        if (!seen.has(src)) ordered.push(src);
+    }
+    return ordered;
 }
 
 function resolveGrid(count, prefCols=1, prefRows=0) {
@@ -188,7 +218,20 @@ class Lifeprint extends Desklet.Desklet {
 
     _setSetting(key, value) {
         this.lastLocalSettingsWrite = Date.now();
-        if (this.p(key) !== value) this.settings.setValue(key, value);
+        if (JSON.stringify(this.p(key)) !== JSON.stringify(value)) this.settings.setValue(key, value);
+    }
+
+    _orderedSources() { return resolveOrder(this.p('heatmap-order')); }
+    _orderedCore() { return this._orderedSources().filter(src => CORE.includes(src)); }
+
+    _ensureValidOrder() {
+        const raw = this.p('heatmap-order');
+        const ordered = resolveOrder(raw);
+        const valid = Array.isArray(raw) && raw.length === ordered.length &&
+            raw.every((item, i) => item && typeof item === 'object' && item.source === ordered[i]);
+        if (!valid && this.settings) {
+            this._setSetting('heatmap-order', ordered.map(source => ({source})));
+        }
     }
 
     _ensureSettingsRegistered() {
@@ -202,6 +245,7 @@ class Lifeprint extends Desklet.Desklet {
 
     configureDesklet(tab=0) {
         this._ensureSettingsRegistered();
+        this._ensureValidOrder();
         super.configureDesklet(tab);
     }
 
@@ -520,6 +564,7 @@ class Lifeprint extends Desklet.Desklet {
         if (this.added) return;
         this.added = true;
         this._ensureSettingsRegistered();
+        this._ensureValidOrder();
         // Cinnamon fades out a reloaded desklet over 500ms (DESKLET_DESTROY_TIME) and calls
         // oldDesklet.settings.finalize() at t=500ms, which unregisters our shared UUID slot.
         // Re-assert registration before and after that 500ms window so D-Bus settings never hang.
@@ -588,7 +633,8 @@ class Lifeprint extends Desklet.Desklet {
         this._read(p,obj => {
             if (this.tag !== tag) return;
             if (obj.schema_version !== 1 || !Array.isArray(obj.years) || !SOURCES.every(s =>
-                obj.sources?.[s]?.days && obj.sources[s].years) || !/^\d{4}-\d{2}-\d{2}$/.test(obj.today)) {
+                (s === 'super_productivity' && obj.sources?.[s] === undefined) ||
+                (obj.sources?.[s]?.days && obj.sources[s].years)) || !/^\d{4}-\d{2}-\d{2}$/.test(obj.today)) {
                 this._notice('Unrecognized calendar snapshot.');
                 return;
             }
@@ -629,6 +675,7 @@ class Lifeprint extends Desklet.Desklet {
         if (CHESS_KEYS.includes(key)) this._timer('chess-config',1100,() => this._saveChess());
         if (key === 'enabled') this._apply([key]);
         if (key === 'default-view') this.filter = this.p(key);
+        if (key === 'heatmap-order') this._timer('order-normalize',180,() => this._ensureValidOrder());
         if (key === 'display-year' || key === 'demo' || key === 'click-behavior') this._closeDetails();
         this._timer('render',55,() => this._render());
     }
@@ -696,6 +743,7 @@ class Lifeprint extends Desklet.Desklet {
 
     _saveSection(keys, updateDefaultFilter=false) {
         this._ensureSettingsRegistered();
+        this._ensureValidOrder();
         if (updateDefaultFilter) this.filter = this.p('default-view');
         this._render();
         // Gtk.SpinButton commits typed digits 300ms after focus moves to the Save button;
@@ -849,11 +897,17 @@ class Lifeprint extends Desklet.Desklet {
         this._notice('Size reset to automatic.');
     }
 
+    resetOrder() {
+        this._setSetting('heatmap-order',SOURCES.map(source => ({source})));
+        this._render();
+        this._notice('Heatmap order reset to default.');
+    }
+
     _toggleFilter() {
         const animate = this.p('animations');
         if (this.filterMenu.isOpen) { this.filterMenu.close(animate); return; }
         this.filterMenu.removeAll();
-        for (const s of ['all',...SOURCES.filter(src => this.p('show-' + src))]) {
+        for (const s of ['all',...this._orderedSources().filter(src => this.p('show-' + src))]) {
             const item = this.filterMenu.addAction(LABEL[s],() => this._setFilter(s));
             item.setShowDot(this.filter === s);
         }
@@ -879,7 +933,7 @@ class Lifeprint extends Desklet.Desklet {
 
         if (this.filter !== 'all' && !this.p('show-' + this.filter)) this.filter = 'all';
         const visibleSources = enabled
-            ? SOURCES.filter(src => this.p('show-' + src) && (this.filter === 'all' || this.filter === src))
+            ? this._orderedSources().filter(src => this.p('show-' + src) && (this.filter === 'all' || this.filter === src))
             : [];
         const {cols,totalRows,visibleRows} = resolveGrid(visibleSources.length,this.p('grid-columns'),this.p('grid-rows'));
         const rowsForFit = visibleRows > 0 ? visibleRows : totalRows;
@@ -962,7 +1016,10 @@ class Lifeprint extends Desklet.Desklet {
             const stats = data.years?.[this.year] || FLAT_STATS;
             const days = {};
             for (const [day,n] of Object.entries(data.days || {})) {
-                if (day.startsWith(String(this.year).padStart(4,'0') + '-')) days[day] = n;
+                if (day.startsWith(String(this.year).padStart(4,'0') + '-')) {
+                    // A task with less than a minute of logged time still gets the lightest shade.
+                    days[day] = n === 0 && data.task_counts?.[day] > 0 ? 1 : n;
+                }
             }
             const accent = this.p('theme') === 'mono' ? [0.83,0.85,0.83] : color(this.p('color-' + src));
             const colorCSS = 'rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')';
@@ -1107,12 +1164,12 @@ class Lifeprint extends Desklet.Desklet {
 
     _hover(src, day, x, y, actor) {
         if (!day || !this.p('tooltips')) { this.tip.hide(); return; }
-        const data = this.dataSources[src] || {}, n = data.days?.[day] || 0;
+        const data = this.dataSources[src] || {};
         const sourceDay = data.today || this.today;
         const unknown = !data.last_success && !Object.hasOwn(data.days || {},day) && src !== 'combined' && !this.p('demo');
-        const info = day > sourceDay ? 'Future date' : unknown ? 'No data yet' : quantity(n,UNIT[src]);
+        const info = day > sourceDay ? 'Future date' : unknown ? 'No data yet' : dayQuantity(src,day,data);
         const breakdown = src === 'combined' && this.p('tooltip-detail') === 'full' ? '\n' +
-            CORE.map(s => quantity(this.dataSources[s]?.days?.[day] || 0,UNIT[s])).join(' · ') : '';
+            this._orderedCore().map(s => LABEL[s] + '   ' + dayQuantity(s,day,this.dataSources[s])).join('\n') : '';
         const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
         const extra = this.p('tooltip-detail') === 'full' && data.status &&
             !['connected','cached','demo'].includes(data.status) && !cachedOffline
@@ -1154,14 +1211,13 @@ class Lifeprint extends Desklet.Desklet {
             line.add(title,{expand:true,x_fill:false,x_align:St.Align.START});
             line.add_actor(button('Close',() => { this._closeDetails(); this._render(); },'window-close-symbolic','lp-button lp-action'));
             this.detailBox.add_actor(line);
-            const names = src === 'combined' ? CORE : [src];
+            const names = src === 'combined' ? this._orderedCore() : [src];
             const events = [];
             const counts = [];
             let entries = 0;
             for (const s of names) {
                 const d = details?.[s];
-                const count = d?.count ?? this.dataSources[s]?.days?.[day] ?? 0;
-                counts.push((src === 'combined' ? LABEL[s] + ' ' : '') + quantity(count,UNIT[s]));
+                counts.push((src === 'combined' ? LABEL[s] + ' ' : '') + dayQuantity(s,day,this.dataSources[s],d));
                 entries += d?.entries || 0;
                 for (const e of (d?.events || [])) events.push({...e,source:s});
             }

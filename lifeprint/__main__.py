@@ -104,7 +104,8 @@ def main(argv=None):
                                and Path("/proc", str(state["pid"])).is_dir())
             states = snapshot(db, cfg)["sources"]
             return {"service_running": running, "database": str(paths.db),
-                    "sources": {s: {k: v for k, v in states[s].items() if k not in ("days", "years")} for s in SOURCES}}
+                    "sources": {s: {k: v for k, v in states[s].items() if k not in ("days", "task_counts", "years")}
+                                for s in SOURCES}}
         if args.cmd == "snapshot":
             publish(db, paths, cfg)
             return {"snapshot": str(paths.cache / "snapshot.json")}

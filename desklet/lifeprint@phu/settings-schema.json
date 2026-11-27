@@ -12,6 +12,7 @@
       "title": "Display",
       "sections": [
         "grid",
+        "order",
         "sections",
         "calendar",
         "actions"
@@ -31,6 +32,14 @@
         "save-layout"
       ]
     },
+    "order": {
+      "type": "section",
+      "title": "Heatmap order",
+      "keys": [
+        "heatmap-order",
+        "reset-order-btn"
+      ]
+    },
     "sections": {
       "type": "section",
       "title": "Activity sources",
@@ -41,6 +50,7 @@
         "show-github",
         "show-journal",
         "show-readest",
+        "show-super_productivity",
         "show-local_git",
         "show-combined",
         "show-headings",
@@ -100,6 +110,7 @@
         "color-github",
         "color-journal",
         "color-readest",
+        "color-super_productivity",
         "color-local_git",
         "color-combined"
       ]
@@ -113,6 +124,7 @@
         "thresholds-github",
         "thresholds-journal",
         "thresholds-readest",
+        "thresholds-super_productivity",
         "thresholds-local_git",
         "apply-levels"
       ]
@@ -125,6 +137,7 @@
         "anki",
         "journal",
         "readest",
+        "super-productivity",
         "git",
         "apply"
       ]
@@ -189,6 +202,7 @@
         "interval-github",
         "interval-journal",
         "interval-readest",
+        "interval-super_productivity",
         "interval-local_git",
         "retry-max",
         "apply-timing"
@@ -216,6 +230,13 @@
       "keys": [
         "readest-path",
         "readest-description"
+      ]
+    },
+    "super-productivity": {
+      "type": "section",
+      "title": "Super Productivity",
+      "keys": [
+        "super-productivity-path"
       ]
     }
   },
@@ -304,6 +325,7 @@
       "GitHub": "github",
       "Journal": "journal",
       "Readest": "readest",
+      "Super Productivity": "super_productivity",
       "Local Git": "local_git",
       "Combined": "combined"
     }
@@ -572,6 +594,7 @@
       "Anki": "anki",
       "GitHub": "github",
       "Journal": "journal",
+      "Super Productivity": "super_productivity",
       "Local Git": "local_git"
     }
   },
@@ -696,6 +719,35 @@
     "type": "label",
     "description": "Lifeprint reads page_stat_data from Readest and tracks daily reading minutes."
   },
+  "show-super_productivity": {
+    "type": "switch",
+    "description": "Super Productivity",
+    "default": true
+  },
+  "color-super_productivity": {
+    "type": "colorchooser",
+    "description": "Super Productivity",
+    "default": "#999FE7"
+  },
+  "thresholds-super_productivity": {
+    "type": "entry",
+    "description": "Super Productivity minutes (blank for automatic)",
+    "default": ""
+  },
+  "interval-super_productivity": {
+    "type": "spinbutton",
+    "description": "Super Productivity",
+    "default": 60,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "super-productivity-path": {
+    "type": "entry",
+    "description": "Backups folder or full JSON export (blank for automatic)",
+    "default": ""
+  },
   "grid-columns": {
     "type": "spinbutton",
     "description": "Columns (0 adjusts to rows)",
@@ -746,5 +798,64 @@
     "type": "button",
     "description": "Reset automatic size",
     "callback": "resetSize"
+  },
+  "heatmap-order": {
+    "type": "list",
+    "description": "Heatmap order",
+    "height": 235,
+    "show-buttons": true,
+    "hidden-buttons": [
+      "+",
+      "-",
+      "edit"
+    ],
+    "columns": [
+      {
+        "id": "source",
+        "title": "Heatmap (select a row and use ↑ / ↓ to reorder)",
+        "type": "string",
+        "options": {
+          "Chess": "chess",
+          "Anki": "anki",
+          "GitHub": "github",
+          "Journal": "journal",
+          "Readest": "readest",
+          "Super Productivity": "super_productivity",
+          "Local Git": "local_git",
+          "Combined": "combined"
+        }
+      }
+    ],
+    "default": [
+      {
+        "source": "chess"
+      },
+      {
+        "source": "anki"
+      },
+      {
+        "source": "github"
+      },
+      {
+        "source": "journal"
+      },
+      {
+        "source": "readest"
+      },
+      {
+        "source": "super_productivity"
+      },
+      {
+        "source": "local_git"
+      },
+      {
+        "source": "combined"
+      }
+    ]
+  },
+  "reset-order-btn": {
+    "type": "button",
+    "description": "Reset heatmap order",
+    "callback": "resetOrder"
   }
 }

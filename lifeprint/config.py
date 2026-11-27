@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-CORE = ("chess", "anki", "github", "journal", "readest")
+CORE = ("chess", "anki", "github", "journal", "readest", "super_productivity")
 SOURCES = (*CORE, "local_git")
 DEFAULTS = {
     "enabled": True, "auto-sync": True, "timezone": "", "chess-provider": "chess.com",
@@ -19,6 +19,7 @@ DEFAULTS = {
     "anki-all-types": True, "anki-port": 8765, "github-user": "",
     "journal-vault": "", "interval-journal": 60,
     "readest-path": "", "interval-readest": 60,
+    "super-productivity-path": "", "interval-super_productivity": 60,
     "local-repos": "", "local-email": "", "interval-chess": 900, "interval-anki": 60,
     "interval-github": 1800, "interval-local_git": 300, "retry-max": 21600,
 }
@@ -103,7 +104,8 @@ def validate(cfg):
             raise ValueError("Invalid value for " + k)
     if cfg["chess-provider"] not in ("chess.com", "lichess"):
         raise ValueError("Select chess.com or lichess.")
-    for path_key, label in (("journal-vault", "Obsidian vault"), ("readest-path", "Readest statistics path")):
+    for path_key, label in (("journal-vault", "Obsidian vault"), ("readest-path", "Readest statistics path"),
+                            ("super-productivity-path", "Super Productivity backup path")):
         raw_path = cfg[path_key].strip()
         if raw_path.startswith("file:"):
             uri = urlsplit(raw_path)

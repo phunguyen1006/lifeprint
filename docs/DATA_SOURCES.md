@@ -37,6 +37,14 @@ Lifeprint reads Readest's KOReader-compatible `statistics.db` (`book` and `page_
 - Because Readest's Turso/SQLite engine keeps recent page events in `statistics.db-wal` until checkpointed, Lifeprint copies `statistics.db` and `statistics.db-wal` into a private temporary directory before querying—never locking or modifying Readest's live files. When neither file's `[mtime_ns, ctime_ns, size]` nor the configured time zone has changed, syncing completes without re-copying the database.
 - Matching Readest's own heatmap (`readingStats.ts`), `page_stat_data` durations are grouped into 15-minute UTC buckets (`start_time / 900`), folded into local calendar days in the configured time zone, and converted to whole reading minutes (`seconds // 60`). Days under 60 seconds (`0` minutes) do not count toward active reading streaks. Clicking a day lists the books read that day ordered from longest to shortest reading time.
 
+## Super Productivity
+
+Lifeprint checks Super Productivity's desktop backups every 60 seconds. It reads the newest `YYYY-MM-DD_HHmmss.json` from `$XDG_CONFIG_HOME/superProductivity/backups` (normally `~/.config/superProductivity/backups`) or `~/.var/app/com.super_productivity.SuperProductivity/config/superProductivity/backups`. The **Sources** setting also accepts a custom folder or full JSON export. Updates appear after a backup is written. Selecting an exported file shows the data in that file.
+
+Each day shows the total tracked minutes and the number of distinct tasks with positive logged time. Lifeprint reads `timeSpentOnDay` from active tasks and both archive tiers. It counts leaf tasks once per ID per day and rounds down after adding all milliseconds for the day. A day with less than one minute of work still counts toward streaks and Combined. Its tooltip shows `<1 minute` and the task count.
+
+Lifeprint stores daily totals in SQLite. Editing or removing logged time updates the corresponding days after the next valid backup. CSV and JSON daily exports use `count` for whole minutes and `task_count` for tracked tasks. A minutes-only import displays the task count as unavailable.
+
 ## GitHub and Local Git
 
 GitHub queries `contributionsCollection` through `gh api graphql`, summing `commitCount` per repository and day from `commitContributionsByRepository`. On first sync it discovers `contributionYears`; subsequent syncs recheck the last 7 days plus the current year, with a full reconciliation every 30 days. Multi-repository pagination automatically bisects date windows so Relay cursors are only used for single-repository pages.

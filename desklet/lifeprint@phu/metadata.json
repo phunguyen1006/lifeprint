@@ -1,7 +1,7 @@
 {
   "uuid": "lifeprint@phu",
   "name": "Lifeprint",
-  "description": "Chess, Anki, GitHub, Obsidian writing, and Readest reading activity on the Cinnamon desktop.",
+  "description": "Chess, Anki, GitHub, Obsidian, Readest and Super Productivity activity on the Cinnamon desktop.",
   "version": "1.1.0",
   "max-instances": 1,
   "prevent-decorations": true,

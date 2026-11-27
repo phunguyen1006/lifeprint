@@ -7,7 +7,7 @@ Lifeprint runs as two independent user-space processes. Cinnamon loads the CJS d
 | `desklet/lifeprint@phu/desklet.js` | Cinnamon desklet lifecycle, settings bindings, source filter, day details, snapshot watching |
 | `heatmap.js`, `calendar.js` | Per-source `St.DrawingArea` Cairo rendering, responsive geometry, pointer hit-testing |
 | `demo.js` | Synthetic in-memory preview data when Demo mode is enabled |
-| `lifeprint/adapters/` | Source-specific fetchers, input validation, and incremental cursors (`chess`, `anki`, `github`, `journal`, `readest`, `local_git`) |
+| `lifeprint/adapters/` | Source-specific fetchers, input validation, and incremental cursors (`chess`, `anki`, `github`, `journal`, `readest`, `super_productivity`, `local_git`) |
 | `lifeprint/database.py` | SQLite WAL schema (v3), migrations, staging tables, triggers, backups, and day detail queries |
 | `lifeprint/statistics.py` | Annual summaries, streaks, quartile thresholds, Combined counts, and atomic snapshot publishing |
 | `lifeprint/service.py` | Sequential scheduler, exponential backoff, refresh request queue, and service heartbeat |
@@ -19,7 +19,7 @@ SQLite runs with `journal_mode=WAL`, a 15-second `busy_timeout`, and `PRAGMA use
 
 `source_config` maps each source to its active stream signature, `history` stores per-stream cursors and last success timestamps, and `sync_state` tracks status, error messages, notes, failure counts, and `retry_at` deadlines. Switching usernames, vaults, or deck filters switches streams without deleting historical streams. Changing `timezone` or `anki-rollover` re-indexes timestamped events in a single transaction.
 
-Each sync writes incoming records into `temp.incoming` first and commits events plus the updated cursor atomically once all pages succeed. For `journal` and `readest`, `remove_missing` reconciles edited or deleted local entries inside the same commit; if reading fails mid-sync, `temp.incoming` is discarded and cached history remains intact. Upgrading an older database creates a `pre-v3-*.sqlite3` backup before migrating.
+Each sync writes incoming records into `temp.incoming` first and commits events plus the updated cursor atomically once all pages succeed. For `journal`, `readest`, and `super_productivity`, `remove_missing` reconciles edited or deleted local entries inside the same commit. A failed read discards the staged changes. Upgrading an older database creates a `pre-v3-*.sqlite3` backup before migrating.
 
 ## Desklet IPC
 

@@ -57,7 +57,7 @@ group('Settings schema, callbacks, and actual Cinnamon bindings',() => {
     for (const [k,v] of all) {
         if (!('default' in v)) continue;
         native.bind(k,'p_'+k);
-        assert(context['p_'+k]===v.default,'bound '+k);
+        assert(JSON.stringify(context['p_'+k])===JSON.stringify(v.default),'bound '+k);
     }
     native.setValue('cell-size',11);
     assert(context['p_cell-size']===11,'real setting write/read');
@@ -82,12 +82,12 @@ group('Calendar coordinates across 400 Gregorian years',() => {
     assert(cal.geometry(2100,640,9,3,1).length===365,'century rule');
 });
 group('English month labels, Cairo rendering, and scaling',() => {
-    const pic=new Cairo.ImageSurface(Cairo.Format.ARGB32,680,575);
+    const pic=new Cairo.ImageSurface(Cairo.Format.ARGB32,680,688);
     const cr=new Cairo.Context(pic);
     cr.setSourceRGB(.10,.12,.12);cr.paint();
     const data=demo.example(2024,'2024-11-26');
-    const colors=[[.84,.68,.45],[.70,.60,.85],[.51,.73,.62],[.9,.64,.61],[.48,.65,.88]];
-    for(const [idx,src] of ['chess','anki','github','journal','readest'].entries()) {
+    const colors=[[.84,.68,.45],[.70,.60,.85],[.51,.73,.62],[.9,.64,.61],[.48,.65,.88],[.60,.62,.91]];
+    for(const [idx,src] of ['chess','anki','github','journal','readest','super_productivity'].entries()) {
         cr.save();cr.translate(11,6+idx*113);
         const g=cal.geometry(2024,651,9,3,1);
         cal.paint(cr,g,cal.calendarCells(g),{scale:1,accent:colors[idx],light:false,
@@ -129,6 +129,14 @@ group('Hover, date selection, filter dropdown, and cleanup',() => {
     state.today='2024-02-29';state.dataSources={chess:{days:{'2024-02-29':3},status:'connected'}};
     state._hover('chess','2024-02-29',-2,199,{});
     assert(state.tipText.includes('Feb 29, 2024') && state.tipText.includes('3 games') && state.xy[0]<=-120 && state.xy[1]<=175,'tooltip edge');
+    state.dataSources.super_productivity={days:{'2024-02-29':67,'2024-02-28':0},
+        task_counts:{'2024-02-29':3,'2024-02-28':1},status:'connected',last_success:'2024-02-29'};
+    state._hover('super_productivity','2024-02-29',0,0,{});
+    assert(state.tipText.includes('67 minutes · 3 tasks'),'both Super Productivity day metrics');
+    state._hover('super_productivity','2024-02-28',0,0,{});
+    assert(state.tipText.includes('<1 minute · 1 task'),'a short tracked task stays visible');
+    state._hover('super_productivity','2024-02-27',0,0,{});
+    assert(state.tipText.includes('0 minutes · 0 tasks'),'a day without tracked tasks');
     state._render=()=>{};state._dayDetails=()=>{state.opened=true;};state._select('chess','2024-02-29');
     assert(state.selected.day==='2024-02-29' && state.opened,'select');
     state._select('chess','2024-02-29');assert(!state.selected,'deselect');
@@ -291,7 +299,8 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
 
     const desk = Object.create(ui.Lifeprint.prototype);
     for (const key of ['fit-screen','custom-width','custom-height','grid-columns','grid-rows','scale',
-        'section-gap','font-size','show-headings','show-stats','show-chess','show-anki','show-github','show-journal','show-readest']) {
+        'section-gap','font-size','show-headings','show-stats','show-chess','show-anki','show-github','show-journal','show-readest',
+        'show-super_productivity']) {
         newSettings.bind(key, 'option_' + key);
     }
     Object.assign(desk, {
@@ -314,6 +323,25 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
         'fitToScreen computes screen-fitted dimensions');
     desk.resetSize();
     assert(desk.p('custom-width') === 0 && desk.p('custom-height') === 0, 'resetSize restores automatic dimensions');
+
+    // 4. Custom heatmap ordering, deduplication, fallback append, filter ordering, and resetOrder
+    assert(ui.resolveOrder(null).join(',') === 'chess,anki,github,journal,readest,super_productivity,local_git,combined',
+        'default heatmap order');
+    assert(ui.resolveOrder([{source:'super_productivity'},{source:'readest'},{source:'super_productivity'},{source:'unknown'}]).slice(0,3).join(',') ===
+        'super_productivity,readest,chess', 'deduplicates, ignores unknown keys, appends remaining sources');
+    newSettings.bind('heatmap-order', 'option_heatmap-order');
+    newSettings.setValue('heatmap-order', [{source:'super_productivity'},{source:'anki'},{source:'chess'}]);
+    desk._ensureValidOrder();
+    assert(desk.p('heatmap-order').length === 8 && desk.p('heatmap-order')[0].source === 'super_productivity' &&
+        desk.p('heatmap-order')[1].source === 'anki', '_ensureValidOrder preserves user order and heals missing entries');
+    const orderedFilter = [];
+    desk.filterMenu = {isOpen:false, removeAll:()=>{}, open:()=>{},
+        addAction:(title,cb)=>{orderedFilter.push(title); return {setShowDot:()=>{}};}};
+    desk._toggleFilter();
+    assert(orderedFilter[1] === 'Super Productivity' && orderedFilter[2] === 'Anki', 'filter menu follows custom heatmap order');
+    desk.resetOrder();
+    assert(desk.p('heatmap-order')[0].source === 'chess' && desk.p('heatmap-order')[5].source === 'super_productivity',
+        'resetOrder restores default sequence');
     newSettings.finalize();
 });
 print('8 CJS groups passed');
