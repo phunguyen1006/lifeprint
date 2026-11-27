@@ -26,7 +26,7 @@ Settings can also be inspected or updated from the terminal:
 ```bash
 lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 "$lp" config
-"$lp" config --patch '{"journal-vault":"/home/phu/Documents/Phu'\''s Journaling"}'
+"$lp" config --patch '{"journal-vault":"/path/to/your/ObsidianVault"}'
 "$lp" config --patch '{"timezone":"Asia/Ho_Chi_Minh","anki-rollover":4}'
 "$lp" refresh all
 "$lp" status

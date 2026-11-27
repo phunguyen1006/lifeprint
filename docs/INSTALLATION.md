@@ -5,12 +5,13 @@
 Run from a terminal inside your Cinnamon desktop session (verified on Linux Mint 22.3, Cinnamon 6.6.9, Python 3.12, and CJS 115.1). Neither `pip`, the `sqlite3` CLI, nor `sudo` is required.
 
 ```bash
-cd /home/phu/Desktop/lifeprint
-./scripts/install.sh --journal-vault "/home/phu/Documents/Phu's Journaling"
+git clone https://github.com/phunguyen1006/lifeprint.git
+cd lifeprint
+./scripts/install.sh --journal-vault "/path/to/your/ObsidianVault"
 ./scripts/check.sh
 ```
 
-If installing from a release archive, extract `Lifeprint-1.1.0.tar.gz`, enter `Lifeprint-1.1.0`, and run `./scripts/install.sh` (pass `--journal-vault` or `--readest-path` if desired). Keep the source folder for `check.sh` and `uninstall.sh`.
+If installing from a release archive, extract `lifeprint-v1.1.0.tar.gz`, enter `lifeprint-1.1.0`, and run `./scripts/install.sh` (pass `--journal-vault` or `--readest-path` if desired). Keep the source folder for `check.sh` and `uninstall.sh`.
 
 | Component | Default path |
 | --- | --- |
@@ -75,7 +76,7 @@ systemctl --user start lifeprint.service
 To uninstall while keeping your database, backups, and settings:
 
 ```bash
-cd /home/phu/Desktop/lifeprint
+cd lifeprint
 ./scripts/uninstall.sh
 ```
 

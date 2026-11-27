@@ -3,7 +3,7 @@
 | Symptom | Check and resolution |
 | --- | --- |
 | Desklet is not visible on the desktop | Run `./scripts/check.sh`, then open **System Settings → Desklets → Manage**, select **Lifeprint**, and click **+**. Check Cinnamon Looking Glass (`Alt+F2`, `lg`, **Errors**) if needed. |
-| Installer reports read-only paths or missing session bus | Run `cd /home/phu/Desktop/lifeprint && ./scripts/install.sh` directly inside a terminal in your logged-in Cinnamon session. |
+| Installer reports read-only paths or missing session bus | Run `./scripts/install.sh` directly inside a terminal in your logged-in Cinnamon session. |
 | Heatmap appears empty | Check the selected year and source filter. Right-click the desklet → **Sync diagnostics** to inspect `last_success`, `last_error`, `note`, and `retry_at`. Click **Save source settings** and then sync (`↻`). |
 | Anki shows **Offline** | Open Anki Desktop with the AnkiConnect add-on installed and verify port `8765` matches Settings. Cached Anki history remains browsable while Anki is closed. |
 | Late-night Anki reviews appear on the next day | Set your **IANA time zone** and **Anki day rollover hour** (default `4`). Timestamped reviews automatically re-index once saved. |

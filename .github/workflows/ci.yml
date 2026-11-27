@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js for desklet JS syntax checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate desklet JavaScript syntax & settings schema
+        run: |
+          for f in desklet/lifeprint@phu/*.js tests/native.js; do
+            node --check "$f"
+          done
+          python3 -c '
+          import json
+          meta = json.load(open("desklet/lifeprint@phu/metadata.json"))
+          assert meta["uuid"] == "lifeprint@phu" and meta["prevent-decorations"] is True
+          schema = json.load(open("desklet/lifeprint@phu/settings-schema.json"))
+          all_keys = [k for k, v in schema.items() if v.get("type") != "layout"]
+          layout_keys = [k for v in schema["layout"].values() if isinstance(v, dict) and v.get("type") == "section" for k in v["keys"]]
+          assert len(set(layout_keys)) == len(all_keys) and set(layout_keys) == set(all_keys), "Schema layout mismatch"
+          print("Validated", len(all_keys), "desklet settings")
+          '
+
+      - name: Run Python unit & integration test suite
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Package release archives
+        run: python3 scripts/package-release.sh
+
+      - name: Verify release artifacts & checksums
+        run: |
+          cd releases
+          test -f SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt

@@ -1,86 +1,160 @@
-# Lifeprint
+<p align="center">
+  <img src="docs/images/icon.png" alt="Lifeprint logo" width="112" height="112" />
+</p>
 
-Lifeprint places five personal activity heatmaps directly on the Cinnamon desktop. Each cell represents one calendar day:
+<h1 align="center">Lifeprint</h1>
 
-- **Chess** — finished games on Chess.com or Lichess
-- **Anki** — card reviews through AnkiConnect
-- **GitHub** — commit contributions visible through GitHub CLI
-- **Journal** — daily word counts from Obsidian's Journal Insights Daily folder
-- **Readest** — daily reading minutes from Readest's local `statistics.db`
+<p align="center">
+  A minimalist annual activity heatmap desklet for <strong>Linux Mint &amp; Cinnamon</strong> — uniting <strong>Chess.com / Lichess</strong>, <strong>Anki</strong>, <strong>GitHub &amp; Local Git</strong>, <strong>Obsidian Journal</strong>, and <strong>Readest</strong> right on your desktop.
+</p>
 
-Hover a cell to inspect its daily count, click a day to view recorded events (with direct links for Chess and GitHub, or per-book reading time for Readest), use the header arrows to switch years, or click the year number to jump back to the current year.
+<p align="center">
+  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.1.0)</strong></a>
+  · <a href="#what-you-can-do">Features</a>
+  · <a href="#preview">Preview</a>
+  · <a href="#installation">Installation</a>
+  · <a href="#connecting-data-sources">Data Sources</a>
+  · <a href="https://github.com/phunguyen1006/lifeprint/issues">Report an issue</a>
+</p>
 
-## Install on Linux Mint / Cinnamon
+<p align="center">
+  <a href="https://github.com/phunguyen1006/lifeprint/actions/workflows/ci.yml"><img src="https://github.com/phunguyen1006/lifeprint/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/phunguyen1006/lifeprint/releases"><img src="https://img.shields.io/github/v/release/phunguyen1006/lifeprint?color=84B99B" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-7BA7E1" alt="MIT license" /></a>
+  <img src="https://img.shields.io/badge/Cinnamon-Desklet-D7AB74" alt="Cinnamon Desklet" />
+  <img src="https://img.shields.io/badge/Python-3.10%2B%20stdlib-AD98DC" alt="Python 3.10+ standard library" />
+</p>
 
-Run the installer from a terminal inside your Cinnamon session:
+![Five personal habits united on one Cinnamon desktop](docs/images/hero-banner.png)
+
+See your daily consistency at a glance across your games, flashcards, code, writing, and reading. Lifeprint runs a lightweight, zero-dependency Python background service that caches activity locally in SQLite (WAL mode) and publishes atomic JSON snapshots to a native CJS + Cairo Cinnamon desklet — keeping every calendar fast, crisp, and fully interactive even when offline or when desktop apps like Anki are closed.
+
+## What you can do
+
+- **Track five core habits (plus Local Git & Combined).** View dedicated annual calendars for **Chess** (Chess.com or Lichess), **Anki** (AnkiConnect), **GitHub** (`gh` GraphQL), **Journal** (Obsidian Journal Insights daily notes), **Readest** (local SQLite reading telemetry), optional **Local Git** repositories, and a **Combined** multi-habit consistency calendar.
+- **Flexible grid layout & direct desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid. Drag the right edge, bottom edge, or bottom-right corner directly on your desktop to resize smoothly at 60 fps, double-click any edge to reset to automatic sizing, or click **Fit to screen** to match your monitor's usable workarea.
+- **Consolidated yearly statistics.** Click the minimalist bar-chart button next to Sync (`↻`) to toggle an aligned overview table with totals, active days, current and longest streaks, daily averages, and monthly totals across all visible sources.
+- **Explore any day in detail.** Hover over a square for instant counts or click any day to inspect recorded games, review decks, repository commits, daily note word counts, and book reading durations — with direct clickable links for Chess.com, Lichess, and GitHub.
+- **Offline-first & instant rendering.** Synced history persists locally in `~/.local/share/lifeprint/lifeprint.sqlite3`. Closing Anki or disconnecting from Wi-Fi never blanks your heatmaps; when Anki opens again, new reviews sync incrementally within 60 seconds.
+- **Import, export, and back up freely.** Import historical CSV/JSON counts with conflict-checked previews, export filtered records to JSON or CSV, and create online SQLite backups via `lifeprintctl`.
+
+## Preview
+
+<table>
+  <tr>
+    <td align="center"><strong>Dark appearance</strong></td>
+    <td align="center"><strong>Light appearance</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/heatmap-dark.png" alt="Lifeprint in dark appearance" /></td>
+    <td><img src="docs/images/heatmap-light.png" alt="Lifeprint in light appearance" /></td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>View 2-column layout &amp; consolidated Statistics overview</strong></summary>
+<br />
+
+![Two-column grid layout with yearly Statistics overview open](docs/images/layout-2col-stats.png)
+
+</details>
+
+<details>
+<summary><strong>View interactive Day Detail panel</strong></summary>
+<br />
+
+![Expanded Day Detail panel showing recorded activity across all five sources](docs/images/day-detail.png)
+
+</details>
+
+## Installation
+
+Lifeprint runs natively on **Linux Mint** and other **Cinnamon** desktop distributions using Python 3.10+ (standard library only — no `pip` packages or `sudo` required).
+
+### Option 1 — Install from the latest release
+
+1. Download `lifeprint-v1.1.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
+2. Extract the archive and run the user-level installer inside your Cinnamon desktop session:
+   ```bash
+   tar -xzf lifeprint-v1.1.0.tar.gz
+   cd lifeprint-1.1.0
+   ./scripts/install.sh
+   ```
+3. Optional flags let you pre-connect your Obsidian vault or custom Readest folder during install:
+   ```bash
+   ./scripts/install.sh --journal-vault "/path/to/your/ObsidianVault"
+   ```
+
+### Option 2 — Clone from GitHub
 
 ```bash
-cd /home/phu/Desktop/lifeprint && ./scripts/install.sh --journal-vault "/home/phu/Documents/Phu's Journaling"
+git clone https://github.com/phunguyen1006/lifeprint.git
+cd lifeprint
+./scripts/install.sh
 ```
 
-The installer deploys into your user XDG folders, starts `lifeprint.service`, connects your Obsidian vault and local Readest database, and registers the desklet on your Cinnamon desktop. If the desklet is not yet visible, open **Menu → System Settings → Desklets → Manage**, select **Lifeprint**, and click **+**. Drag the header bar to reposition it. Full lifecycle details are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
+The installer deploys the desklet to `~/.local/share/cinnamon/desklets/lifeprint@phu/`, installs the backend to `~/.local/share/lifeprint/app/`, enables and starts `lifeprint.service` (`systemd --user`, with XDG Autostart fallback), and loads **Lifeprint** onto your Cinnamon desktop. If Cinnamon does not place it automatically, open **System Settings → Desklets → Manage**, select **Lifeprint**, and click **+**.
+
+To upgrade an existing installation while preserving all stored history and settings, simply re-run `./scripts/install.sh` from the newer version. Full lifecycle details are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ## Connecting Data Sources
 
-Click the gear button on Lifeprint and open **Sources**. Chess usernames save automatically after typing; for other source changes, click **Save source settings**. Click the refresh button (`↻`) in the toolbar to sync immediately.
+Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess usernames save automatically shortly after typing; for other source changes, click **Save changes** and press Sync (`↻`).
 
 | Source | Setup | Calendar unit |
 | --- | --- | --- |
-| Chess.com or Lichess | Choose a provider and enter your public username | Finished games on the game end / last-move date |
-| Anki | Keep Anki Desktop open with AnkiConnect (default port `8765`). Leave deck names blank to include all decks | Review events (one card can be reviewed multiple times) |
-| GitHub | Run `gh auth status` (or `gh auth login --hostname github.com`). Leave username blank to use the signed-in account | Commits counted by GitHub per repository and day |
-| Obsidian Journal | Enter the full path to an Obsidian vault with Journal Insights installed | Words written in the configured Daily folder |
-| Readest | Automatic on Linux (`~/.local/share/com.bilingify.readest/Readest/statistics.db`), or set a custom `statistics.db` / folder path | Whole reading minutes (`>= 1` minute per active day) |
-| Local Git | Optional. List local repository paths and author email, then enable **Local Git** under **Display** | Unique commits authored across local branches |
+| **Chess.com or Lichess** | Choose a provider and enter your public username | Finished games on the game end / last-move date |
+| **Anki** | Install [AnkiConnect](https://ankiweb.net/shared/info/2055492159) (`2055492159`, default port `8765`). History stays cached while Anki is closed and syncs automatically when Anki opens | Review events (respects your configured rollover hour, default `04:00`) |
+| **GitHub** | Sign in with GitHub CLI (`gh auth login --hostname github.com`). Leave username blank to use the active `gh` account | Commit contributions per repository and day |
+| **Obsidian Journal** | Enter the full path to an Obsidian vault with the **Journal Insights** plugin installed | Daily note word count in the configured Daily folder (default cuts `99, 299, 699`) |
+| **Readest** | Automatic on Linux (`~/.local/share/com.bilingify.readest/Readest/statistics.db`), or specify a custom `statistics.db` / folder path | Whole reading minutes (`>= 1` minute per active day) |
+| **Local Git** *(optional)* | Add local repository folder paths (one per line) and author email, then enable **Local Git** under **Display** | Unique commits authored across local branches |
 
-Lifeprint is an independent project and is not affiliated with Chess.com. Synthetic sample data only appears when **Show demo data** is explicitly enabled. Source details are documented in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
+Detailed adapter behavior and data semantics are documented in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
 
-## Syncing and Appearance
+## Privacy and storage
 
-The Python background service polls each source sequentially, writes to SQLite in WAL mode, and publishes `~/.cache/lifeprint/snapshot.json` via atomic file replacement. The Cinnamon desklet renders cached snapshots with CJS, St, and Cairo, so historical calendars remain interactive when Anki is closed or the machine is offline. By default, Anki, Journal, and Readest check every minute, Local Git every 5 minutes, Chess every 15 minutes, and GitHub every 30 minutes.
+- **100% local-first.** All activity history, sync cursors, and aggregates live on your machine under `~/.local/share/lifeprint/lifeprint.sqlite3`, `~/.config/lifeprint/config.json`, and `~/.cache/lifeprint/`. There is zero telemetry and no external intermediary server.
+- **No stored tokens in config files.** GitHub queries delegate authentication to `gh api graphql`, and optional AnkiConnect API keys are read from Linux Secret Service (`secret-tool`) without ever being written to JSON files or logs.
+- **Read-only local adapters.** AnkiConnect requests bind strictly to `127.0.0.1` with proxies and redirects disabled; Readest's `statistics.db` (+ `-wal`) is copied to a private temporary file before querying so Lifeprint never locks your active reader.
+- See [docs/SECURITY.md](docs/SECURITY.md) for the full security and privacy model.
 
-Under **Display**, adjust **Layout and size** (`Columns`, `Rows`, `Keep desklet within screen bounds`, custom `Width` / `Height`, or click **Fit to screen**), toggle individual heatmaps, filter to a single source, or enable the **Combined heatmap** (counting how many core sources were active each day). You can also **resize Lifeprint directly on the desktop** by dragging its right edge, bottom edge, or bottom-right corner (double-click any resize edge to reset to automatic size, or right-click the desklet and choose **Fit to screen**). Click the **Statistics** chart icon next to Sync (`↻`) in the toolbar to open the consolidated yearly statistics table (streaks, averages, and monthly totals across all visible sources). **Appearance** controls theme (Dark, Light, Monochrome), colors, cell size, spacing, corner radius, scale, and opacity. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+## CLI, Testing, and Packaging
 
-## Inspect, Back Up, and Export
-
-```bash
-cd /home/phu/Desktop/lifeprint
-./scripts/check.sh
-systemctl --user status lifeprint.service
-journalctl --user -u lifeprint.service -n 50 --no-pager
-```
-
-Once installed, `lifeprintctl` works from any directory:
+Once installed, `lifeprintctl` manages syncing, backups, imports, and exports from any terminal:
 
 ```bash
 lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
+"$lp" status
 "$lp" refresh all
 "$lp" backup "$HOME/lifeprint-$(date +%Y%m%d-%H%M%S).sqlite3"
 "$lp" export json "$HOME/lifeprint-events.json"
 "$lp" export csv "$HOME/lifeprint-readest-2026.csv" --source readest --year 2026
 ```
 
-To import historical counts, choose a CSV or JSON file under **Sources**, click **Preview import**, and then click **Import records** (or use `lifeprintctl import --preview`).
-
-## Start, Stop, and Uninstall
-
-```bash
-systemctl --user start lifeprint.service
-systemctl --user stop lifeprint.service
-/home/phu/Desktop/lifeprint/scripts/uninstall.sh
-```
-
-A standard uninstall removes the desklet and service while keeping your SQLite database, backups, and settings (`--purge` deletes all stored data after confirmation).
+| Command | Purpose |
+| --- | --- |
+| `python3 -m unittest discover -s tests -v` | Run all 58 Python backend, SQLite, migration, and adapter unit tests |
+| `./scripts/test-native.sh` | Run all 8 native Cinnamon CJS + Cairo + St test groups (146,097 calendar days verified) |
+| `./scripts/check.sh` | Verify installed files, `systemd --user` health, and live Cinnamon desklet status |
+| `./scripts/package-release.sh` | Build `releases/lifeprint-vX.Y.Z.tar.gz`, `lifeprint@phu-desklet-vX.Y.Z.zip`, and `SHA256SUMS.txt` |
+| `./scripts/uninstall.sh` | Remove the desklet and service while keeping your database and settings (`--purge` deletes all data) |
 
 ## Documentation
 
-- [Environment](docs/ENVIRONMENT.md)
-- [Testing and Desktop Verification](docs/TESTING.md)
-- [Performance Measurements](docs/PERFORMANCE.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Data Sources](docs/DATA_SOURCES.md)
-- [Configuration](docs/CONFIGURATION.md)
-- [Installation and Lifecycle](docs/INSTALLATION.md)
+- [Configuration & Resizing](docs/CONFIGURATION.md)
+- [Installation, Backup & Uninstall](docs/INSTALLATION.md)
+- [Testing & Verification](docs/TESTING.md)
+- [Performance Measurements](docs/PERFORMANCE.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Security and Privacy](docs/SECURITY.md)
+- [Security & Privacy](docs/SECURITY.md)
+- [Verified Environment](docs/ENVIRONMENT.md)
 - [Changelog](docs/CHANGELOG.md)
+
+## Contributing and license
+
+Bug reports, feature ideas, and pull requests are welcome! Open an [issue](https://github.com/phunguyen1006/lifeprint/issues) or read [CONTRIBUTING.md](CONTRIBUTING.md) for development and testing guidelines.
+
+Released under the [MIT License](LICENSE). Lifeprint is an independent open-source project and is not affiliated with Chess.com, Lichess, Anki, GitHub, Obsidian, or Readest.

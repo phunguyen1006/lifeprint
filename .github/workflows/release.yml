@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run test suite
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Package release archives
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          LIFEPRINT_VERSION="$VERSION" python3 scripts/package-release.sh
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            releases/*.tar.gz
+            releases/*.zip
+            releases/SHA256SUMS.txt
+          generate_release_notes: true

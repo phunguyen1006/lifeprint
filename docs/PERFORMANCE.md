@@ -15,7 +15,7 @@ Both `journal` and `readest` cache file `[mtime_ns, ctime_ns, size]` stamps so u
 Re-run the benchmarks at any time with:
 
 ```bash
-cd /home/phu/Desktop/lifeprint
+cd lifeprint
 python3 tests/measure.py
 LIFEPRINT_BENCHMARK=1 ./scripts/test-native.sh
 ```

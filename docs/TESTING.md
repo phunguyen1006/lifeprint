@@ -2,10 +2,10 @@
 
 ## 1.1.0
 
-**57 Python unit tests and 7 native Cinnamon CJS test groups pass.**
+**58 Python unit tests and 8 native Cinnamon CJS test groups pass.**
 
 ```bash
-cd /home/phu/Desktop/lifeprint
+cd lifeprint
 python3 -m unittest discover -s tests -v
 ./scripts/test-native.sh
 ```
