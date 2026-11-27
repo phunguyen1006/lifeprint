@@ -11,8 +11,9 @@ from unittest.mock import MagicMock, patch
 
 from lifeprint.adapters import anki, chess, github, local_git
 from lifeprint.adapters.common import SyncError, Transport
-from lifeprint.database import cursor_for, effective
+from lifeprint.database import anki_days, cursor_for, detail, effective
 from lifeprint.service import run_source
+from lifeprint.statistics import snapshot
 from test_core import Store
 
 
@@ -223,6 +224,52 @@ class AnkiTests(Store):
         self.assertEqual(sum(effective(self.db,"anki").values()),1)
         retry_at=self.db.execute("SELECT retry_at FROM sync_state WHERE source='anki'").fetchone()[0]
         self.assertLessEqual(retry_at - time.time(), self.cfg["interval-anki"] + 5)
+
+    def test_study_minutes_from_legacy_rpc_summary_and_legacy_backfill(self):
+        # Legacy cardReviews records elapsed_ms (row[7]) and aggregates whole minutes per study day.
+        rid = 1709164800000  # 2024-02-29T00:00:00Z -> 2024-02-29 07:00+07 (day 2024-02-29)
+        net = self.net()
+        net.values["cardReviews"] = {"result": [
+            [rid, 1510000000000, 1, 3, 6, 4, 2500, 45_000, 1],
+            [rid + 10_000, 1510000000001, 1, 3, 6, 4, 2500, 95_000, 1],
+            [rid + 86_400_000, 1510000000002, 1, 3, 6, 4, 2500, 25_000, 1],
+        ], "error": None}
+        net.values["getLatestReviewID"] = {"result": rid + 86_400_000, "error": None}
+        self.assertTrue(run_source(self.db, self.paths, self.cfg, "anki", net=net))
+        self.assertEqual(anki_days(self.db), {"2024-02-29": (2, 2), "2024-03-01": (1, 0)})
+        snap = snapshot(self.db, self.cfg, datetime(2024, 3, 1, 12, tzinfo=timezone.utc))["sources"]["anki"]
+        self.assertEqual(snap["days"], {"2024-02-29": 2, "2024-03-01": 1})
+        self.assertEqual(snap["study_minutes"], {"2024-02-29": 2, "2024-03-01": 0})
+        self.assertEqual(detail(self.db, "anki", "2024-02-29")["study_minutes"], 2)
+        self.assertEqual(detail(self.db, "anki", "2024-03-01")["study_minutes"], 0)
+        self.assertEqual(detail(self.db, "anki", "2024-03-02")["study_minutes"], 0)
+
+        # Simulate a legacy cursor saved before rules=2 and wipe elapsed_ms in DB: next sync backfills from 0.
+        stream = self.db.execute("SELECT stream FROM source_config WHERE source='anki'").fetchone()[0]
+        cur = cursor_for(self.db, stream)
+        cur.pop("rules", None)
+        self.db.execute("UPDATE history SET cursor=? WHERE stream=?", (json.dumps(cur), stream))
+        self.db.execute("UPDATE activity_events SET metadata_json='{}' WHERE stream=?", (stream,))
+        self.assertIsNone(anki_days(self.db)["2024-02-29"][1])
+        self.assertTrue(run_source(self.db, self.paths, self.cfg, "anki", net=net))
+        self.assertEqual(anki_days(self.db), {"2024-02-29": (2, 2), "2024-03-01": (1, 0)})
+
+        # Daily summary fallback leaves study_minutes as None (unavailable).
+        net_sum = self.net()
+        net_sum.values["apiReflect"] = {"result": {"actions": ["version", "deckNames", "getNumCardsReviewedByDay"]}, "error": None}
+        net_sum.values["getNumCardsReviewedByDay"] = {"result": [["2024-03-05", 12]], "error": None}
+        net_sum.values["getActiveProfile"] = {"result": "summary_prof", "error": None}
+        self.assertTrue(run_source(self.db, self.paths, self.cfg, "anki", net=net_sum))
+        self.assertEqual(anki_days(self.db), {"2024-03-05": (12, None)})
+
+        # JSON-RPC /api/v1 reviews.list also records elapsedMs into study_minutes.
+        net_rpc = self.net()
+        net_rpc.values["getActiveProfile"] = {"result": "rpc_prof", "error": None}
+        net_rpc.values["http://127.0.0.1:8765/api/v1"] = lambda p: {"jsonrpc": "2.0", "id": 1, "result": {
+            "items": [{"id": str(rid), "cardId": "1640000000000", "rating": "good", "kind": "review", "elapsedMs": 125_000}],
+            "nextCursor": None}}
+        self.assertTrue(run_source(self.db, self.paths, self.cfg, "anki", net=net_rpc))
+        self.assertEqual(anki_days(self.db), {"2024-02-29": (1, 2)})
 
 
 class GitHubTests(Store):

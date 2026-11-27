@@ -2,7 +2,7 @@ import math
 from datetime import date, timedelta
 
 from .config import CORE, SOURCES, file_lock, get_zone, now, thresholds, write_json
-from .database import effective, local_day, productivity_days
+from .database import anki_days, effective, local_day, productivity_days
 
 
 def intensity(count, cuts):
@@ -64,6 +64,11 @@ def snapshot(db, cfg, moment=None):
             data["days"] = {day: minutes for day, (minutes, _) in totals.items()}
             data["task_counts"] = {day: tasks for day, (_, tasks) in totals.items()}
             active[src] = {day for day, (minutes, tasks) in totals.items() if minutes or tasks}
+        elif src == "anki":
+            totals = anki_days(db)
+            data["days"] = {day: count for day, (count, _) in totals.items()}
+            data["study_minutes"] = {day: minutes for day, (_, minutes) in totals.items()}
+            active[src] = {day for day, (count, minutes) in totals.items() if count > 0 or (minutes or 0) > 0}
         else:
             data["days"] = effective(db, src)
             active[src] = {day for day, count in data["days"].items() if count > 0}
@@ -101,5 +106,5 @@ def publish(db, paths, cfg):
             db.rollback()
         write_json(paths.cache / "snapshot.json", obj)
         diagnostics = {s: {k: v for k, v in obj["sources"][s].items()
-                            if k not in ("days", "task_counts", "years")} for s in SOURCES}
+                            if k not in ("days", "task_counts", "study_minutes", "years")} for s in SOURCES}
         write_json(paths.cache / "diagnostics.json", {"generated_at": obj["generated_at"], "sources": diagnostics})

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.1.0)</strong></a>
+  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.2.0)</strong></a>
   · <a href="#what-you-can-do">Features</a>
   · <a href="#preview">Preview</a>
   · <a href="#installation">Installation</a>
@@ -33,7 +33,7 @@ See your daily consistency at a glance across your games, flashcards, code, writ
 
 - **Track six core habits (plus Local Git & Combined).** View dedicated annual calendars for **Chess** (Chess.com or Lichess), **Anki** (AnkiConnect), **GitHub** (`gh` GraphQL), **Journal** (Obsidian Journal Insights daily notes), **Readest** (local SQLite reading telemetry), **Super Productivity** (tracked minutes and tasks), optional **Local Git** repositories, and a **Combined** multi-habit consistency calendar.
 - **Flexible grid layout, custom heatmap order & direct desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid, and reorder heatmaps in any sequence under **Display → Heatmap order**. Drag the right edge, bottom edge, or bottom-right corner directly on your desktop to resize smoothly at 60 fps, double-click any edge to reset to automatic sizing, or click **Fit to screen** to match your monitor's usable workarea.
-- **Consolidated yearly statistics.** Click the minimalist bar-chart button next to Sync (`↻`) to toggle an aligned overview table with totals, active days, current and longest streaks, daily averages, and monthly totals across all visible sources.
+- **Monochrome Personal Analytics Dashboard (`stats-ui`).** Click the bar-chart button next to Sync (`↻`) or run `./scripts/stats.sh` to open the standalone GTK3 + WebKit2 analytics dashboard powered by Apache ECharts — featuring global date presets (`7 Days`–`All Time`/`Custom`), prior-period comparison, synchronized timelines, `24h × Mon–Sun` circadian heatmaps, duration-pure breakdowns, Spearman/Pearson correlations, Tukey box plots, personal records with a click-to-inspect **Daily Detail Drawer**, per-source deep-dives, and 5-branch Character XP analytics.
 - **Explore any day in detail.** Hover over a square for instant counts or click any day to inspect recorded games, review decks, repository commits, daily note word counts, and book reading durations — with direct clickable links for Chess.com, Lichess, and GitHub.
 - **Offline-first & instant rendering.** Synced history persists locally in `~/.local/share/lifeprint/lifeprint.sqlite3`. Closing Anki or disconnecting from Wi-Fi never blanks your heatmaps; when Anki opens again, new reviews sync incrementally within 60 seconds.
 - **Import, export, and back up freely.** Import historical CSV/JSON counts with conflict-checked previews, export filtered records to JSON or CSV, and create online SQLite backups via `lifeprintctl`.
@@ -67,17 +67,55 @@ See your daily consistency at a glance across your games, flashcards, code, writ
 
 </details>
 
+### Personal Analytics Dashboard (`stats-ui`)
+
+<table>
+  <tr>
+    <td align="center"><strong>Overview — Dark Theme</strong></td>
+    <td align="center"><strong>Overview — Light Theme</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/stats-overview-dark.png" alt="Personal Analytics Dashboard Overview in Dark Theme" /></td>
+    <td><img src="docs/images/stats-overview-light.png" alt="Personal Analytics Dashboard Overview in Light Theme" /></td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>View Patterns, Correlations, XP Analytics &amp; Daily Detail Drawer</strong></summary>
+<br />
+
+<table>
+  <tr>
+    <td align="center"><strong>Circadian &amp; Day-of-Week Patterns</strong></td>
+    <td align="center"><strong>Correlations, Scatter Explorer &amp; Co-occurrence</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/stats-patterns-dark.png" alt="Activity Patterns: 24h Hourly Heatmap, Weekday Rhythm, and Calendar Density" /></td>
+    <td><img src="docs/images/stats-correlations-dark.png" alt="Cross-Activity Analytics: Correlation Matrix, Scatter Explorer, and UpSet Overlap" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Personal Records &amp; Daily Detail Drawer</strong></td>
+    <td align="center"><strong>Monochrome XP &amp; Skill Branches</strong></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/stats-day-drawer.png" alt="Personal Records Ledger and Slide-Over Daily Detail Drawer" /></td>
+    <td><img src="docs/images/stats-xp-light.png" alt="Monochrome XP Analytics and 5-Branch Character Progression" /></td>
+  </tr>
+</table>
+
+</details>
+
 ## Installation
 
 Lifeprint runs natively on **Linux Mint** and other **Cinnamon** desktop distributions using Python 3.10+ (standard library only — no `pip` packages or `sudo` required).
 
 ### Option 1 — Install from the latest release
 
-1. Download `lifeprint-v1.1.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
+1. Download `lifeprint-v1.2.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
 2. Extract the archive and run the user-level installer inside your Cinnamon desktop session:
    ```bash
-   tar -xzf lifeprint-v1.1.0.tar.gz
-   cd lifeprint-1.1.0
+   tar -xzf lifeprint-v1.2.0.tar.gz
+   cd lifeprint-1.2.0
    ./scripts/install.sh
    ```
 3. Optional flags let you pre-connect your Obsidian vault or custom Readest folder during install:

@@ -21,6 +21,8 @@ Lifeprint sends read-only requests to `127.0.0.1` (default port `8765`). Deck na
 
 Reviews respect the configured **Anki day rollover hour** (default `4`: a review at `03:59` counts toward the previous study day). If Anki switches profiles mid-sync, the batch is rolled back and retried.
 
+Each day shows both the review count and total study time (whole minutes summed from review durations in `/api/v1` `reviews.list` or `cardReviews`, showing `<1 minute` when under a minute; `study time unavailable` when only daily summary counts are available). CSV and JSON exports include `study_minutes` alongside `count`.
+
 ## Obsidian Journal
 
 Lifeprint reads `.md` notes inside the Daily folder configured in `.obsidian/plugins/journal-insights/data.json` (default `01 Daily`), excluding nested Weekly, Monthly, Quarterly, and Yearly folders and ignoring symlinks and dotfiles.

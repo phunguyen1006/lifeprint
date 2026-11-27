@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 · 2026-11-27
 
+- **Personal Analytics Dashboard (`stats-ui` / `lifeprintctl analytics --dashboard`)**:
+  - Redesigned **Statistics** as a monochrome minimalist desktop analytics window powered by **GTK3 + WebKit2**, a custom tree-shaken **Apache ECharts v6.1.0** bundle, and self-hosted **Inter Variable** typography (`100%` offline, strict CSP, Dark & Light themes, zero runtime npm/pip dependencies).
+  - Built a modular Python analytics engine (`lifeprint/analytics_engine/`) with `PRAGMA data_version` + mtime/WAL fingerprint LRU memoization, equal-length prior-period comparisons (`safe_comparison` with zero-baseline accuracy), unit-pure Small Multiples, Normalized (`0–100%`), and Duration-Only timelines.
+  - Added global controls (`7 Days`, `30 Days`, `90 Days`, `1 Year`, `All Time`, `Custom Range`, `Compare Prior`, per-source filter chips, `Reset`, `Sync` with live `Gio.FileMonitor` refresh, and a clickable **Daily Detail Drawer**).
+  - Added **Trends & Progress** (`7d`/`30d` Moving Averages, Cumulative Progress, `WoW`/`MoM`/`QoQ`/`YoY` equal-span comparisons, Monthly Activity Presence), **Activity Breakdown** (duration-pure Time Distribution with timer-overlap disclosure across Super Productivity, timed Anki, and Readest + sortable Comparison Table), **Activity Patterns** (timezone-accurate `24h × Mon–Sun` Hourly Heatmap limited strictly to intra-day timestamped sources, Day-of-Week Mean/Median/Time charts with weekend hatching, Monthly/Quarterly/Yearly Calendar Density, Tukey Box Plot + Frequency Histogram), **Cross-Activity Analytics** (Spearman `ρ` & Pearson `r` Correlation Matrix with variance/sample guards, Interactive Scatter Plot Explorer + OLS trendline, Conditional Co-occurrence `P(Col|Row)`, and UpSet daily combinations), **Personal Records** hairline ledger, **Source-Specific Analytics**, and **Monochrome XP Analytics**.
+- Added daily Anki study time (`study_minutes`, aggregated from `elapsed_ms` in `reviews.list` and `cardReviews`) alongside review counts in tooltips, day details, demo data, and CSV/JSON exports, matching Super Productivity's dual-metric display.
 - Added the Super Productivity heatmap. Each day shows tracked minutes and distinct tracked tasks from local desktop backups.
 - Added customizable **Heatmap order** in **Settings → Display** (`heatmap-order` reorderable list with ↑ / ↓ controls and **Reset heatmap order**), updating grid arrangement, consolidated statistics, and filter menu order live.
 

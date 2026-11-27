@@ -31,6 +31,10 @@ function example(year, today) {
             current: current || (endDate.toISOString().startsWith(today) ? lastRun : 0),
             average:active ? Math.round(total / active * 10) / 10 : 0,
             cuts:src === 'combined' ? [1,2,3] : src === 'journal' ? [99,299,699] : [2 * scale, 4 * scale, 6 * scale]}}};
+        if (src === 'anki') {
+            sources[src].study_minutes = Object.fromEntries(
+                Object.entries(days).map(([day, reviews]) => [day, Math.floor(reviews / 4)]));
+        }
         if (src === 'super_productivity') {
             sources[src].task_counts = Object.fromEntries(
                 Object.entries(days).map(([day, minutes]) => [day, Math.ceil(minutes / 30)]));

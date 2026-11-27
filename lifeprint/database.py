@@ -229,6 +229,35 @@ def effective(db, source):
     return counts
 
 
+def anki_days(db, day=None):
+    """Get review counts and study minutes per day, preferring live events over summaries and imports."""
+    conf = db.execute("SELECT stream FROM source_config WHERE source='anki'").fetchone()
+    active = conf[0] if conf else ""
+    totals = {}
+    for stream in ("import:anki", active):
+        if not stream:
+            continue
+        sql = """SELECT local_date, kind, sum(activity_count),
+                        sum(coalesce(json_extract(metadata_json, '$.elapsed_ms'), 0)),
+                        count(json_extract(metadata_json, '$.elapsed_ms')),
+                        max(json_extract(metadata_json, '$.study_minutes'))
+                 FROM activity_events WHERE stream=?"""
+        params = [stream]
+        if day is not None:
+            sql += " AND local_date=?"
+            params.append(day)
+        sql += " GROUP BY local_date, kind ORDER BY local_date, kind DESC"
+        for d, kind, count, ms, ms_count, summary_minutes in db.execute(sql, params):
+            if kind == "event":
+                minutes = ms // 60_000 if ms_count else None
+            else:
+                minutes = summary_minutes if (
+                    type(summary_minutes) is int and summary_minutes >= 0
+                ) else None
+            totals[d] = (count, minutes)
+    return totals
+
+
 def productivity_days(db, day=None):
     """Get minutes and task counts from the same summary, preferring the selected live stream."""
     sql = """SELECT local_date, activity_count, json_extract(metadata_json, '$.task_count')
@@ -254,5 +283,10 @@ def detail(db, source, day, limit=24):
                                 "activity_events WHERE stream=? AND local_date=? AND kind=? "
                                 "ORDER BY occurred_at_utc DESC, id DESC LIMIT ?",
                                 (stream, day, rows[0], limit))
-            return {"count": rows[1], "entries": rows[2], "events": [dict(r) for r in events]}
+            result = {"count": rows[1], "entries": rows[2], "events": [dict(r) for r in events]}
+            if source == "anki":
+                result["study_minutes"] = anki_days(db, day).get(day, (0, 0))[1]
+            return result
+    if source == "anki":
+        return {"count": 0, "study_minutes": 0, "entries": 0, "events": []}
     return {"count": 0, "entries": 0, "events": []}

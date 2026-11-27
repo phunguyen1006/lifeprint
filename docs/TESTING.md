@@ -1,8 +1,8 @@
 # Testing Lifeprint
 
-## 1.1.0
+## 1.2.0
 
-**62 Python tests and 8 native Cinnamon CJS test groups pass.**
+**74 Python tests (73 headless-compatible + 1 PyGObject/Pycairo offscreen test) and 8 native Cinnamon CJS test groups pass.**
 
 ```bash
 cd lifeprint

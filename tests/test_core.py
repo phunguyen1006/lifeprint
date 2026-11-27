@@ -255,6 +255,21 @@ class DataTests(Store):
                 self.assertEqual(len(obj["events"]),1)
                 self.assertEqual(obj["events"][0]["activity_count"],4)
 
+    def test_anki_export_import_round_trip_with_study_minutes(self):
+        self.ingest("anki",[Event("1",day="2024-02-29",count=1,meta={"elapsed_ms":125_000}),
+                            Event("2",day="2024-02-29",count=1,meta={"elapsed_ms":55_000})])
+        for fmt in ("csv","json"):
+            out=self.paths.data/("anki_export."+fmt)
+            export_file(self.db,out,fmt,"anki")
+            parsed=import_file(self.db,self.cfg,out,preview=True)
+            self.assertEqual((parsed["days"],parsed["sources"]),(1,["anki"]))
+            if fmt=="csv":
+                self.assertIn("study_minutes",out.read_text())
+                self.assertIn("2024-02-29,2,3",out.read_text())
+            else:
+                obj=json.loads(out.read_text())
+                self.assertEqual(obj["activities"][0],{"source":"anki","date":"2024-02-29","count":2,"study_minutes":3})
+
     def test_config_validation_and_update(self):
         config.configure(self.paths,{"timezone":"Asia/Ho_Chi_Minh","interval-anki":90})
         config.configure(self.paths,{"chesscom-user":"Demo_User"})

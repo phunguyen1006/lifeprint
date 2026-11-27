@@ -119,7 +119,7 @@ group('English month labels, Cairo rendering, and scaling',() => {
     }
     assert([0,1,3,6,12].every((n,i)=>cal.intensity(n,[2,5,10])===i),'intensity');
 });
-group('Hover, date selection, filter dropdown, and cleanup',() => {
+group('Hover, date selection, and cleanup',() => {
     const state=Object.create(ui.Lifeprint.prototype);
     const opts={'tooltips':true,'tooltip-detail':'full','click-behavior':'detail','show-chess':true,'show-anki':true};
     state.p=k=>opts[k];
@@ -137,16 +137,21 @@ group('Hover, date selection, filter dropdown, and cleanup',() => {
     assert(state.tipText.includes('<1 minute · 1 task'),'a short tracked task stays visible');
     state._hover('super_productivity','2024-02-27',0,0,{});
     assert(state.tipText.includes('0 minutes · 0 tasks'),'a day without tracked tasks');
+    state.dataSources.anki={days:{'2024-02-29':45,'2024-02-28':2,'2024-02-26':12},
+        study_minutes:{'2024-02-29':14,'2024-02-28':0,'2024-02-26':null},status:'connected',last_success:'2024-02-29'};
+    state._hover('anki','2024-02-29',0,0,{});
+    assert(state.tipText.includes('45 reviews · 14 minutes'),'both Anki day metrics');
+    state._hover('anki','2024-02-28',0,0,{});
+    assert(state.tipText.includes('2 reviews · <1 minute'),'a short Anki study session stays visible');
+    state._hover('anki','2024-02-27',0,0,{});
+    assert(state.tipText.includes('0 reviews · 0 minutes'),'a day without Anki reviews');
+    state._hover('anki','2024-02-26',0,0,{});
+    assert(state.tipText.includes('12 reviews · study time unavailable'),'Anki day without study time');
     state._render=()=>{};state._dayDetails=()=>{state.opened=true;};state._select('chess','2024-02-29');
     assert(state.selected.day==='2024-02-29' && state.opened,'select');
     state._select('chess','2024-02-29');assert(!state.selected,'deselect');
-    const menuItems=[];
-    state.filter='all';
-    state.filterMenu={isOpen:false,removeAll:()=>{},open:()=>state.filterMenu.isOpen=true,
-        addAction:(title,callback)=>{menuItems.push({title,callback});return {setShowDot:()=>{}};},destroy:()=>{}};
-    state._toggleFilter();
-    assert(state.filterMenu.isOpen && menuItems.map(a=>a.title).join() === 'All sources,Chess,Anki','visible filter choices');
-    menuItems[1].callback();assert(state.filter==='chess','filter selection');
+    assert(!('default-view' in schema),'default-view filter removed from schema');
+    assert(typeof ui.Lifeprint.prototype._toggleFilter === 'undefined','filter dropdown removed');
     state.timers=new Map();state._timer('sample',30000,()=>{throw new Error('leaked timer')});
     const timer=state.timers.get('sample');
     state.monitors=[[{disconnect:()=>{},cancel:()=>state.monitorGone=true},1]];
@@ -218,12 +223,12 @@ group('Save chess settings from Cinnamon before syncing',() => {
     native.finalize();
     if (failure) throw failure;
 });
-group('Header, multi-column grid layout, and minimalist statistics',() => {
+group('Header, multi-column grid layout, year floor 2023, and spinning sync',() => {
     assert(JSON.stringify(ui.resolveGrid(5,1,0)) === JSON.stringify({cols:1,totalRows:5,visibleRows:0}),'1 col default');
     assert(JSON.stringify(ui.resolveGrid(5,2,0)) === JSON.stringify({cols:2,totalRows:3,visibleRows:0}),'2 cols');
     assert(JSON.stringify(ui.resolveGrid(5,0,2)) === JSON.stringify({cols:3,totalRows:2,visibleRows:2}),'auto cols for 2 rows');
     assert(JSON.stringify(ui.resolveGrid(5,2,2)) === JSON.stringify({cols:2,totalRows:3,visibleRows:2}),'2x2 viewport');
-    assert(JSON.stringify(ui.resolveGrid(1,3,2)) === JSON.stringify({cols:1,totalRows:1,visibleRows:1}),'single filtered source');
+    assert(JSON.stringify(ui.resolveGrid(1,3,2)) === JSON.stringify({cols:1,totalRows:1,visibleRows:1}),'single source');
     for (const monitor of [480,800,1366,1920]) for (const uiScale of [1,1.5,2]) {
         for (const zoom of [60,100,155]) for (const cols of [1,2,3]) {
             const d=ui.cardGeometry(monitor,uiScale,zoom,9,3,cols,12);
@@ -234,14 +239,51 @@ group('Header, multi-column grid layout, and minimalist statistics',() => {
         }
     }
     const header=Object.create(ui.Lifeprint.prototype);
-    header.filterLabel={show(){this.visible=true;},hide(){this.visible=false;}};
-    header.filterIcon={};header.header={};header.brand={get_preferred_width:()=>[0,95]};
-    header.actions={remove_style_class_name(){},add_style_class_name(){},
-        get_preferred_width:()=>[0,header.filterLabel.visible ? 265 : 178]};
-    header._layoutHeader(650,1);assert(!header.header.vertical && header.filterLabel.visible,'wide toolbar');
-    header._layoutHeader(275,1);assert(header.header.vertical && header.filterLabel.visible,'stacked toolbar');
-    header._layoutHeader(220,1);assert(header.header.vertical && !header.filterLabel.visible,'compact filter');
-    assert(!('footer' in header) && typeof ui.Lifeprint.prototype._toggleStats === 'function','minimalist stats toggle without footer');
+    header.header={};header.brand={get_preferred_width:()=>[0,95]};
+    header.compact=false;
+    header.actions={
+        remove_style_class_name(){header.compact=false;},
+        add_style_class_name(){header.compact=true;},
+        get_preferred_width:()=>[0,header.compact ? 178 : 220]
+    };
+    header._layoutHeader(650,1);assert(!header.header.vertical && !header.compact,'wide toolbar');
+    header._layoutHeader(275,1);assert(header.header.vertical && !header.compact,'stacked toolbar');
+    header._layoutHeader(200,1);assert(header.header.vertical && header.compact,'compact toolbar');
+    assert(!('footer' in header) && typeof ui.Lifeprint.prototype._openStats === 'function' &&
+        typeof ui.Lifeprint.prototype._toggleStats === 'function' &&
+        typeof ui.Lifeprint.prototype._renderStats === 'undefined','standalone stats launcher without footer or inline stats');
+
+    // Year floor at 2023 + sync spin animation
+    assert(ui.MIN_YEAR === 2023,'minimum year is 2023');
+    assert(header._clampYear(2019, 2026) === 2023 && header._clampYear(0, 2026) === 2026,'_clampYear respects 2023 floor');
+    header.today = '2026-11-27';
+    header.year = 2023;
+    let steppedTo = null;
+    header._setYear = y => { steppedTo = y; };
+    header._year(-1);
+    assert(steppedTo === null,'cannot step earlier than 2023');
+    header._year(1);
+    assert(steppedTo === 2024,'can step forward from 2023');
+
+    header.dead = false;
+    header.timers = new Map();
+    header.refreshIcon = {rotation_angle_z: 0};
+    header.refreshButton = {
+        classes: new Set(),
+        add_style_class_name(c){this.classes.add(c);},
+        remove_style_class_name(c){this.classes.delete(c);}
+    };
+    header._startSyncSpin(100);
+    assert(header.timers.has('sync-spin') && header.refreshButton.classes.has('lp-syncing'),'sync spin started');
+    header.spinLastTick = GLib.get_monotonic_time() - 100000;
+    header._tickSyncSpin();
+    assert(header.refreshIcon.rotation_angle_z > 0,'sync icon rotates clockwise');
+    header.spinUntil = 0;
+    header.spinAngle = 355;
+    header.spinLastTick = GLib.get_monotonic_time() - 50000;
+    const cont = header._tickSyncSpin();
+    assert(cont === GLib.SOURCE_REMOVE && header.refreshIcon.rotation_angle_z === 0 && !header.timers.has('sync-spin'),
+        'sync spin stops cleanly at 0 deg');
 });
 group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize',() => {
     // 1. Cinnamon 500ms DESKLET_DESTROY_TIME reload race protection
@@ -304,7 +346,7 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
         newSettings.bind(key, 'option_' + key);
     }
     Object.assign(desk, {
-        dead:false, added:true, filter:'all', settings:newSettings, timers:new Map(),
+        dead:false, added:true, settings:newSettings, timers:new Map(),
         actor:{pos:[25,50], get_position(){return this.pos;}, set_position(x,y){this.pos=[x,y];}},
         root:{get_size:()=>[650,700]}, header:{vertical:false}, _draggable:{inhibit:false},
         p:k=>newState['option_'+k], _render:()=>{desk.rendered=(desk.rendered||0)+1;}, _notice:()=>{}
@@ -324,7 +366,7 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
     desk.resetSize();
     assert(desk.p('custom-width') === 0 && desk.p('custom-height') === 0, 'resetSize restores automatic dimensions');
 
-    // 4. Custom heatmap ordering, deduplication, fallback append, filter ordering, and resetOrder
+    // 4. Custom heatmap ordering, deduplication, fallback append, and resetOrder
     assert(ui.resolveOrder(null).join(',') === 'chess,anki,github,journal,readest,super_productivity,local_git,combined',
         'default heatmap order');
     assert(ui.resolveOrder([{source:'super_productivity'},{source:'readest'},{source:'super_productivity'},{source:'unknown'}]).slice(0,3).join(',') ===
@@ -334,11 +376,6 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
     desk._ensureValidOrder();
     assert(desk.p('heatmap-order').length === 8 && desk.p('heatmap-order')[0].source === 'super_productivity' &&
         desk.p('heatmap-order')[1].source === 'anki', '_ensureValidOrder preserves user order and heals missing entries');
-    const orderedFilter = [];
-    desk.filterMenu = {isOpen:false, removeAll:()=>{}, open:()=>{},
-        addAction:(title,cb)=>{orderedFilter.push(title); return {setShowDot:()=>{}};}};
-    desk._toggleFilter();
-    assert(orderedFilter[1] === 'Super Productivity' && orderedFilter[2] === 'Anki', 'filter menu follows custom heatmap order');
     desk.resetOrder();
     assert(desk.p('heatmap-order')[0].source === 'chess' && desk.p('heatmap-order')[5].source === 'super_productivity',
         'resetOrder restores default sequence');

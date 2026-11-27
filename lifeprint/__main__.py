@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .analytics import compute_analytics, compute_dashboard_analytics
 from .config import CORE, SOURCES, Paths, configure, file_lock, read_config
 from .database import backup, connect, detail, valid_day
 from .files import export_file, import_file
@@ -42,6 +43,19 @@ def parser():
     exp.add_argument("path", type=Path)
     exp.add_argument("--source", choices=SOURCES)
     exp.add_argument("--year", type=int)
+    an = sub.add_parser("analytics")
+    an.add_argument("--year", type=int, default=0)
+    an.add_argument("--preset", default="")
+    an.add_argument("--start", default=None)
+    an.add_argument("--end", default=None)
+    an.add_argument("--sources", default=None)
+    an.add_argument("--dashboard", action="store_true")
+    an.add_argument("--demo", action="store_true")
+    sui = sub.add_parser("stats-ui")
+    sui.add_argument("--year", type=int, default=0)
+    sui.add_argument("--preset", default="")
+    sui.add_argument("--demo", action="store_true")
+    sui.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("backup").add_argument("path", type=Path)
     return cli
 
@@ -73,10 +87,31 @@ def main(argv=None):
         cfg = configure(paths, updates, restore_chess=restore_chess)
     else:
         cfg = read_config(paths, recover=True)
+    if args.cmd == "stats-ui":
+        with contextlib.closing(connect(paths.db)):
+            pass
+        from .stats_ui import run_stats_ui
+        run_stats_ui(paths, year=args.year, preset=args.preset, demo=args.demo, self_test=args.self_test)
+        return
     with contextlib.closing(connect(paths.db)) as db:
         if args.cmd == "serve":
             daemon(db, paths)
             return
+        if args.cmd == "analytics":
+            db.execute("BEGIN")
+            if args.dashboard or args.preset or args.start or args.end or args.sources:
+                return compute_dashboard_analytics(
+                    db,
+                    paths,
+                    cfg,
+                    preset=args.preset or ("year" if args.year else "30d"),
+                    year=args.year,
+                    start_date=args.start,
+                    end_date=args.end,
+                    sources=args.sources,
+                    demo=args.demo,
+                )
+            return compute_analytics(db, paths, cfg, year=args.year, demo=args.demo)
         if args.cmd == "init":
             initialize(db, cfg)
             publish(db, paths, cfg)
@@ -104,7 +139,7 @@ def main(argv=None):
                                and Path("/proc", str(state["pid"])).is_dir())
             states = snapshot(db, cfg)["sources"]
             return {"service_running": running, "database": str(paths.db),
-                    "sources": {s: {k: v for k, v in states[s].items() if k not in ("days", "task_counts", "years")}
+                    "sources": {s: {k: v for k, v in states[s].items() if k not in ("days", "task_counts", "study_minutes", "years")}
                                 for s in SOURCES}}
         if args.cmd == "snapshot":
             publish(db, paths, cfg)

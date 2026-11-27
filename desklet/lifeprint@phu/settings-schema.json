@@ -62,7 +62,6 @@
       "title": "Calendar",
       "keys": [
         "display-year",
-        "default-view",
         "demo"
       ]
     },
@@ -307,28 +306,12 @@
   },
   "display-year": {
     "type": "spinbutton",
-    "description": "Display year (0 uses the current year)",
+    "description": "Display year (0 uses the current year, earliest 2023)",
     "default": 0,
     "min": 0,
     "max": 9999,
     "step": 1,
     "units": ""
-  },
-  "default-view": {
-    "type": "combobox",
-    "description": "Default activity filter",
-    "default": "all",
-    "options": {
-      "All sources": "all",
-      "Chess": "chess",
-      "Anki": "anki",
-      "GitHub": "github",
-      "Journal": "journal",
-      "Readest": "readest",
-      "Super Productivity": "super_productivity",
-      "Local Git": "local_git",
-      "Combined": "combined"
-    }
   },
   "tooltip-detail": {
     "type": "combobox",

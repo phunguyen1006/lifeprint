@@ -117,7 +117,7 @@ def anki(cfg, net, history, add):
     stream = "anki:" + signature(profile, wanted, cfg["anki-all-types"])
     old = history(stream)
     full_at = int(now().timestamp())
-    if full_at - old.get("full_at", 0) < 7 * 86400:
+    if full_at - old.get("full_at", 0) < 7 * 86400 and not (old.get("mode") == "legacy" and old.get("rules") != 2):
         full_at = old["full_at"]
     else:
         # A review from another device may arrive with an ID below the cursor.
@@ -126,7 +126,7 @@ def anki(cfg, net, history, add):
     def finish(cursor, note):
         if verify_profile and action("getActiveProfile") != profile:
             raise SyncError("disconnected", "The Anki profile changed during sync. Lifeprint will retry.")
-        return stream, {**cursor, "full_at": full_at}, note
+        return stream, {**cursor, "rules": 2, "full_at": full_at}, note
 
     if old.get("mode") not in ("legacy", "summary"):
         cursors = dict(old.get("rpc-cursors", {}))
@@ -155,11 +155,12 @@ def anki(cfg, net, history, add):
                 if not isinstance(row, list) or len(row) != 9:
                     raise ValueError("Invalid Anki review record.")
                 rid, card = integer(row[0], 1), integer(row[1], 1)
-                button, kind = integer(row[3]), integer(row[8])
+                button, elapsed_ms, kind = integer(row[3]), integer(row[7]), integer(row[8])
                 start = max(start, rid)
                 if cfg["anki-all-types"] or (button in (1, 2, 3, 4) and kind in (0, 1, 2, 3)):
                     add(Event(str(rid), at=stamp(rid, True), title=deck,
-                              meta={"deck": deck, "card_id": card, "review_type": kind, "ease": button}))
+                              meta={"deck": deck, "card_id": card, "review_type": kind,
+                                    "ease": button, "elapsed_ms": elapsed_ms}))
             cursors[deck] = start
     except Unsupported:
         if wanted or not cfg["anki-all-types"] or supported is not None and "getNumCardsReviewedByDay" not in supported:

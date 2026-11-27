@@ -10,6 +10,8 @@ Lifeprint runs as two independent user-space processes. Cinnamon loads the CJS d
 | `lifeprint/adapters/` | Source-specific fetchers, input validation, and incremental cursors (`chess`, `anki`, `github`, `journal`, `readest`, `super_productivity`, `local_git`) |
 | `lifeprint/database.py` | SQLite WAL schema (v3), migrations, staging tables, triggers, backups, and day detail queries |
 | `lifeprint/statistics.py` | Annual summaries, streaks, quartile thresholds, Combined counts, and atomic snapshot publishing |
+| `lifeprint/analytics.py`, `analytics_engine/` | Modular Personal Analytics engine (KPIs, equal-span comparisons, patterns, Tukey variability, Spearman/Pearson correlations, co-occurrence, records, per-source deep-dives, XP) with fingerprint LRU cache |
+| `lifeprint/stats_ui.py`, `ui/`, `charts.py` | Standalone GTK3 + WebKit2 Personal Analytics Dashboard (`lifeprintctl stats-ui`) backed by a private token-scoped `127.0.0.1` loopback server, tree-shaken Apache ECharts, Inter WOFF2, and Cairo fallback painters |
 | `lifeprint/service.py` | Sequential scheduler, exponential backoff, refresh request queue, and service heartbeat |
 | `lifeprint/files.py` | Transactional CSV/JSON import (with preview) and exclusive export |
 

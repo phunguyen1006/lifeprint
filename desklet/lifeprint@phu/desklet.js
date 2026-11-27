@@ -15,6 +15,7 @@ const {example} = require('./demo');
 const CORE = ['chess','anki','github','journal','readest','super_productivity'];
 const TRACKED = [...CORE,'local_git'];
 const SOURCES = [...TRACKED,'combined'];
+const MIN_YEAR = 2023;
 const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',
     super_productivity:'Super Productivity',local_git:'Local Git',combined:'Combined'};
 const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',
@@ -29,7 +30,7 @@ const TIMING = ['auto-sync',...TRACKED.map(s => 'interval-' + s),'retry-max'];
 const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
 const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','custom-width','custom-height','show-headings','show-stats',
-    'display-year','default-view','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
+    'display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
     'tooltips','tooltip-detail','animations','click-behavior','demo',
     ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
 const FLAT_STATS = {total:0,active:0,current:0,longest:0,average:0,week:0,month:0,best:null,cuts:[1,2,3]};
@@ -43,6 +44,17 @@ const quantity = (n,unit) => amount(n) + ' ' + unit + (n === 1 ? '' : 's');
 
 function dayQuantity(src, day, data, detail) {
     const count = detail?.count ?? data?.days?.[day] ?? 0;
+    if (src === 'anki') {
+        const minutes = detail ? detail.study_minutes : data?.study_minutes?.[day];
+        if (minutes === null || (minutes === undefined && Object.hasOwn(data?.days || {}, day))) {
+            return count === 0
+                ? quantity(0, 'review') + ' · ' + quantity(0, 'minute')
+                : quantity(count, 'review') + ' · study time unavailable';
+        }
+        const mins = minutes ?? 0;
+        const duration = mins === 0 && count > 0 ? '<1 minute' : quantity(mins, 'minute');
+        return quantity(count, 'review') + ' · ' + duration;
+    }
     if (src !== 'super_productivity') return quantity(count, UNIT[src]);
     const tasks = detail ? detail.task_count : data?.task_counts?.[day];
     if (tasks === null || (tasks === undefined && Object.hasOwn(data?.days || {}, day)))
@@ -204,8 +216,6 @@ class Lifeprint extends Desklet.Desklet {
         for (const key of [...BACKEND,...VISUAL,'import-file','import-source']) {
             this.settings.bind(key, 'option_' + key, () => this._changed(key));
         }
-        this.filter = this.p('default-view');
-        this.statsOpen = false;
         this.rows = {};
         this.edits = new Set();
         this.settingsWrites = Promise.resolve();
@@ -265,18 +275,6 @@ class Lifeprint extends Desklet.Desklet {
 
         this.actions = new St.BoxLayout({style_class:'lp-actions'});
         this.header.add(this.actions,{x_fill:false,x_align:St.Align.END});
-        this.filterButton = button('Activity filter',() => this._toggleFilter(),null,'lp-button lp-filter');
-        const filterContent = new St.BoxLayout({style_class:'lp-filter-content'});
-        this.filterLabel = label('All');
-        this.filterIcon = new St.Icon({icon_name:'pan-down-symbolic',icon_type:St.IconType.SYMBOLIC,icon_size:11});
-        filterContent.add_actor(this.filterLabel);
-        filterContent.add_actor(this.filterIcon);
-        this.filterButton.set_child(filterContent);
-        this.actions.add_actor(this.filterButton);
-        this.filterMenu = new PopupMenu.PopupMenu(this.filterButton,St.Side.TOP);
-        Main.uiGroup.add_actor(this.filterMenu.actor);
-        this.filterMenu.actor.hide();
-        this._menuManager.addMenu(this.filterMenu);
 
         const yearGroup = new St.BoxLayout({style_class:'lp-year-group'});
         this.previousButton = button('Previous year',() => this._year(-1),'go-previous-symbolic','lp-button lp-year-arrow');
@@ -291,10 +289,21 @@ class Lifeprint extends Desklet.Desklet {
         const statsIcon = GLib.file_test(iconFile,GLib.FileTest.IS_REGULAR)
             ? Gio.FileIcon.new(file(iconFile))
             : 'power-statistics-symbolic';
-        this.statsButton = button('Statistics overview',() => this._toggleStats(),statsIcon,'lp-button lp-action');
+        this.statsButton = button('Statistics',() => this._openStats(),statsIcon,'lp-button lp-action');
         this.actions.add_actor(this.statsButton);
 
-        this.refreshButton = button('Sync all sources',() => this.refreshAll(),'view-refresh-symbolic','lp-button lp-action');
+        this.refreshButton = new St.Button({
+            style_class:'lp-button lp-action',
+            can_focus:true,
+            accessible_name:'Sync all sources'
+        });
+        this.refreshIcon = new St.Icon({icon_name:'view-refresh-symbolic',icon_size:14,icon_type:St.IconType.SYMBOLIC});
+        this.refreshIcon.set_pivot_point(0.5, 0.5);
+        this.refreshButton.set_child(this.refreshIcon);
+        this.refreshButton.connect('clicked', () => {
+            this._startSyncSpin();
+            this.refreshAll();
+        });
         this.actions.add_actor(this.refreshButton);
         this.actions.add_actor(button('Settings',() => this.configureDesklet(),'preferences-system-symbolic','lp-button lp-action'));
 
@@ -303,10 +312,6 @@ class Lifeprint extends Desklet.Desklet {
         this.body = new St.BoxLayout({vertical:true});
         this.scroll.add_actor(this.body);
         this.root.add(this.scroll,{expand:true,x_fill:true,y_fill:true});
-
-        this.statsBox = new St.BoxLayout({vertical:true,style_class:'lp-panel'});
-        this.body.add_actor(this.statsBox);
-        this.statsBox.hide();
 
         this.gridLayout = new Clutter.GridLayout();
         this.gridBox = new St.Widget({layout_manager:this.gridLayout});
@@ -540,8 +545,8 @@ class Lifeprint extends Desklet.Desklet {
             this._menu.addMenuItem(item);
         };
         add('Sync all sources',() => this.refreshAll());
-        add('Sync selected source',() => this._refresh(this.selected?.src || this.filter));
-        add('Toggle statistics',() => this._toggleStats());
+        add('Sync selected source',() => this._refresh(this.selected?.src || 'all'));
+        add('Open statistics',() => this._openStats());
         add('Fit to screen',() => this.fitToScreen());
         add('Reset automatic size',() => this.resetSize());
         add('Open data folder',() => this._open(this.data));
@@ -674,7 +679,6 @@ class Lifeprint extends Desklet.Desklet {
         if (BACKEND.includes(key)) this.edits.add(key);
         if (CHESS_KEYS.includes(key)) this._timer('chess-config',1100,() => this._saveChess());
         if (key === 'enabled') this._apply([key]);
-        if (key === 'default-view') this.filter = this.p(key);
         if (key === 'heatmap-order') this._timer('order-normalize',180,() => this._ensureValidOrder());
         if (key === 'display-year' || key === 'demo' || key === 'click-behavior') this._closeDetails();
         this._timer('render',55,() => this._render());
@@ -741,16 +745,14 @@ class Lifeprint extends Desklet.Desklet {
         return this.settingsWrites;
     }
 
-    _saveSection(keys, updateDefaultFilter=false) {
+    _saveSection(keys) {
         this._ensureSettingsRegistered();
         this._ensureValidOrder();
-        if (updateDefaultFilter) this.filter = this.p('default-view');
         this._render();
         // Gtk.SpinButton commits typed digits 300ms after focus moves to the Save button;
         // commit once cleanly after that window to avoid duplicate subprocess & file writes.
         this._timer('save-commit',340,() => {
             this._syncSettingsFile();
-            if (updateDefaultFilter) this.filter = this.p('default-view');
             const merged = [...new Set([...keys,...this.edits])];
             this._apply(merged,false,true);
             this._render();
@@ -758,7 +760,7 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _saveChess() { return this._apply(CHESS_KEYS,true,false); }
-    saveSettings() { this._saveSection(['enabled'],true); }
+    saveSettings() { this._saveSection(['enabled']); }
     applySources() { this._saveSection(SOURCE_KEYS); }
     applyTiming() { this._saveSection(TIMING); }
     applyLevels() { this._saveSection(LEVELS); }
@@ -777,31 +779,105 @@ class Lifeprint extends Desklet.Desklet {
     }
     previewImport() { this._import(true); }
     applyImport() { this._import(false); }
-    refreshAll() { this._refresh('all'); }
+    refreshAll() { return this._refresh('all'); }
     async _refresh(s) {
-        if (!this.p('enabled')) { this._notice('Enable Lifeprint to sync.'); return; }
+        if (!this.p('enabled')) { this._notice('Enable Lifeprint to sync.'); return false; }
+        this._startSyncSpin();
         const source = s === 'combined' ? 'all' : s;
-        if ((source === 'all' || source === 'chess') && !await this._saveChess()) return;
-        if (this.dead) return;
+        if ((source === 'all' || source === 'chess') && !await this._saveChess()) return false;
+        if (this.dead) return false;
         return this._ctl(['refresh',source],() => {
             if (this.serviceOn === false) this._notice('Sync queued · Check lifeprint.service');
         });
     }
 
-    _toggleStats() {
-        this.statsOpen = !this.statsOpen;
-        this._render(this.statsOpen);
+    _startSyncSpin(minMs=900) {
+        if (this.dead || !this.refreshIcon) return;
+        const now = GLib.get_monotonic_time();
+        this.spinUntil = Math.max(this.spinUntil || 0, now + minMs * 1000);
+        this.refreshButton?.add_style_class_name('lp-syncing');
+        if (this.timers?.has('sync-spin')) return;
+        this.spinLastTick = now;
+        this.spinAngle = this.spinAngle || 0;
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 16, () => this._tickSyncSpin());
+        this.timers?.set('sync-spin', id);
     }
 
-    _setYear(y) { this._setSetting('display-year',y); this._closeDetails(); this._render(); }
-    _year(delta) {
-        const y = this.year + delta;
-        if (y > 0 && y <= Number(this.today.slice(0,4))) this._setYear(y);
+    _tickSyncSpin() {
+        if (this.dead || !this.refreshIcon) {
+            this.timers?.delete('sync-spin');
+            return GLib.SOURCE_REMOVE;
+        }
+        const t = GLib.get_monotonic_time();
+        const dt = Math.min(0.08, Math.max(0.008, (t - (this.spinLastTick || t)) / 1e6));
+        this.spinLastTick = t;
+        const syncing = Boolean(this.snap && TRACKED.some(s => this.snap.sources?.[s]?.status === 'syncing'));
+        const keepGoing = syncing || t < (this.spinUntil || 0);
+        const next = (this.spinAngle || 0) + dt * 450;
+        if (!keepGoing && next >= 360) {
+            this.spinAngle = 0;
+            this.refreshIcon.rotation_angle_z = 0;
+            this.refreshButton?.remove_style_class_name('lp-syncing');
+            this.timers?.delete('sync-spin');
+            return GLib.SOURCE_REMOVE;
+        }
+        this.spinAngle = keepGoing ? (next % 360) : next;
+        this.refreshIcon.rotation_angle_z = this.spinAngle % 360;
+        this.refreshButton?.add_style_class_name('lp-syncing');
+        return GLib.SOURCE_CONTINUE;
     }
-    _setFilter(source) {
-        this.filter = source;
+
+    _stopSyncSpin() {
+        if (this.timers?.has('sync-spin')) {
+            GLib.source_remove(this.timers.get('sync-spin'));
+            this.timers.delete('sync-spin');
+        }
+        this.spinAngle = 0;
+        this.spinUntil = 0;
+        if (this.refreshIcon) this.refreshIcon.rotation_angle_z = 0;
+        this.refreshButton?.remove_style_class_name('lp-syncing');
+    }
+
+    _openStats() {
+        const currentYear = Math.max(MIN_YEAR, Number((this.today || this._today()).slice(0,4)));
+        const y = this._clampYear(this.year || this.p('display-year'), currentYear);
+        const args = [this.cli, 'stats-ui', '--year', String(y)];
+        if (this.p('demo')) args.push('--demo');
+        try {
+            const [ok, pid] = GLib.spawn_async(null, args, null, GLib.SpawnFlags.DO_NOT_REAP_CHILD, null);
+            if (!ok) {
+                this._notice('Could not open Lifeprint Statistics.');
+                return;
+            }
+            GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, childPid => {
+                try { GLib.spawn_close_pid(childPid); } catch (e) {}
+            });
+        } catch (e) {
+            this._notice('Lifeprint service files missing. Run scripts/install.sh.');
+        }
+    }
+
+    _toggleStats() {
+        this._openStats();
+    }
+
+    _clampYear(rawYear, currentYear) {
+        const maxY = Math.max(MIN_YEAR, currentYear || MIN_YEAR);
+        const y = Number(rawYear) || 0;
+        return y > 0 ? Math.max(MIN_YEAR, Math.min(maxY, y)) : maxY;
+    }
+
+    _setYear(y) {
+        const currentYear = Math.max(MIN_YEAR, Number((this.today || this._today()).slice(0,4)));
+        const next = y === 0 ? 0 : this._clampYear(y, currentYear);
+        this._setSetting('display-year', next);
         this._closeDetails();
         this._render();
+    }
+    _year(delta) {
+        const currentYear = Math.max(MIN_YEAR, Number((this.today || this._today()).slice(0,4)));
+        const y = this.year + delta;
+        if (y >= MIN_YEAR && y <= currentYear) this._setYear(y);
     }
 
     _workBounds(monitor, ui) {
@@ -839,9 +915,7 @@ class Lifeprint extends Desklet.Desklet {
         const availW = Math.max(Math.ceil(280*ui),bounds.workW - bounds.margin*2);
         const availH = Math.max(Math.ceil(220*ui),bounds.workH - bounds.margin*2);
 
-        const visibleCount = SOURCES.filter(src =>
-            this.p('show-' + src) && (this.filter === 'all' || this.filter === src)
-        ).length || 1;
+        const visibleCount = SOURCES.filter(src => this.p('show-' + src)).length || 1;
         const {cols,totalRows,visibleRows} = resolveGrid(visibleCount,this.p('grid-columns'),this.p('grid-rows'));
         const rows = visibleRows > 0 ? visibleRows : Math.max(1,totalRows);
         const density = this.p('scale') / 100;
@@ -903,25 +977,15 @@ class Lifeprint extends Desklet.Desklet {
         this._notice('Heatmap order reset to default.');
     }
 
-    _toggleFilter() {
-        const animate = this.p('animations');
-        if (this.filterMenu.isOpen) { this.filterMenu.close(animate); return; }
-        this.filterMenu.removeAll();
-        for (const s of ['all',...this._orderedSources().filter(src => this.p('show-' + src))]) {
-            const item = this.filterMenu.addAction(LABEL[s],() => this._setFilter(s));
-            item.setShowDot(this.filter === s);
-        }
-        this.filterMenu.open(animate);
-    }
-
     _today() {
         return dateAt(new Date().toISOString(),this.snap?.timezone,'%Y-%m-%d');
     }
 
-    _render(animateStats=false) {
+    _render() {
         if (!this.root || this.dead) return;
         this.today = this._today();
-        this.year = this.p('display-year') || Number(this.today.slice(0,4));
+        const currentYear = Math.max(MIN_YEAR, Number(this.today.slice(0,4)));
+        this.year = this._clampYear(this.p('display-year'), currentYear);
         const demo = this.p('demo');
         const enabled = this.p('enabled');
         this.dataSources = demo ? example(this.year,this.today) : this.snap?.sources || {};
@@ -931,9 +995,8 @@ class Lifeprint extends Desklet.Desklet {
         const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
         const bounds = this._workBounds(monitor,ui);
 
-        if (this.filter !== 'all' && !this.p('show-' + this.filter)) this.filter = 'all';
         const visibleSources = enabled
-            ? this._orderedSources().filter(src => this.p('show-' + src) && (this.filter === 'all' || this.filter === src))
+            ? this._orderedSources().filter(src => this.p('show-' + src))
             : [];
         const {cols,totalRows,visibleRows} = resolveGrid(visibleSources.length,this.p('grid-columns'),this.p('grid-rows'));
         const rowsForFit = visibleRows > 0 ? visibleRows : totalRows;
@@ -982,14 +1045,18 @@ class Lifeprint extends Desklet.Desklet {
         this.body.set_style(`spacing:${Math.round(sectionGap*density)}px; padding-right:${Math.ceil(4*ui)}px;`);
 
         this.yearButton.get_child().set_text(String(this.year));
-        this.previousButton.reactive = this.year > 1;
-        this.nextButton.reactive = this.year < Number(this.today.slice(0,4));
-        this.previousButton.set_opacity(this.previousButton.reactive ? 255 : 95);
-        this.nextButton.set_opacity(this.nextButton.reactive ? 255 : 95);
-        this.filterLabel.set_text(this.filter === 'all' ? 'All' : LABEL[this.filter]);
-        this.filterButton.accessible_name = `Activity filter (${LABEL[this.filter]})`;
-        if (this.statsOpen) this.statsButton.add_style_class_name('lp-active');
-        else this.statsButton.remove_style_class_name('lp-active');
+        const canPrev = this.year > MIN_YEAR;
+        const canNext = this.year < currentYear;
+        this.previousButton.reactive = canPrev;
+        this.previousButton.can_focus = canPrev;
+        this.nextButton.reactive = canNext;
+        this.nextButton.can_focus = canNext;
+        this.previousButton.set_opacity(canPrev ? 255 : 80);
+        this.nextButton.set_opacity(canNext ? 255 : 80);
+        if (canPrev) this.previousButton.remove_style_class_name('lp-disabled');
+        else this.previousButton.add_style_class_name('lp-disabled');
+        if (canNext) this.nextButton.remove_style_class_name('lp-disabled');
+        else this.nextButton.add_style_class_name('lp-disabled');
         this._layoutHeader(content,ui);
 
         const arrangement = visibleSources.join(',') + ':' + cols;
@@ -1018,7 +1085,7 @@ class Lifeprint extends Desklet.Desklet {
             for (const [day,n] of Object.entries(data.days || {})) {
                 if (day.startsWith(String(this.year).padStart(4,'0') + '-')) {
                     // A task with less than a minute of logged time still gets the lightest shade.
-                    days[day] = n === 0 && data.task_counts?.[day] > 0 ? 1 : n;
+                    days[day] = n === 0 && (data.task_counts?.[day] > 0 || data.study_minutes?.[day] > 0) ? 1 : n;
                 }
             }
             const accent = this.p('theme') === 'mono' ? [0.83,0.85,0.83] : color(this.p('color-' + src));
@@ -1042,8 +1109,6 @@ class Lifeprint extends Desklet.Desklet {
             sampleChartHeight = row.chart.grid?.height || sampleChartHeight;
         }
 
-        this._renderStats(visibleSources,content,ui,animateStats);
-
         const headerActual = this.header?.get_preferred_height?.(content)?.[1] || Math.ceil((this.header.vertical ? 64 : 30)*scale);
         const chromeActual = Math.ceil((padding*2+2)*ui) + headerActual + Math.ceil(12*ui);
         const availCardHeight = targetHeight > 0
@@ -1051,7 +1116,7 @@ class Lifeprint extends Desklet.Desklet {
             : (fitScreen ? bounds.maxHeight : Math.max(240,(monitor?.height || 760) - Math.ceil(28*ui)));
         const monitorCapCss = Math.max(96,Math.floor((availCardHeight - chromeActual) / ui));
         let maxHeightCss = monitorCapCss;
-        if (targetHeight === 0 && visibleRows > 0 && visibleRows < totalRows && sampleChartHeight > 0 && !this.statsOpen && !this.selected) {
+        if (targetHeight === 0 && visibleRows > 0 && visibleRows < totalRows && sampleChartHeight > 0 && !this.selected) {
             const headCss = sampleHeadVisible ? Math.round((font+10)*density) : 0;
             const rowCss = Math.ceil(sampleChartHeight/ui) + headCss;
             const gapCss = Math.round(sectionGap*density);
@@ -1068,72 +1133,9 @@ class Lifeprint extends Desklet.Desklet {
         this._syncStateIndicator();
     }
 
-    _renderStats(visibleSources, content, ui, animate=false) {
-        if (!this.statsBox) return;
-        if (!this.statsOpen || !this.p('enabled') || !visibleSources.length) {
-            this.statsBox.hide();
-            return;
-        }
-        this.statsBox.destroy_all_children();
-        const head = new St.BoxLayout({style:'spacing:8px;'});
-        head.add(label(`Statistics · ${this.year}`,'lp-heading'),{expand:true,x_fill:false,x_align:St.Align.START});
-        const comb = this.dataSources.combined?.years?.[this.year];
-        if (comb && comb.active > 0) {
-            head.add_actor(label(`${quantity(comb.active,'active day')} · ${amount(comb.current)}d streak`,'lp-muted'));
-        }
-        head.add_actor(button('Close statistics',() => this._toggleStats(),'window-close-symbolic','lp-button lp-action'));
-        this.statsBox.add_actor(head);
-
-        const tableLayout = new Clutter.GridLayout();
-        tableLayout.set_row_spacing(Math.ceil(4*ui));
-        tableLayout.set_column_spacing(Math.ceil(12*ui));
-        const table = new St.Widget({layout_manager:tableLayout});
-        const wide = content >= 420*ui;
-
-        visibleSources.forEach((src,rowIdx) => {
-            const data = this.dataSources[src] || {};
-            const stats = data.years?.[this.year] || FLAT_STATS;
-            const accent = this.p('theme') === 'mono' ? [0.83,0.85,0.83] : color(this.p('color-' + src));
-            const colorCSS = 'rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')';
-
-            const nameCell = new St.BoxLayout({style_class:'lp-source',x_expand:true});
-            const dot = new St.Widget({style_class:'lp-source-dot',y_align:Clutter.ActorAlign.CENTER});
-            dot.set_style(`background-color:${colorCSS};`);
-            nameCell.add_actor(dot);
-            nameCell.add_actor(label(LABEL[src]));
-            tableLayout.attach(nameCell,0,rowIdx,1,1);
-
-            const known = stats.active || data.last_success || data.status === 'demo' || src === 'combined';
-            const state = STATUS[data.status] || STATUS.pending;
-            const totalText = known
-                ? (src === 'combined' ? quantity(stats.active,'day') : quantity(stats.total,UNIT[src]))
-                : state;
-            const totalCell = label(totalText,'lp-stat-num',Clutter.ActorAlign.END);
-            tableLayout.attach(totalCell,1,rowIdx,1,1);
-
-            const streakText = known ? `${amount(stats.current)}d · max ${amount(stats.longest)}d` : '';
-            tableLayout.attach(label(streakText,'lp-muted',Clutter.ActorAlign.END),2,rowIdx,1,1);
-
-            if (wide) {
-                const detailText = known ? `${amount(stats.average)}/d · ${amount(stats.month)}/mo` : '';
-                tableLayout.attach(label(detailText,'lp-muted',Clutter.ActorAlign.END),3,rowIdx,1,1);
-            }
-        });
-        this.statsBox.add_actor(table);
-        this.statsBox.show();
-        if (animate && this.p('animations')) {
-            this.statsBox.opacity = 160;
-            this.statsBox.ease({opacity:255,duration:120,mode:Clutter.AnimationMode.EASE_OUT_QUAD});
-        }
-    }
-
     _layoutHeader(content,uiScale) {
-        this.filterLabel.show();
-        this.filterIcon.icon_name = 'pan-down-symbolic';
         this.actions.remove_style_class_name('lp-actions-compact');
         if (this.actions.get_preferred_width(-1)[1] > content) {
-            this.filterLabel.hide();
-            this.filterIcon.icon_name = 'view-list-symbolic';
             this.actions.add_style_class_name('lp-actions-compact');
         }
         const toolbarWidth = this.brand.get_preferred_width(-1)[1] + this.actions.get_preferred_width(-1)[1];
@@ -1143,8 +1145,12 @@ class Lifeprint extends Desklet.Desklet {
     _syncStateIndicator() {
         if (!this.refreshButton) return;
         const syncing = TRACKED.some(s => this.snap?.sources?.[s]?.status === 'syncing');
-        if (syncing) this.refreshButton.add_style_class_name('lp-syncing');
-        else this.refreshButton.remove_style_class_name('lp-syncing');
+        if (syncing) {
+            this.refreshButton.add_style_class_name('lp-syncing');
+            this._startSyncSpin(300);
+        } else if (!this.timers?.has('sync-spin')) {
+            this.refreshButton.remove_style_class_name('lp-syncing');
+        }
     }
 
     _notice(text) {
@@ -1281,7 +1287,6 @@ class Lifeprint extends Desklet.Desklet {
         for (const proc of this.childrenProc) { try { proc.force_exit(); } catch (e) {} }
         this.childrenProc.clear();
         for (const row of Object.values(this.rows)) row.chart.dispose();
-        this.filterMenu?.destroy();
         this.tip.destroy();
         // Guard against Cinnamon's 500ms DESKLET_DESTROY_TIME race: if a reloaded desklet
         // has already registered in Main.settingsManager under the same uuid/instanceId,

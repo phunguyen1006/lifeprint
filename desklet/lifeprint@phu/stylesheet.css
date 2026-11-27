@@ -9,7 +9,6 @@
 .lp-title { font-weight: 600; }
 
 .lp-actions { spacing: 4px; }
-.lp-filter-content { spacing: 5px; }
 .lp-button {
     padding: 0;
     border-radius: 7px;
@@ -33,17 +32,21 @@
     color: #0f172a;
     background-color: rgba(15, 23, 42, 0.12);
 }
-.lp-filter { padding: 0 7px; min-height: 26px; font-weight: 500; }
 .lp-year-group { spacing: 1px; }
 .lp-year-arrow { min-width: 22px; min-height: 26px; }
 .lp-year-number { min-width: 38px; min-height: 26px; font-weight: 600; color: #d5dde9; }
 .lp-light .lp-year-number { color: #273446; }
 .lp-action { min-width: 26px; min-height: 26px; }
 .lp-actions-compact { spacing: 2px; }
-.lp-actions-compact .lp-filter { padding: 0 5px; }
 .lp-actions-compact .lp-year-arrow { min-width: 19px; }
 .lp-actions-compact .lp-year-number { min-width: 34px; }
 .lp-actions-compact .lp-action { min-width: 23px; }
+.lp-disabled, .lp-disabled:hover, .lp-disabled:focus, .lp-disabled:active {
+    background-color: transparent;
+}
+.lp-light .lp-disabled, .lp-light .lp-disabled:hover, .lp-light .lp-disabled:focus, .lp-light .lp-disabled:active {
+    background-color: transparent;
+}
 .lp-syncing { color: #8ab4f8; }
 .lp-light .lp-syncing { color: #2563eb; }
 

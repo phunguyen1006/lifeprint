@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'self'; connect-src 'self';" />
+  <title>Lifeprint · Statistics</title>
+  <link rel="stylesheet" href="styles/tokens.css" />
+  <link rel="stylesheet" href="styles/dashboard.css" />
+</head>
+<body>
+  <header class="app-chrome">
+    <div class="topbar">
+      <div class="brand-group">
+        <h1 class="page-title">Statistics</h1>
+        <span id="period-caption" class="period-caption tnum">Loading…</span>
+        <span id="demo-badge" class="badge-neutral" style="display:none">Demo Data</span>
+      </div>
+
+      <div class="global-controls" role="toolbar" aria-label="Global statistics controls">
+        <div class="seg-group" role="group" aria-label="Date range presets">
+          <button type="button" class="seg-btn js-date-preset" data-preset="7d" aria-pressed="false">7 Days</button>
+          <button type="button" class="seg-btn js-date-preset" data-preset="30d" aria-pressed="true">30 Days</button>
+          <button type="button" class="seg-btn js-date-preset" data-preset="90d" aria-pressed="false">90 Days</button>
+          <button type="button" class="seg-btn js-date-preset" data-preset="1y" aria-pressed="false">1 Year</button>
+          <button type="button" class="seg-btn js-date-preset" data-preset="all" aria-pressed="false">All Time</button>
+          <button type="button" class="seg-btn js-date-preset" data-preset="custom" aria-pressed="false">Custom</button>
+        </div>
+
+        <div id="custom-range-bar" class="custom-range-bar" aria-label="Custom date range">
+          <input id="input-custom-start" type="date" class="ctrl-date" aria-label="Start date" />
+          <span style="color:var(--text-muted)">→</span>
+          <input id="input-custom-end" type="date" class="ctrl-date" aria-label="End date" />
+          <button id="btn-apply-custom" type="button" class="ctrl-btn">Apply</button>
+        </div>
+
+        <button id="btn-compare-toggle" type="button" class="ctrl-btn" aria-pressed="true" title="Compare against preceding equal-length period">
+          Compare Prior
+        </button>
+        <button id="btn-reset-filters" type="button" class="ctrl-btn" title="Reset filters to default"></button>
+        <button id="btn-sync-now" type="button" class="ctrl-btn" title="Sync all sources"></button>
+        <button id="btn-theme-toggle" type="button" class="ctrl-btn ctrl-icon-only" aria-label="Toggle light or dark theme"></button>
+      </div>
+    </div>
+
+    <div class="subbar">
+      <div class="subbar-inner">
+        <nav class="section-nav" aria-label="Statistics sections">
+          <a href="#sec-overview" class="nav-link js-nav-section is-active">Overview</a>
+          <a href="#sec-trends" class="nav-link js-nav-section">Trends</a>
+          <a href="#sec-breakdown" class="nav-link js-nav-section">Breakdown</a>
+          <a href="#sec-patterns" class="nav-link js-nav-section">Patterns</a>
+          <a href="#sec-correlations" class="nav-link js-nav-section">Correlations</a>
+          <a href="#sec-records" class="nav-link js-nav-section">Records</a>
+          <a href="#sec-sources" class="nav-link js-nav-section">Sources</a>
+          <a href="#sec-xp" class="nav-link js-nav-section">XP</a>
+        </nav>
+
+        <div id="global-source-chips" class="source-filter-strip" role="group" aria-label="Filter activity sources"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="dashboard-main">
+    <div id="no-sources-banner" style="display:none;margin-bottom:20px">
+      <div class="empty-state">
+        <p class="empty-state-title">Connect an activity source to view analytics.</p>
+        <p class="empty-state-desc">Open Lifeprint Desklet Settings → Sources to connect Chess, Anki, GitHub, Obsidian Journal, Readest, Super Productivity, or Local Git.</p>
+      </div>
+    </div>
+
+    <!-- 1. OVERVIEW -->
+    <section id="sec-overview" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">Overview</h2>
+          <p class="section-desc">Unit-pure activity summary, synchronized timeline, and contribution cadence.</p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div id="kpi-strip" class="kpi-strip"></div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h3 class="panel-title">Unified Activity Timeline</h3>
+              <p id="timeline-mode-note" class="panel-subtitle"></p>
+            </div>
+            <div class="panel-controls">
+              <div class="seg-group" role="group" aria-label="Timeline granularity">
+                <button type="button" class="seg-btn js-tl-gran" data-gran="daily" aria-pressed="true">Daily</button>
+                <button type="button" class="seg-btn js-tl-gran" data-gran="weekly" aria-pressed="false">Weekly</button>
+                <button type="button" class="seg-btn js-tl-gran" data-gran="monthly" aria-pressed="false">Monthly</button>
+              </div>
+              <div class="seg-group" role="group" aria-label="Timeline layout mode">
+                <button type="button" class="seg-btn js-tl-mode" data-mode="multiples" aria-pressed="true">Small Multiples</button>
+                <button type="button" class="seg-btn js-tl-mode" data-mode="normalized" aria-pressed="false">Normalized (0–100%)</button>
+                <button type="button" class="seg-btn js-tl-mode" data-mode="duration" aria-pressed="false">Duration Only</button>
+              </div>
+              <button id="btn-tl-ma" type="button" class="ctrl-btn" aria-pressed="true">Moving Avg</button>
+              <span class="js-expand-slot" data-target-chart="unified-timeline" data-target-title="Unified Activity Timeline"></span>
+            </div>
+          </div>
+          <div id="timeline-source-toggles" class="source-filter-strip"></div>
+          <div id="chart-unified-timeline" class="chart-box chart-box-lg"></div>
+        </div>
+
+        <div class="grid-asym-8-4" style="margin-top:16px">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 id="contrib-year-label" class="panel-title">Unified Contribution Calendar</h3>
+                <p class="panel-subtitle">Number of active selected sources per day. Click any square to inspect.</p>
+              </div>
+              <span class="js-expand-slot" data-target-chart="contribution-calendar" data-target-title="Unified Contribution Calendar"></span>
+            </div>
+            <div id="chart-contribution-calendar" class="chart-box" style="min-height:175px;height:175px"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Daily Breadth Distribution</h3>
+                <p class="panel-subtitle">Share of days by active source count</p>
+              </div>
+            </div>
+            <div id="chart-breadth-dist" class="chart-box" style="min-height:175px;height:175px"></div>
+          </div>
+        </div>
+
+        <div id="overview-insights" class="insights-list"></div>
+      </div>
+    </section>
+
+    <!-- 2. TRENDS & PROGRESS -->
+    <section id="sec-trends" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">Trends &amp; Progress</h2>
+          <p class="section-desc">Moving averages, cumulative accumulation, equal-span period comparisons, and multi-year rhythm.</p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Activity Trends (7d &amp; 30d Moving Averages)</h3>
+                <p class="panel-subtitle">Toggle individual series in the legend</p>
+              </div>
+              <div class="panel-controls">
+                <select id="select-trend-source" class="ctrl-select" aria-label="Select activity trend source"></select>
+                <span class="js-expand-slot" data-target-chart="activity-trends" data-target-title="Activity Trends"></span>
+              </div>
+            </div>
+            <div id="chart-activity-trends" class="chart-box"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Cumulative Progress</h3>
+                <p class="panel-subtitle">Accumulated volume vs prior equal-length trajectory</p>
+              </div>
+              <div class="panel-controls">
+                <select id="select-cumulative-metric" class="ctrl-select" aria-label="Select cumulative metric"></select>
+                <span class="js-expand-slot" data-target-chart="cumulative-progress" data-target-title="Cumulative Progress"></span>
+              </div>
+            </div>
+            <div id="chart-cumulative-progress" class="chart-box"></div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h3 class="panel-title">Equal-Span Period Comparison</h3>
+              <p id="period-comp-subtitle" class="panel-subtitle"></p>
+            </div>
+            <div class="panel-controls">
+              <div class="seg-group" role="group" aria-label="Comparison horizon">
+                <button type="button" class="seg-btn js-period-mode" data-period="week" aria-pressed="false">Week vs Week</button>
+                <button type="button" class="seg-btn js-period-mode" data-period="month" aria-pressed="true">Month vs Month</button>
+                <button type="button" class="seg-btn js-period-mode" data-period="quarter" aria-pressed="false">Quarter vs Quarter</button>
+                <button type="button" class="seg-btn js-period-mode" data-period="year" aria-pressed="false">Year vs Year</button>
+              </div>
+            </div>
+          </div>
+          <div class="grid-asym-7-5">
+            <div id="chart-period-comparison" class="chart-box chart-box-sm"></div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Activity</th>
+                    <th class="num">Current</th>
+                    <th class="num">Prior</th>
+                    <th class="num">Change</th>
+                  </tr>
+                </thead>
+                <tbody id="period-comp-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h3 class="panel-title">Long-Term Monthly Presence</h3>
+              <p class="panel-subtitle">Historical active-day density across months without productivity scoring</p>
+            </div>
+            <span class="js-expand-slot" data-target-chart="long-term-matrix" data-target-title="Long-Term Monthly Presence"></span>
+          </div>
+          <div id="chart-long-term-matrix" class="chart-box chart-box-sm"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. ACTIVITY BREAKDOWN -->
+    <section id="sec-breakdown" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">Activity Breakdown</h2>
+          <p class="section-desc">Recorded duration allocation, active-day consistency, and sortable source comparison.</p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Recorded Time Distribution</h3>
+                <p class="panel-subtitle">Strictly sources with native duration timers</p>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" role="group" aria-label="Time distribution chart style">
+                  <button type="button" class="seg-btn js-time-chart-type" data-type="bar" aria-pressed="true">Bar</button>
+                  <button type="button" class="seg-btn js-time-chart-type" data-type="donut" aria-pressed="false">Donut</button>
+                  <button type="button" class="seg-btn js-time-chart-type" data-type="treemap" aria-pressed="false">Treemap</button>
+                </div>
+              </div>
+            </div>
+            <div id="time-dist-wrap">
+              <div id="chart-time-distribution" class="chart-box chart-box-sm"></div>
+            </div>
+            <p id="time-dist-note" class="panel-note"></p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Active-Day Frequency by Source</h3>
+                <p class="panel-subtitle">Comparable count of active days and period consistency %</p>
+              </div>
+            </div>
+            <div id="chart-activity-frequency" class="chart-box chart-box-sm"></div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h3 class="panel-title">Activity Comparison Table</h3>
+              <p class="panel-subtitle">Click column headers to sort; each source preserves its exact native unit</p>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th class="sortable js-sort-breakdown" data-sort="label">Activity</th>
+                  <th class="num sortable js-sort-breakdown" data-sort="total">Total</th>
+                  <th class="num sortable js-sort-breakdown" data-sort="daily_avg">Daily Average</th>
+                  <th class="num sortable js-sort-breakdown" data-sort="active_days">Active Days</th>
+                  <th class="num sortable js-sort-breakdown" data-sort="prev_total">Previous Period</th>
+                  <th class="num sortable js-sort-breakdown" data-sort="change">Change</th>
+                  <th class="num">Trend</th>
+                </tr>
+              </thead>
+              <tbody id="breakdown-table-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. ACTIVITY PATTERNS -->
+    <section id="sec-patterns" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">Activity Patterns</h2>
+          <p class="section-desc">24-hour local circadian density, weekday rhythm, calendar modes, and statistical variability.</p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h3 class="panel-title">Hourly Activity Heatmap (24h × Mon–Sun)</h3>
+              <p id="hourly-source-note" class="panel-subtitle"></p>
+            </div>
+            <div class="panel-controls">
+              <select id="select-hourly-source" class="ctrl-select" aria-label="Select hourly source"></select>
+              <span class="js-expand-slot" data-target-chart="hourly-heatmap" data-target-title="Hourly Activity Heatmap"></span>
+            </div>
+          </div>
+          <div id="hourly-heatmap-wrap">
+            <div id="chart-hourly-heatmap" class="chart-box" style="height:245px"></div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top:16px">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Day of Week Analysis</h3>
+                <p id="weekday-weekend-summary" class="panel-subtitle"></p>
+              </div>
+              <div class="panel-controls">
+                <select id="select-weekday-source" class="ctrl-select" aria-label="Select weekday source"></select>
+                <div class="seg-group" role="group" aria-label="Weekday statistic">
+                  <button type="button" class="seg-btn js-wd-stat" data-stat="avg_calendar" aria-pressed="true">Mean</button>
+                  <button type="button" class="seg-btn js-wd-stat" data-stat="median_active" aria-pressed="false">Median</button>
+                  <button type="button" class="seg-btn js-wd-stat" data-stat="tracked_minutes" aria-pressed="false">Time</button>
+                </div>
+              </div>
+            </div>
+            <div id="chart-weekday-analysis" class="chart-box chart-box-sm"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Calendar Density Modes</h3>
+                <p class="panel-subtitle">Switch between monthly, quarterly, and annual views</p>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" role="group" aria-label="Calendar view mode">
+                  <button type="button" class="seg-btn js-cal-mode" data-cal="month" aria-pressed="false">Monthly</button>
+                  <button type="button" class="seg-btn js-cal-mode" data-cal="quarter" aria-pressed="true">Quarterly</button>
+                  <button type="button" class="seg-btn js-cal-mode" data-cal="year" aria-pressed="false">Yearly</button>
+                </div>
+              </div>
+            </div>
+            <div id="chart-calendar-patterns" class="chart-box chart-box-sm"></div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <h3 class="panel-title">Variability &amp; Spread Analysis</h3>
+              <p class="panel-subtitle">Active-day quartiles, median, percentiles, and frequency histogram</p>
+            </div>
+            <div class="panel-controls">
+              <select id="select-variability-metric" class="ctrl-select" aria-label="Select variability metric"></select>
+            </div>
+          </div>
+          <div id="variability-stats-strip" class="stat-pills-grid"></div>
+          <div id="variability-charts-wrap" class="grid-2">
+            <div><div id="chart-variability-boxplot" class="chart-box chart-box-sm" style="height:190px;min-height:190px"></div></div>
+            <div><div id="chart-variability-histogram" class="chart-box chart-box-sm" style="height:190px;min-height:190px"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. CROSS-ACTIVITY ANALYTICS -->
+    <section id="sec-correlations" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">Cross-Activity Analytics</h2>
+          <p class="section-desc">Daily metric correlations, pairwise scatter exploration, and same-day co-occurrence.</p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Correlation Matrix</h3>
+                <p class="panel-subtitle">Click any cell to inspect pair in Scatter Explorer</p>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" role="group" aria-label="Correlation coefficient method">
+                  <button type="button" class="seg-btn js-corr-method" data-method="spearman" aria-pressed="true">Spearman (ρ)</button>
+                  <button type="button" class="seg-btn js-corr-method" data-method="pearson" aria-pressed="false">Pearson (r)</button>
+                </div>
+                <span class="js-expand-slot" data-target-chart="correlation-matrix" data-target-title="Correlation Matrix"></span>
+              </div>
+            </div>
+            <div id="corr-matrix-wrap">
+              <div id="chart-correlation-matrix" class="chart-box" style="height:290px"></div>
+            </div>
+            <p id="corr-methodology-note" class="panel-note"></p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Scatter Plot Explorer</h3>
+                <p id="scatter-pair-summary" class="panel-subtitle">Each point is one calendar day; click to inspect</p>
+              </div>
+              <div class="panel-controls">
+                <select id="select-scatter-x" class="ctrl-select" aria-label="X-axis metric"></select>
+                <select id="select-scatter-y" class="ctrl-select" aria-label="Y-axis metric"></select>
+                <button id="btn-scatter-nonzero" type="button" class="ctrl-btn" aria-pressed="false" title="Hide days where both metrics equal zero">Active Only</button>
+                <span class="js-expand-slot" data-target-chart="scatter-explorer" data-target-title="Scatter Plot Explorer"></span>
+              </div>
+            </div>
+            <div id="scatter-explorer-wrap">
+              <div id="chart-scatter-explorer" class="chart-box" style="height:290px"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top:16px">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Conditional Co-occurrence P(Col | Row)</h3>
+                <p class="panel-subtitle">Share of row-active days where column source was also active</p>
+              </div>
+            </div>
+            <div id="cooccurrence-wrap">
+              <div id="chart-cooccurrence" class="chart-box chart-box-sm"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Frequent Daily Combinations</h3>
+                <p class="panel-subtitle">UpSet-style breakdown of co-occurring active sources</p>
+              </div>
+            </div>
+            <div id="overlap-combinations-list" class="overlap-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. PERSONAL RECORDS -->
+    <section id="sec-records" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">Personal Records</h2>
+          <p class="section-desc">Historical single-day peaks and longest unbroken streaks. Click any record to inspect that day.</p>
+        </div>
+        <div class="section-actions">
+          <div class="seg-group" role="group" aria-label="Personal records scope">
+            <button type="button" class="seg-btn js-records-scope" data-scope="all_time" aria-pressed="true">All-Time History</button>
+            <button type="button" class="seg-btn js-records-scope" data-scope="period" aria-pressed="false">Selected Period</button>
+          </div>
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div id="records-ledger-container"></div>
+      </div>
+    </section>
+
+    <!-- 7. SOURCE-SPECIFIC ANALYTICS -->
+    <section id="sec-sources" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">Source-Specific Analytics</h2>
+          <p class="section-desc">Deep-dive metrics tailored to each adapter's real recorded schema.</p>
+        </div>
+        <div class="section-actions">
+          <div id="source-analytics-tabs" class="seg-group" role="group" aria-label="Select source for deep-dive analytics"></div>
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div id="source-analytics-body"></div>
+      </div>
+    </section>
+
+    <!-- 8. XP STATISTICS INTEGRATION -->
+    <section id="sec-xp" class="dash-section">
+      <div class="section-header">
+        <div class="section-title-group">
+          <h2 class="section-title">XP Analytics</h2>
+          <p class="section-desc">Monochrome breakdown of Lifeprint's existing 5-branch and multi-habit synergy XP ledger.</p>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="collapse-toggle js-collapse-section" aria-expanded="true"></button>
+        </div>
+      </div>
+
+      <div class="section-body">
+        <div id="xp-summary-pills"></div>
+
+        <div class="grid-2" style="margin-top:14px">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">XP History &amp; Accumulation</h3>
+                <p class="panel-subtitle">Daily, weekly, monthly, and cumulative XP</p>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" role="group" aria-label="XP time aggregation">
+                  <button type="button" class="seg-btn js-xp-gran" data-gran="daily" aria-pressed="true">Daily</button>
+                  <button type="button" class="seg-btn js-xp-gran" data-gran="weekly" aria-pressed="false">Weekly</button>
+                  <button type="button" class="seg-btn js-xp-gran" data-gran="monthly" aria-pressed="false">Monthly</button>
+                  <button type="button" class="seg-btn js-xp-gran" data-gran="cumulative" aria-pressed="false">Cumulative</button>
+                </div>
+              </div>
+            </div>
+            <div id="chart-xp-history" class="chart-box chart-box-sm"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">XP Distribution by Activity</h3>
+                <p class="panel-subtitle">Period XP contribution across sources and synergy</p>
+              </div>
+            </div>
+            <div id="chart-xp-distribution" class="chart-box chart-box-sm"></div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-top:14px">
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Skill Branches (All-Time)</h3>
+                <p class="panel-subtitle">Unchanged progression equations since 2023</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Branch</th>
+                    <th class="num">Level</th>
+                    <th class="num">Total XP</th>
+                    <th class="num">Next Level</th>
+                  </tr>
+                </thead>
+                <tbody id="xp-skills-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Level Progression History</h3>
+                <p class="panel-subtitle">Dates when overall Character Level advanced</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th class="num">Milestone</th>
+                    <th class="num">Cumulative XP</th>
+                  </tr>
+                </thead>
+                <tbody id="xp-levels-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Slide-Over Daily Detail Drill-Down Drawer -->
+  <div id="day-drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="day-detail-drawer" class="detail-drawer" aria-hidden="true" aria-label="Daily activity detail">
+    <div class="drawer-head">
+      <div>
+        <div style="font-size:11px;color:var(--text-secondary)">Daily Detail</div>
+        <strong id="drawer-date-title" class="tnum" style="font-size:16px"></strong>
+      </div>
+      <button id="btn-close-drawer" type="button" class="ctrl-btn ctrl-icon-only" aria-label="Close daily detail"></button>
+    </div>
+    <div id="drawer-body-content" class="drawer-body"></div>
+  </aside>
+
+  <!-- Expanded Chart Modal -->
+  <div id="expand-modal-backdrop" class="drawer-backdrop"></div>
+  <div id="expand-chart-modal" class="expand-modal" role="dialog" aria-modal="true" aria-labelledby="expand-modal-title">
+    <div class="panel-header">
+      <h3 id="expand-modal-title" class="panel-title" style="font-size:15px"></h3>
+      <button id="btn-close-expand" type="button" class="ctrl-btn ctrl-icon-only" aria-label="Close expanded chart"></button>
+    </div>
+    <div id="expand-modal-canvas" class="expand-chart-canvas"></div>
+  </div>
+
+  <script src="vendor/echarts.bundle.min.js"></script>
+  <script src="js/icons.js"></script>
+  <script src="js/charts-theme.js"></script>
+  <script src="js/components.js"></script>
+  <script src="js/section-overview.js"></script>
+  <script src="js/section-trends.js"></script>
+  <script src="js/section-breakdown.js"></script>
+  <script src="js/section-patterns.js"></script>
+  <script src="js/section-cross.js"></script>
+  <script src="js/section-records.js"></script>
+  <script src="js/section-sources.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -305,10 +305,14 @@ class Install:
 
     def check(self):
         for p in (self.desk/"metadata.json",self.desk/"desklet.js",self.desk/"settings-schema.json",
-                  self.cli,self.unit,self.data/"lifeprint.sqlite3",self.conf/"lifeprint/config.json",
-                  self.cache/"lifeprint/snapshot.json"):
+                  self.cli,self.app/"lifeprint/analytics.py",self.app/"lifeprint/charts.py",
+                  self.app/"lifeprint/stats_ui.py",self.unit,self.data/"lifeprint.sqlite3",
+                  self.conf/"lifeprint/config.json",self.cache/"lifeprint/snapshot.json"):
             print(("OK   " if p.is_file() else "MISSING"),p)
         if not self.cli.is_file(): raise RuntimeError("Lifeprint is not installed at this path.")
+        for mod in ("analytics.py", "charts.py", "stats_ui.py", "ui/index.html", "ui/vendor/echarts.bundle.min.js"):
+            if not (self.app / "lifeprint" / mod).is_file():
+                raise RuntimeError("The backend is missing " + mod)
         metadata = json.loads((self.desk / "metadata.json").read_text())
         if metadata.get("uuid") != UUID or not self.unit.is_file() or not self.data.joinpath("lifeprint.sqlite3").is_file():
             raise RuntimeError("An installation component is missing.")

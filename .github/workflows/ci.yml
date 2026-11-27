@@ -23,9 +23,9 @@ jobs:
         with:
           node-version: 22
 
-      - name: Validate desklet JavaScript syntax & settings schema
+      - name: Validate desklet and dashboard JavaScript syntax & settings schema
         run: |
-          for f in desklet/lifeprint@phu/*.js tests/native.js; do
+          for f in desklet/lifeprint@phu/*.js lifeprint/ui/js/*.js tests/native.js; do
             node --check "$f"
           done
           python3 -c '

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .adapters.common import name, sequence, web_link
 from .config import SOURCES, get_zone, now
-from .database import COLUMNS, Event, effective, integer, productivity_days, stamp, transaction, valid_day
+from .database import COLUMNS, Event, anki_days, effective, integer, productivity_days, stamp, transaction, valid_day
 
 
 def source_name(value):
@@ -71,6 +71,8 @@ def parse_file(path, selected):
             meta["task_count"] = import_count(row["task_count"])
             if count and not meta["task_count"]:
                 raise ValueError("Tracked minutes must belong to at least one task.")
+        if src == "anki" and row.get("study_minutes") not in (None, ""):
+            meta["study_minutes"] = import_count(row["study_minutes"])
         ev = Event("day:" + day, day=day, count=count, kind="summary", title="Imported daily total", meta=meta)
         if (src, ev.uid) in events and events[src, ev.uid] != ev:
             raise ValueError("The file lists two different totals for the same day.")
@@ -116,13 +118,18 @@ def export_file(db, dest, fmt, source=None, year=None):
     for src in selected:
         if src == "super_productivity":
             totals = productivity_days(db)
+            extra_key = "task_count"
+        elif src == "anki":
+            totals = anki_days(db)
+            extra_key = "study_minutes"
         else:
             totals = {day: (count, None) for day, count in effective(db, src).items()}
-        for day, (count, tasks) in sorted(totals.items()):
+            extra_key = None
+        for day, (count, extra) in sorted(totals.items()):
             if not year or int(day[:4]) == year:
                 row = {"source": src, "date": day, "count": count}
-                if tasks is not None:
-                    row["task_count"] = tasks
+                if extra is not None:
+                    row[extra_key] = extra
                 activities.append(row)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=dest.parent,
                                      delete=False) as fh:
@@ -130,8 +137,9 @@ def export_file(db, dest, fmt, source=None, year=None):
         try:
             if fmt == "csv":
                 fields = ["source", "date", "count"]
-                if any("task_count" in row for row in activities):
-                    fields.append("task_count")
+                for key in ("task_count", "study_minutes"):
+                    if any(key in row for row in activities):
+                        fields.append(key)
                 writer = csv.DictWriter(fh, fieldnames=fields)
                 writer.writeheader()
                 writer.writerows(activities)
