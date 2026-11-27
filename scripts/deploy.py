@@ -55,6 +55,8 @@ class Install:
         return require_run([self.cli, *args], env=self.env)
 
     def preflight(self):
+        for lib in ("sqlite3", "zoneinfo"):
+            __import__(lib)
         if not self.stage:
             cinnamon = shutil.which("cinnamon")
             if not cinnamon or "Cinnamon" not in require_run([cinnamon, "--version"]):
@@ -62,10 +64,9 @@ class Install:
             mint = any(l == "ID=linuxmint" for l in Path("/etc/os-release").read_text().splitlines())
             if not mint:
                 print("Linux Mint was not detected. Using the installed Cinnamon session.")
-        for lib in ("sqlite3", "zoneinfo", "gi"):
-            __import__(lib)
-        if not shutil.which("cjs"):
-            raise RuntimeError("Cinnamon CJS is missing.")
+            __import__("gi")
+            if not shutil.which("cjs"):
+                raise RuntimeError("Cinnamon CJS is missing.")
         for d in (self.share, self.conf, self.cache, self.desk.parent, self.app.parent, self.unit.parent):
             ancestor = next(p for p in (d, *d.parents) if p.exists())
             if not os.access(ancestor, os.W_OK):

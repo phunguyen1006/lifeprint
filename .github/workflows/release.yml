@@ -35,4 +35,3 @@ jobs:
             releases/*.tar.gz
             releases/*.zip
             releases/SHA256SUMS.txt
-          generate_release_notes: true
