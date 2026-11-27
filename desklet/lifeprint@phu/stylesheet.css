@@ -1,0 +1,109 @@
+.lifeprint {
+    color: #e6ebf2;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    spacing: 10px;
+}
+.lp-light { color: #1b2430; border-color: rgba(15, 23, 42, 0.10); }
+.lp-toolbar { spacing: 10px; }
+.lp-title { font-weight: 600; }
+
+.lp-actions { spacing: 4px; }
+.lp-filter-content { spacing: 5px; }
+.lp-button {
+    padding: 0;
+    border-radius: 7px;
+    color: #9aa5b5;
+    background-color: transparent;
+}
+.lp-light .lp-button { color: #556377; }
+.lp-button:hover, .lp-button:focus {
+    color: #eef3fa;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+.lp-light .lp-button:hover, .lp-light .lp-button:focus {
+    color: #1b2430;
+    background-color: rgba(15, 23, 42, 0.07);
+}
+.lp-button:active, .lp-active {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+.lp-light .lp-button:active, .lp-light .lp-active {
+    color: #0f172a;
+    background-color: rgba(15, 23, 42, 0.12);
+}
+.lp-filter { padding: 0 7px; min-height: 26px; font-weight: 500; }
+.lp-year-group { spacing: 1px; }
+.lp-year-arrow { min-width: 22px; min-height: 26px; }
+.lp-year-number { min-width: 38px; min-height: 26px; font-weight: 600; color: #d5dde9; }
+.lp-light .lp-year-number { color: #273446; }
+.lp-action { min-width: 26px; min-height: 26px; }
+.lp-actions-compact { spacing: 2px; }
+.lp-actions-compact .lp-filter { padding: 0 5px; }
+.lp-actions-compact .lp-year-arrow { min-width: 19px; }
+.lp-actions-compact .lp-year-number { min-width: 34px; }
+.lp-actions-compact .lp-action { min-width: 23px; }
+.lp-syncing { color: #8ab4f8; }
+.lp-light .lp-syncing { color: #2563eb; }
+
+.lp-section { spacing: 2px; }
+.lp-section-head { spacing: 6px; }
+.lp-source { spacing: 6px; }
+.lp-source-dot { width: 6px; height: 6px; border-radius: 6px; }
+.lp-heading { font-weight: 600; }
+.lp-total { font-weight: 500; text-align: right; color: #8b95a7; }
+.lp-light .lp-total { color: #64748b; }
+
+.lp-panel {
+    background-color: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    padding: 9px 11px;
+    spacing: 6px;
+}
+.lp-light .lp-panel {
+    background-color: rgba(15, 23, 42, 0.035);
+    border-color: rgba(15, 23, 42, 0.08);
+}
+.lp-muted { color: #8b95a7; }
+.lp-light .lp-muted { color: #64748b; }
+.lp-stat-num { font-weight: 500; text-align: right; }
+.lp-link { padding: 2px 0; text-align: left; color: #c7d6ec; }
+.lp-light .lp-link { color: #2b4c7e; }
+.lp-link:hover, .lp-link:focus { text-decoration: underline; }
+
+.lp-notice { color: #8b95a7; font-size: 11px; padding-top: 2px; }
+.lp-light .lp-notice { color: #64748b; }
+
+.lp-tooltip {
+    background-color: rgba(20, 25, 34, 0.96);
+    color: #edf2f9;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 7px;
+    padding: 6px 9px;
+    font-size: 11px;
+}
+.lp-tooltip-light {
+    background-color: rgba(250, 251, 253, 0.97);
+    color: #1b2430;
+    border-color: rgba(15, 23, 42, 0.14);
+}
+
+.lp-resize-right { width: 8px; margin: 10px 0 16px 0; }
+.lp-resize-bottom { height: 8px; margin: 0 16px 0 10px; }
+.lp-resize-corner {
+    width: 16px;
+    height: 16px;
+    border-right: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+    border-radius: 0 0 14px 0;
+}
+.lp-hovered-dark .lp-resize-corner { border-color: rgba(255, 255, 255, 0.22); }
+.lp-hovered-light .lp-resize-corner { border-color: rgba(15, 23, 42, 0.20); }
+.lp-resize-corner:hover, .lp-resizing-dark .lp-resize-corner { border-color: rgba(255, 255, 255, 0.56); }
+.lp-light-frame .lp-resize-corner:hover, .lp-resizing-light .lp-resize-corner { border-color: rgba(15, 23, 42, 0.50); }
+.lp-resize-right:hover, .lp-resizing-dark .lp-resize-right { border-right: 2px solid rgba(255, 255, 255, 0.34); }
+.lp-light-frame .lp-resize-right:hover, .lp-resizing-light .lp-resize-right { border-right: 2px solid rgba(15, 23, 42, 0.30); }
+.lp-resize-bottom:hover, .lp-resizing-dark .lp-resize-bottom { border-bottom: 2px solid rgba(255, 255, 255, 0.34); }
+.lp-light-frame .lp-resize-bottom:hover, .lp-resizing-light .lp-resize-bottom { border-bottom: 2px solid rgba(15, 23, 42, 0.30); }

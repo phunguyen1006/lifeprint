@@ -1,0 +1,750 @@
+{
+  "layout": {
+    "type": "layout",
+    "pages": [
+      "general",
+      "appearance",
+      "sources",
+      "sync"
+    ],
+    "general": {
+      "type": "page",
+      "title": "Display",
+      "sections": [
+        "grid",
+        "sections",
+        "calendar",
+        "actions"
+      ]
+    },
+    "grid": {
+      "type": "section",
+      "title": "Layout and size",
+      "keys": [
+        "grid-columns",
+        "grid-rows",
+        "fit-screen",
+        "custom-width",
+        "custom-height",
+        "fit-screen-btn",
+        "reset-size-btn",
+        "save-layout"
+      ]
+    },
+    "sections": {
+      "type": "section",
+      "title": "Activity sources",
+      "keys": [
+        "enabled",
+        "show-chess",
+        "show-anki",
+        "show-github",
+        "show-journal",
+        "show-readest",
+        "show-local_git",
+        "show-combined",
+        "show-headings",
+        "show-stats"
+      ]
+    },
+    "calendar": {
+      "type": "section",
+      "title": "Calendar",
+      "keys": [
+        "display-year",
+        "default-view",
+        "demo"
+      ]
+    },
+    "actions": {
+      "type": "section",
+      "title": "Interaction",
+      "keys": [
+        "tooltips",
+        "tooltip-detail",
+        "animations",
+        "click-behavior",
+        "save-display"
+      ]
+    },
+    "appearance": {
+      "type": "page",
+      "title": "Appearance",
+      "sections": [
+        "surface",
+        "colors",
+        "levels"
+      ]
+    },
+    "surface": {
+      "type": "section",
+      "title": "Card and sizing",
+      "keys": [
+        "theme",
+        "opacity",
+        "scale",
+        "cell-size",
+        "cell-gap",
+        "radius",
+        "section-gap",
+        "font-size",
+        "save-surface"
+      ]
+    },
+    "colors": {
+      "type": "section",
+      "title": "Activity colors",
+      "keys": [
+        "color-chess",
+        "color-anki",
+        "color-github",
+        "color-journal",
+        "color-readest",
+        "color-local_git",
+        "color-combined"
+      ]
+    },
+    "levels": {
+      "type": "section",
+      "title": "Intensity thresholds",
+      "keys": [
+        "thresholds-chess",
+        "thresholds-anki",
+        "thresholds-github",
+        "thresholds-journal",
+        "thresholds-readest",
+        "thresholds-local_git",
+        "apply-levels"
+      ]
+    },
+    "sources": {
+      "type": "page",
+      "title": "Sources",
+      "sections": [
+        "chess",
+        "anki",
+        "journal",
+        "readest",
+        "git",
+        "apply"
+      ]
+    },
+    "chess": {
+      "type": "section",
+      "title": "Chess",
+      "keys": [
+        "chess-provider",
+        "chesscom-user",
+        "lichess-user",
+        "independent"
+      ]
+    },
+    "anki": {
+      "type": "section",
+      "title": "AnkiConnect",
+      "keys": [
+        "anki-port",
+        "anki-decks",
+        "anki-rollover",
+        "anki-all-types"
+      ]
+    },
+    "git": {
+      "type": "section",
+      "title": "GitHub and Local Git",
+      "keys": [
+        "github-user",
+        "local-repos",
+        "local-email"
+      ]
+    },
+    "apply": {
+      "type": "section",
+      "title": "Settings and import",
+      "keys": [
+        "timezone",
+        "apply-sources",
+        "diagnostics",
+        "import-file",
+        "import-source",
+        "preview-import",
+        "apply-import"
+      ]
+    },
+    "sync": {
+      "type": "page",
+      "title": "Sync",
+      "sections": [
+        "timing",
+        "service"
+      ]
+    },
+    "timing": {
+      "type": "section",
+      "title": "Sync schedule",
+      "keys": [
+        "auto-sync",
+        "interval-chess",
+        "interval-anki",
+        "interval-github",
+        "interval-journal",
+        "interval-readest",
+        "interval-local_git",
+        "retry-max",
+        "apply-timing"
+      ]
+    },
+    "service": {
+      "type": "section",
+      "title": "Service",
+      "keys": [
+        "refresh-all",
+        "diagnostics-sync"
+      ]
+    },
+    "journal": {
+      "type": "section",
+      "title": "Obsidian Journal",
+      "keys": [
+        "journal-vault",
+        "journal-description"
+      ]
+    },
+    "readest": {
+      "type": "section",
+      "title": "Readest",
+      "keys": [
+        "readest-path",
+        "readest-description"
+      ]
+    }
+  },
+  "enabled": {
+    "type": "switch",
+    "description": "Enable Lifeprint",
+    "default": true
+  },
+  "show-chess": {
+    "type": "switch",
+    "description": "Chess",
+    "default": true
+  },
+  "show-anki": {
+    "type": "switch",
+    "description": "Anki",
+    "default": true
+  },
+  "show-github": {
+    "type": "switch",
+    "description": "GitHub",
+    "default": true
+  },
+  "show-local_git": {
+    "type": "switch",
+    "description": "Local Git",
+    "default": false
+  },
+  "show-combined": {
+    "type": "switch",
+    "description": "Combined heatmap",
+    "default": false
+  },
+  "show-headings": {
+    "type": "switch",
+    "description": "Show source names",
+    "default": true
+  },
+  "show-stats": {
+    "type": "switch",
+    "description": "Show statistics",
+    "default": true
+  },
+  "tooltips": {
+    "type": "switch",
+    "description": "Show hover tooltips",
+    "default": true
+  },
+  "animations": {
+    "type": "switch",
+    "description": "Animate menus and details",
+    "default": true
+  },
+  "demo": {
+    "type": "switch",
+    "description": "Show demo data",
+    "default": false
+  },
+  "auto-sync": {
+    "type": "switch",
+    "description": "Automatic sync",
+    "default": true
+  },
+  "anki-all-types": {
+    "type": "switch",
+    "description": "Include all review types",
+    "default": true
+  },
+  "display-year": {
+    "type": "spinbutton",
+    "description": "Display year (0 uses the current year)",
+    "default": 0,
+    "min": 0,
+    "max": 9999,
+    "step": 1,
+    "units": ""
+  },
+  "default-view": {
+    "type": "combobox",
+    "description": "Default activity filter",
+    "default": "all",
+    "options": {
+      "All sources": "all",
+      "Chess": "chess",
+      "Anki": "anki",
+      "GitHub": "github",
+      "Journal": "journal",
+      "Readest": "readest",
+      "Local Git": "local_git",
+      "Combined": "combined"
+    }
+  },
+  "tooltip-detail": {
+    "type": "combobox",
+    "description": "Tooltip detail",
+    "default": "full",
+    "options": {
+      "Date and count": "simple",
+      "Include source status": "full"
+    }
+  },
+  "click-behavior": {
+    "type": "combobox",
+    "description": "When clicking a day",
+    "default": "detail",
+    "options": {
+      "Open details": "detail",
+      "Select day": "select",
+      "Do nothing": "none"
+    }
+  },
+  "theme": {
+    "type": "combobox",
+    "description": "Theme",
+    "default": "dark",
+    "options": {
+      "Dark": "dark",
+      "Light": "light",
+      "Monochrome": "mono"
+    }
+  },
+  "opacity": {
+    "type": "spinbutton",
+    "description": "Background opacity",
+    "default": 94,
+    "min": 25,
+    "max": 100,
+    "step": 1,
+    "units": "%"
+  },
+  "scale": {
+    "type": "spinbutton",
+    "description": "Desklet scale",
+    "default": 100,
+    "min": 55,
+    "max": 160,
+    "step": 1,
+    "units": "%"
+  },
+  "cell-size": {
+    "type": "spinbutton",
+    "description": "Cell size",
+    "default": 9,
+    "min": 4,
+    "max": 18,
+    "step": 1,
+    "units": "px"
+  },
+  "cell-gap": {
+    "type": "spinbutton",
+    "description": "Cell spacing",
+    "default": 3,
+    "min": 1,
+    "max": 6,
+    "step": 1,
+    "units": "px"
+  },
+  "radius": {
+    "type": "spinbutton",
+    "description": "Cell corner radius",
+    "default": 2,
+    "min": 0,
+    "max": 8,
+    "step": 1,
+    "units": "px"
+  },
+  "section-gap": {
+    "type": "spinbutton",
+    "description": "Spacing between heatmaps",
+    "default": 12,
+    "min": 2,
+    "max": 28,
+    "step": 1,
+    "units": "px"
+  },
+  "font-size": {
+    "type": "spinbutton",
+    "description": "Text size",
+    "default": 12,
+    "min": 9,
+    "max": 18,
+    "step": 1,
+    "units": "px"
+  },
+  "anki-port": {
+    "type": "spinbutton",
+    "description": "AnkiConnect port on 127.0.0.1",
+    "default": 8765,
+    "min": 1,
+    "max": 65535,
+    "step": 1,
+    "units": ""
+  },
+  "anki-rollover": {
+    "type": "spinbutton",
+    "description": "Anki day rollover hour",
+    "default": 4,
+    "min": 0,
+    "max": 23,
+    "step": 1,
+    "units": "h"
+  },
+  "retry-max": {
+    "type": "spinbutton",
+    "description": "Maximum retry delay",
+    "default": 21600,
+    "min": 60,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "color-chess": {
+    "type": "colorchooser",
+    "description": "Chess",
+    "default": "#D7AB74"
+  },
+  "thresholds-chess": {
+    "type": "entry",
+    "description": "Chess (blank for automatic)",
+    "default": ""
+  },
+  "interval-chess": {
+    "type": "spinbutton",
+    "description": "Chess",
+    "default": 900,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "color-anki": {
+    "type": "colorchooser",
+    "description": "Anki",
+    "default": "#AD98DC"
+  },
+  "thresholds-anki": {
+    "type": "entry",
+    "description": "Anki (blank for automatic)",
+    "default": ""
+  },
+  "interval-anki": {
+    "type": "spinbutton",
+    "description": "Anki",
+    "default": 60,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "color-github": {
+    "type": "colorchooser",
+    "description": "GitHub",
+    "default": "#84B99B"
+  },
+  "thresholds-github": {
+    "type": "entry",
+    "description": "GitHub (blank for automatic)",
+    "default": ""
+  },
+  "interval-github": {
+    "type": "spinbutton",
+    "description": "GitHub",
+    "default": 1800,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "color-local_git": {
+    "type": "colorchooser",
+    "description": "Local Git",
+    "default": "#9BADC2"
+  },
+  "thresholds-local_git": {
+    "type": "entry",
+    "description": "Local Git (blank for automatic)",
+    "default": ""
+  },
+  "interval-local_git": {
+    "type": "spinbutton",
+    "description": "Local Git",
+    "default": 300,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "color-combined": {
+    "type": "colorchooser",
+    "description": "Combined",
+    "default": "#83BFC4"
+  },
+  "chess-provider": {
+    "type": "combobox",
+    "description": "Provider",
+    "default": "chess.com",
+    "options": {
+      "Chess.com": "chess.com",
+      "Lichess": "lichess"
+    }
+  },
+  "chesscom-user": {
+    "type": "entry",
+    "description": "Chess.com username",
+    "default": ""
+  },
+  "lichess-user": {
+    "type": "entry",
+    "description": "Lichess username",
+    "default": ""
+  },
+  "github-user": {
+    "type": "entry",
+    "description": "GitHub username (blank uses the gh account)",
+    "default": ""
+  },
+  "local-email": {
+    "type": "entry",
+    "description": "Git author email (blank uses user.email)",
+    "default": ""
+  },
+  "timezone": {
+    "type": "entry",
+    "description": "IANA time zone (blank uses the system zone)",
+    "default": ""
+  },
+  "anki-decks": {
+    "type": "textview",
+    "description": "Deck names, one per line (blank includes all)",
+    "default": ""
+  },
+  "local-repos": {
+    "type": "textview",
+    "description": "Repository folders, one per line",
+    "default": ""
+  },
+  "independent": {
+    "type": "label",
+    "description": "Lifeprint is independent of Chess.com."
+  },
+  "import-file": {
+    "type": "filechooser",
+    "description": "CSV or JSON file",
+    "default": "",
+    "allow-none": true,
+    "select-dir": false
+  },
+  "import-source": {
+    "type": "combobox",
+    "description": "Import source",
+    "default": "chess",
+    "options": {
+      "Chess": "chess",
+      "Anki": "anki",
+      "GitHub": "github",
+      "Journal": "journal",
+      "Local Git": "local_git"
+    }
+  },
+  "apply-sources": {
+    "type": "button",
+    "description": "Save changes",
+    "callback": "applySources"
+  },
+  "apply-timing": {
+    "type": "button",
+    "description": "Save changes",
+    "callback": "applyTiming"
+  },
+  "apply-levels": {
+    "type": "button",
+    "description": "Save changes",
+    "callback": "applyLevels"
+  },
+  "save-display": {
+    "type": "button",
+    "description": "Save changes",
+    "callback": "saveSettings"
+  },
+  "save-layout": {
+    "type": "button",
+    "description": "Save changes",
+    "callback": "saveSettings"
+  },
+  "save-surface": {
+    "type": "button",
+    "description": "Save changes",
+    "callback": "saveSettings"
+  },
+  "diagnostics": {
+    "type": "button",
+    "description": "Open source diagnostics",
+    "callback": "openDiagnostics"
+  },
+  "diagnostics-sync": {
+    "type": "button",
+    "description": "View last sync",
+    "callback": "openDiagnostics"
+  },
+  "refresh-all": {
+    "type": "button",
+    "description": "Sync now",
+    "callback": "refreshAll"
+  },
+  "preview-import": {
+    "type": "button",
+    "description": "Preview import",
+    "callback": "previewImport"
+  },
+  "apply-import": {
+    "type": "button",
+    "description": "Import records",
+    "callback": "applyImport"
+  },
+  "show-journal": {
+    "type": "switch",
+    "description": "Journal",
+    "default": true
+  },
+  "color-journal": {
+    "type": "colorchooser",
+    "description": "Journal",
+    "default": "#E6A49B"
+  },
+  "thresholds-journal": {
+    "type": "entry",
+    "description": "Journal (blank uses 99, 299, 699)",
+    "default": ""
+  },
+  "interval-journal": {
+    "type": "spinbutton",
+    "description": "Journal",
+    "default": 60,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "journal-vault": {
+    "type": "entry",
+    "description": "Full path to the Obsidian vault",
+    "default": ""
+  },
+  "journal-description": {
+    "type": "label",
+    "description": "Lifeprint uses the Daily folder from Journal Insights and stores word counts."
+  },
+  "show-readest": {
+    "type": "switch",
+    "description": "Readest",
+    "default": true
+  },
+  "color-readest": {
+    "type": "colorchooser",
+    "description": "Readest",
+    "default": "#7BA7E1"
+  },
+  "thresholds-readest": {
+    "type": "entry",
+    "description": "Readest (blank for automatic)",
+    "default": ""
+  },
+  "interval-readest": {
+    "type": "spinbutton",
+    "description": "Readest",
+    "default": 60,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "readest-path": {
+    "type": "entry",
+    "description": "Readest statistics.db or folder (blank for automatic)",
+    "default": ""
+  },
+  "readest-description": {
+    "type": "label",
+    "description": "Lifeprint reads page_stat_data from Readest and tracks daily reading minutes."
+  },
+  "grid-columns": {
+    "type": "spinbutton",
+    "description": "Columns (0 adjusts to rows)",
+    "default": 1,
+    "min": 0,
+    "max": 6,
+    "step": 1,
+    "units": ""
+  },
+  "grid-rows": {
+    "type": "spinbutton",
+    "description": "Rows (0 shows all)",
+    "default": 0,
+    "min": 0,
+    "max": 6,
+    "step": 1,
+    "units": ""
+  },
+  "fit-screen": {
+    "type": "switch",
+    "description": "Keep desklet within screen bounds",
+    "default": true
+  },
+  "custom-width": {
+    "type": "spinbutton",
+    "description": "Width (0 is automatic, or drag right edge on desktop)",
+    "default": 0,
+    "min": 0,
+    "max": 3840,
+    "step": 10,
+    "units": "px"
+  },
+  "custom-height": {
+    "type": "spinbutton",
+    "description": "Height (0 is automatic, or drag bottom edge on desktop)",
+    "default": 0,
+    "min": 0,
+    "max": 2160,
+    "step": 10,
+    "units": "px"
+  },
+  "fit-screen-btn": {
+    "type": "button",
+    "description": "Fit to screen",
+    "callback": "fitToScreen"
+  },
+  "reset-size-btn": {
+    "type": "button",
+    "description": "Reset automatic size",
+    "callback": "resetSize"
+  }
+}

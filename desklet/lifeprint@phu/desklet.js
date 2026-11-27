@@ -1,0 +1,1242 @@
+'use strict';
+
+const {Clutter, Gio, GLib, Gtk, St, Pango} = imports.gi;
+let Cinnamon = null;
+try { Cinnamon = imports.gi.Cinnamon; } catch (e) {}
+const Desklet = imports.ui.desklet;
+const Settings = imports.ui.settings;
+const PopupMenu = imports.ui.popupMenu;
+const Main = imports.ui.main;
+const ByteArray = imports.byteArray;
+const Calendar = require('./calendar');
+const {Heatmap} = require('./heatmap');
+const {example} = require('./demo');
+
+const CORE = ['chess','anki','github','journal','readest'];
+const TRACKED = [...CORE,'local_git'];
+const SOURCES = [...TRACKED,'combined'];
+const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',local_git:'Local Git',combined:'Combined'};
+const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',local_git:'commit',combined:'active source'};
+const STATUS = {pending:'Not synced',cached:'Cached',connected:'Synced',disconnected:'Offline',
+    needs_configuration:'Setup needed',authentication_required:'Sign-in needed',rate_limited:'Rate limited',
+    syncing:'Syncing…',error:'Sync failed',demo:'Demo'};
+const CHESS_KEYS = ['chess-provider','chesscom-user','lichess-user'];
+const SOURCE_KEYS = [...CHESS_KEYS,'anki-port','anki-decks','anki-rollover',
+    'anki-all-types','github-user','journal-vault','readest-path','local-repos','local-email','timezone'];
+const TIMING = ['auto-sync',...TRACKED.map(s => 'interval-' + s),'retry-max'];
+const LEVELS = TRACKED.map(s => 'thresholds-' + s);
+const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
+const VISUAL = ['grid-columns','grid-rows','fit-screen','custom-width','custom-height','show-headings','show-stats',
+    'display-year','default-view','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
+    'tooltips','tooltip-detail','animations','click-behavior','demo',
+    ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
+const FLAT_STATS = {total:0,active:0,current:0,longest:0,average:0,week:0,month:0,best:null,cuts:[1,2,3]};
+const path = (...parts) => GLib.build_filenamev(parts);
+const file = name => Gio.File.new_for_path(name);
+const numberFormat = new Intl.NumberFormat('en-US');
+const dateFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+const prettyDate = day => dateFormat.format(new Date(day + 'T00:00:00Z'));
+const amount = n => numberFormat.format(n);
+const quantity = (n,unit) => amount(n) + ' ' + unit + (n === 1 ? '' : 's');
+
+function label(text, cls='', align=Clutter.ActorAlign.START) {
+    return new St.Label({text, style_class:cls, x_align:align, y_align:Clutter.ActorAlign.CENTER});
+}
+function button(text, action, icon=null, cls='lp-button') {
+    const b = new St.Button({style_class:cls, can_focus:true, accessible_name:text});
+    const child = !icon ? label(text) : typeof icon === 'string'
+        ? new St.Icon({icon_name:icon,icon_size:14,icon_type:St.IconType.SYMBOLIC})
+        : new St.Icon({gicon:icon,icon_size:14,icon_type:St.IconType.SYMBOLIC});
+    b.set_child(child);
+    b.connect('clicked', action);
+    return b;
+}
+function wrap(actor) {
+    actor.clutter_text.line_wrap = true;
+    actor.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+    actor.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+}
+function ellipsize(actor) {
+    actor.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+}
+function color(value) {
+    const [ok, c] = Clutter.Color.from_string(value);
+    return ok ? [c.red / 255, c.green / 255, c.blue / 255] : [0.7,0.74,0.73];
+}
+function dateAt(iso, zone, format) {
+    const dt = GLib.DateTime.new_from_iso8601(iso, null);
+    if (!dt) return '';
+    const tz = zone && zone !== 'localtime' ? GLib.TimeZone.new_identifier(zone) : null;
+    return (tz ? dt.to_timezone(tz) : dt.to_local()).format(format);
+}
+
+function resolveGrid(count, prefCols=1, prefRows=0) {
+    if (count <= 0) return {cols:1,totalRows:0,visibleRows:0};
+    let cols = prefCols > 0 ? prefCols : (prefRows > 0 ? Math.ceil(count / prefRows) : 1);
+    cols = Math.max(1,Math.min(cols,count));
+    const totalRows = Math.ceil(count / cols);
+    const visibleRows = prefRows > 0 ? Math.min(prefRows,totalRows) : 0;
+    return {cols,totalRows,visibleRows};
+}
+
+function cardGeometry(monitorWidth, uiScale, zoom, cellSize, gap, cols=1, sectionGap=12, opts={}) {
+    const columns = Math.max(1,cols);
+    const density = zoom / 100;
+    const scale = uiScale * density;
+    const padding = Math.max(8,Math.round(14*density));
+    const edges = Math.ceil((padding*2+2)*uiScale);
+    const scrollbar = Math.ceil(8*uiScale);
+    const colGapCss = columns > 1 ? Math.max(8,Math.round((sectionGap+4)*density)) : 0;
+    const colGapPx = Math.ceil(colGapCss*uiScale);
+    const rowGapPx = Math.ceil(Math.round(sectionGap*density)*uiScale);
+    const totalGaps = (columns-1)*colGapPx;
+    const screenCap = Math.max(columns+edges+scrollbar,Math.floor(monitorWidth-28*uiScale));
+    const boundMaxW = opts.maxWidth > 0
+        ? Math.max(columns+edges+scrollbar,Math.min(Math.floor(monitorWidth-12*uiScale),Math.floor(opts.maxWidth)))
+        : screenCap;
+    const minWidth = Math.min(boundMaxW,Math.ceil(260*uiScale));
+
+    const customW = Math.max(0,Math.round(opts.customWidth || 0));
+    const customH = Math.max(0,Math.round(opts.customHeight || 0));
+    const fitScreen = Boolean(opts.fitScreen);
+    const rows = Math.max(0,opts.rows || 0);
+    const headPx = Math.max(0,opts.headPx || 0);
+    const chromePx = Math.max(edges,opts.chromePx || edges);
+
+    const targetHeight = customH > 0
+        ? Math.max(Math.ceil(190*uiScale),fitScreen && opts.maxHeight > 0 ? Math.min(customH,Math.floor(opts.maxHeight)) : customH)
+        : 0;
+    const heightCap = targetHeight > 0 ? targetHeight : (fitScreen && opts.maxHeight > 0 ? Math.floor(opts.maxHeight) : 0);
+
+    let rowMaxChartH = 0;
+    if (heightCap > 0 && rows > 0) {
+        const availRowsPx = heightCap - chromePx - (rows-1)*rowGapPx;
+        rowMaxChartH = Math.max(Math.ceil(36*scale),Math.floor(availRowsPx / rows) - headPx);
+    }
+
+    let width;
+    let stretch = false;
+    let maxChartHeight = 0;
+
+    if (customW > 0) {
+        const hardMaxW = fitScreen ? boundMaxW : Math.max(boundMaxW,Math.floor(monitorWidth-12*uiScale));
+        width = Math.max(minWidth,Math.min(customW,hardMaxW));
+        stretch = true;
+        if (rowMaxChartH > 0 && targetHeight > 0) {
+            const tempContent = Math.max(columns,width-edges);
+            const tempPlot = Math.max(1,Math.floor((Math.max(columns,tempContent-scrollbar)-totalGaps)/columns));
+            const left = Math.min(32*scale,tempPlot*0.14);
+            const widthPitch = (tempPlot-left)/53;
+            const top = Math.min(20*scale,Math.max(11*scale,Math.floor(rowMaxChartH*0.2)));
+            const heightPitch = (rowMaxChartH-top)/7;
+            if (heightPitch >= widthPitch*0.82) maxChartHeight = rowMaxChartH;
+        }
+    } else if (targetHeight > 0 && rowMaxChartH > 0) {
+        stretch = true;
+        maxChartHeight = rowMaxChartH;
+        const top = Math.min(20*scale,Math.max(11*scale,Math.floor(rowMaxChartH*0.2)));
+        const heightPitch = Math.max(3.2*scale,(rowMaxChartH-top)/7);
+        const singlePlot = Math.ceil(32*scale + 54*heightPitch);
+        const desired = Math.max(minWidth,columns*singlePlot+totalGaps+edges+scrollbar);
+        width = Math.min(desired,boundMaxW);
+    } else {
+        maxChartHeight = rowMaxChartH;
+        let singlePlot = Math.ceil(Calendar.preferredWidth(cellSize,gap,scale));
+        if (maxChartHeight > 0) {
+            const sample = Calendar.geometry(opts.year || 2024,singlePlot,cellSize,gap,scale,maxChartHeight,false);
+            singlePlot = Math.min(singlePlot,Math.ceil(sample.left + (sample.columns+0.35)*sample.pitch));
+        }
+        const desired = Math.max(Math.ceil(280*uiScale),columns*singlePlot+totalGaps+edges+scrollbar);
+        width = Math.min(desired,boundMaxW);
+    }
+
+    const content = Math.max(columns,width-edges);
+    const gridAvail = Math.max(columns,content-scrollbar);
+    const plot = Math.max(1,Math.floor((gridAvail-totalGaps)/columns));
+    return {width,content,plot,scale,padding,density,columns,colGapPx,rowGapPx,maxChartHeight,stretch,targetHeight,edges};
+}
+
+class Lifeprint extends Desklet.Desklet {
+    constructor(metadata, id) {
+        super(metadata, id);
+        this.dead = false;
+        this.deskletDir = metadata?.path || path(GLib.get_user_data_dir(),'cinnamon','desklets',metadata.uuid);
+        this.cancellable = new Gio.Cancellable();
+        this.childrenProc = new Set();
+        this.timers = new Map();
+        this.monitors = [];
+        this.cache = path(GLib.get_user_cache_dir(),'lifeprint');
+        this.config = path(GLib.get_user_config_dir(),'lifeprint','config.json');
+        this.data = path(GLib.get_user_data_dir(),'lifeprint');
+        this.cli = path(this.data,'app','lifeprintctl');
+        this.setHeader('Lifeprint');
+        this.settings = new Settings.DeskletSettings(this, metadata.uuid, id);
+        for (const key of [...BACKEND,...VISUAL,'import-file','import-source']) {
+            this.settings.bind(key, 'option_' + key, () => this._changed(key));
+        }
+        this.filter = this.p('default-view');
+        this.statsOpen = false;
+        this.rows = {};
+        this.edits = new Set();
+        this.settingsWrites = Promise.resolve();
+        this._build();
+        this._menuActions();
+        this.ready = true;
+    }
+
+    p(key) { return this['option_' + key]; }
+
+    _setSetting(key, value) {
+        this.lastLocalSettingsWrite = Date.now();
+        if (this.p(key) !== value) this.settings.setValue(key, value);
+    }
+
+    _ensureSettingsRegistered() {
+        if (this.dead || !this.settings || !Main.settingsManager) return;
+        const uuid = this.settings.uuid, inst = this.settings.instanceId;
+        if (!uuid || inst === undefined) return;
+        if (Main.settingsManager.uuids?.[uuid]?.[inst] !== this.settings) {
+            Main.settingsManager.register(uuid, inst, this.settings);
+        }
+    }
+
+    configureDesklet(tab=0) {
+        this._ensureSettingsRegistered();
+        super.configureDesklet(tab);
+    }
+
+    _build() {
+        this.frame = new St.Widget({
+            layout_manager:new Clutter.BinLayout(),
+            reactive:true,track_hover:true,style_class:'lp-frame'
+        });
+        this.root = new St.BoxLayout({vertical:true,style_class:'lifeprint',x_expand:true,y_expand:true});
+        this.frame.add_child(this.root);
+        this.header = new St.BoxLayout({style_class:'lp-toolbar'});
+        this.root.add_actor(this.header);
+        this.brand = new St.BoxLayout({style_class:'lp-brand'});
+        this.title = label('Lifeprint','lp-title');
+        this.brand.add_actor(this.title);
+        this.header.add(this.brand,{expand:true,x_fill:false,x_align:St.Align.START});
+
+        this.actions = new St.BoxLayout({style_class:'lp-actions'});
+        this.header.add(this.actions,{x_fill:false,x_align:St.Align.END});
+        this.filterButton = button('Activity filter',() => this._toggleFilter(),null,'lp-button lp-filter');
+        const filterContent = new St.BoxLayout({style_class:'lp-filter-content'});
+        this.filterLabel = label('All');
+        this.filterIcon = new St.Icon({icon_name:'pan-down-symbolic',icon_type:St.IconType.SYMBOLIC,icon_size:11});
+        filterContent.add_actor(this.filterLabel);
+        filterContent.add_actor(this.filterIcon);
+        this.filterButton.set_child(filterContent);
+        this.actions.add_actor(this.filterButton);
+        this.filterMenu = new PopupMenu.PopupMenu(this.filterButton,St.Side.TOP);
+        Main.uiGroup.add_actor(this.filterMenu.actor);
+        this.filterMenu.actor.hide();
+        this._menuManager.addMenu(this.filterMenu);
+
+        const yearGroup = new St.BoxLayout({style_class:'lp-year-group'});
+        this.previousButton = button('Previous year',() => this._year(-1),'go-previous-symbolic','lp-button lp-year-arrow');
+        this.yearButton = button('Return to current year',() => this._setYear(0),null,'lp-button lp-year-number');
+        this.nextButton = button('Next year',() => this._year(1),'go-next-symbolic','lp-button lp-year-arrow');
+        yearGroup.add_actor(this.previousButton);
+        yearGroup.add_actor(this.yearButton);
+        yearGroup.add_actor(this.nextButton);
+        this.actions.add_actor(yearGroup);
+
+        const iconFile = path(this.deskletDir,'stats-symbolic.svg');
+        const statsIcon = GLib.file_test(iconFile,GLib.FileTest.IS_REGULAR)
+            ? Gio.FileIcon.new(file(iconFile))
+            : 'power-statistics-symbolic';
+        this.statsButton = button('Statistics overview',() => this._toggleStats(),statsIcon,'lp-button lp-action');
+        this.actions.add_actor(this.statsButton);
+
+        this.refreshButton = button('Sync all sources',() => this.refreshAll(),'view-refresh-symbolic','lp-button lp-action');
+        this.actions.add_actor(this.refreshButton);
+        this.actions.add_actor(button('Settings',() => this.configureDesklet(),'preferences-system-symbolic','lp-button lp-action'));
+
+        this.scroll = new St.ScrollView({hscrollbar_policy:Gtk.PolicyType.NEVER,
+            vscrollbar_policy:Gtk.PolicyType.AUTOMATIC,overlay_scrollbars:true});
+        this.body = new St.BoxLayout({vertical:true});
+        this.scroll.add_actor(this.body);
+        this.root.add(this.scroll,{expand:true,x_fill:true,y_fill:true});
+
+        this.statsBox = new St.BoxLayout({vertical:true,style_class:'lp-panel'});
+        this.body.add_actor(this.statsBox);
+        this.statsBox.hide();
+
+        this.gridLayout = new Clutter.GridLayout();
+        this.gridBox = new St.Widget({layout_manager:this.gridLayout});
+        this.body.add_actor(this.gridBox);
+
+        for (const src of SOURCES) {
+            const box = new St.BoxLayout({vertical:true,style_class:'lp-section'});
+            const line = new St.BoxLayout({style_class:'lp-section-head'});
+            const identity = new St.BoxLayout({style_class:'lp-source'});
+            const dot = new St.Widget({style_class:'lp-source-dot',y_align:Clutter.ActorAlign.CENTER});
+            const heading = label(LABEL[src],'lp-heading');
+            identity.add_actor(dot);
+            identity.add_actor(heading);
+            line.add_actor(identity);
+            const total = new St.Label({
+                text:'',style_class:'lp-total',
+                x_expand:true,x_align:Clutter.ActorAlign.END,y_align:Clutter.ActorAlign.CENTER
+            });
+            ellipsize(total);
+            line.add_child(total);
+            box.add_actor(line);
+            const chart = new Heatmap((day,x,y,actor) => this._hover(src,day,x,y,actor),day => this._select(src,day));
+            box.add_actor(chart.actor);
+            this.rows[src] = {box,line,identity,dot,total,chart};
+        }
+
+        this.detailBox = new St.BoxLayout({vertical:true,style_class:'lp-panel'});
+        this.body.add_actor(this.detailBox);
+        this.detailBox.hide();
+
+        this.noticeLabel = label('','lp-notice');
+        wrap(this.noticeLabel);
+        this.root.add_actor(this.noticeLabel);
+        this.noticeLabel.hide();
+
+        this.rightGrip = new St.Widget({
+            style_class:'lp-resize-right',reactive:true,track_hover:true,
+            x_expand:true,y_expand:true,x_align:Clutter.ActorAlign.END,y_align:Clutter.ActorAlign.FILL
+        });
+        this.bottomGrip = new St.Widget({
+            style_class:'lp-resize-bottom',reactive:true,track_hover:true,
+            x_expand:true,y_expand:true,x_align:Clutter.ActorAlign.FILL,y_align:Clutter.ActorAlign.END
+        });
+        this.cornerGrip = new St.Widget({
+            style_class:'lp-resize-corner',reactive:true,track_hover:true,
+            x_expand:true,y_expand:true,x_align:Clutter.ActorAlign.END,y_align:Clutter.ActorAlign.END
+        });
+        this.frame.add_child(this.rightGrip);
+        this.frame.add_child(this.bottomGrip);
+        this.frame.add_child(this.cornerGrip);
+        this._bindResizeHandles();
+
+        this.tip = label('','lp-tooltip');
+        Main.uiGroup.add_actor(this.tip);
+        this.tip.hide();
+        this.setContent(this.frame);
+    }
+
+    _updateFrameClasses() {
+        if (!this.frame) return;
+        const light = this.p('theme') === 'light';
+        const classes = ['lp-frame'];
+        if (light) classes.push('lp-light-frame');
+        if (this.frameHovered) classes.push(light ? 'lp-hovered-light' : 'lp-hovered-dark');
+        if (this.resizing) classes.push(light ? 'lp-resizing-light' : 'lp-resizing-dark');
+        this.frame.set_style_class_name(classes.join(' '));
+    }
+
+    _cursorFor(axis) {
+        if (!Cinnamon?.Cursor) return null;
+        if (axis === 'x') return Cinnamon.Cursor.RESIZE_RIGHT;
+        if (axis === 'y') return Cinnamon.Cursor.RESIZE_BOTTOM;
+        return Cinnamon.Cursor.RESIZE_BOTTOM_RIGHT;
+    }
+
+    _setCursor(cursor) {
+        if (!Cinnamon) return;
+        try {
+            if (cursor !== null && cursor !== undefined && typeof global.set_cursor === 'function')
+                global.set_cursor(cursor);
+            else if (typeof global.unset_cursor === 'function')
+                global.unset_cursor();
+        } catch (e) {}
+    }
+
+    _bindResizeHandles() {
+        this.gripSignals = [];
+        const listen = (actor, sig, fn) => {
+            const id = actor.connect(sig, fn);
+            this.gripSignals.push([actor, id]);
+        };
+        listen(this.frame,'enter-event',() => {
+            this.frameHovered = true;
+            this._updateFrameClasses();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        listen(this.frame,'leave-event',() => {
+            this.frameHovered = false;
+            this._updateFrameClasses();
+            return Clutter.EVENT_PROPAGATE;
+        });
+        const bindGrip = (grip, axis) => {
+            const cursor = this._cursorFor(axis);
+            listen(grip,'enter-event',() => {
+                if (!this.resizing) this._setCursor(cursor);
+                return Clutter.EVENT_PROPAGATE;
+            });
+            listen(grip,'leave-event',() => {
+                if (!this.resizing) this._setCursor(null);
+                return Clutter.EVENT_PROPAGATE;
+            });
+            listen(grip,'button-press-event',(actor, event) => this._startResize(grip,axis,cursor,event));
+        };
+        bindGrip(this.rightGrip,'x');
+        bindGrip(this.bottomGrip,'y');
+        bindGrip(this.cornerGrip,'xy');
+    }
+
+    _startResize(grip, axis, cursor, event) {
+        if (this.dead || event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+        if (global.settings?.get_boolean?.('lock-desklets')) return Clutter.EVENT_PROPAGATE;
+        if (typeof event.get_click_count === 'function' && event.get_click_count() >= 2) {
+            this.resetSize();
+            return Clutter.EVENT_STOP;
+        }
+        this._endResize(false);
+        this.tip?.hide();
+        const [startX,startY] = event.get_coords();
+        let [startW,startH] = this.root.get_size();
+        if (!(startW > 0)) startW = this.lastRenderWidth || 640;
+        if (!(startH > 0)) startH = this.lastRenderHeight || 420;
+        const prevInhibit = this._draggable ? Boolean(this._draggable.inhibit) : false;
+        if (this._draggable) this._draggable.inhibit = true;
+
+        let modal = false;
+        if (typeof Main.pushModal === 'function') {
+            try { modal = Boolean(Main.pushModal(grip)); } catch (e) { modal = false; }
+        }
+        const device = event.get_device?.();
+        if (device && typeof device.grab === 'function') {
+            try { device.grab(grip); } catch (e) {}
+        }
+        const eventId = grip.connect('event',(actor, ev) => this._onResizeEvent(ev));
+        this.resizing = {
+            grip,axis,startX,startY,startW,startH,
+            width:axis.includes('x') ? Math.round(startW) : (this.p('custom-width') || 0),
+            height:axis.includes('y') ? Math.round(startH) : (this.p('custom-height') || 0),
+            moved:false,prevInhibit,modal,device,eventId
+        };
+        this._setCursor(cursor);
+        this._updateFrameClasses();
+        return Clutter.EVENT_STOP;
+    }
+
+    _onResizeEvent(event) {
+        if (!this.resizing || this.dead) return Clutter.EVENT_PROPAGATE;
+        const type = event.type();
+        if (type === Clutter.EventType.MOTION) {
+            const [x,y] = event.get_coords();
+            const dx = x - this.resizing.startX;
+            const dy = y - this.resizing.startY;
+            if (!this.resizing.moved && Math.hypot(dx,dy) < 2) return Clutter.EVENT_STOP;
+            this.resizing.moved = true;
+            const ui = global.ui_scale || 1;
+            const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
+            const bounds = this._workBounds(monitor,ui);
+            const maxW = this.p('fit-screen') ? bounds.maxWidth : Math.max(bounds.maxWidth,(monitor?.width || 1920) - Math.ceil(12*ui));
+            const maxH = this.p('fit-screen') ? bounds.maxHeight : Math.max(bounds.maxHeight,(monitor?.height || 1080) - Math.ceil(12*ui));
+            if (this.resizing.axis.includes('x')) {
+                this.resizing.width = Math.round(Math.max(Math.ceil(260*ui),Math.min(maxW,this.resizing.startW + dx)));
+            }
+            if (this.resizing.axis.includes('y')) {
+                this.resizing.height = Math.round(Math.max(Math.ceil(190*ui),Math.min(maxH,this.resizing.startH + dy)));
+            }
+            this.liveResize = {width:this.resizing.width,height:this.resizing.height};
+            if (!this.timers.has('resize-frame')) {
+                this._timer('resize-frame',16,() => {
+                    if (this.liveResize) this._render();
+                });
+            }
+            return Clutter.EVENT_STOP;
+        }
+        if (type === Clutter.EventType.BUTTON_RELEASE) {
+            this._endResize(true);
+            return Clutter.EVENT_STOP;
+        }
+        if (type === Clutter.EventType.KEY_PRESS && event.get_key_symbol?.() === Clutter.KEY_Escape) {
+            this._endResize(false);
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _endResize(commit=false) {
+        if (!this.resizing) return;
+        const state = this.resizing;
+        this.resizing = null;
+        this.liveResize = null;
+        if (this.timers.has('resize-frame')) {
+            GLib.source_remove(this.timers.get('resize-frame'));
+            this.timers.delete('resize-frame');
+        }
+        if (state.eventId) {
+            try { state.grip.disconnect(state.eventId); } catch (e) {}
+        }
+        if (state.device && typeof state.device.ungrab === 'function') {
+            try { state.device.ungrab(); } catch (e) {}
+        }
+        if (state.modal && typeof Main.popModal === 'function') {
+            try { Main.popModal(state.grip); } catch (e) {}
+        }
+        if (this._draggable) {
+            this._draggable.inhibit = global.settings?.get_boolean?.('lock-desklets') ?? state.prevInhibit;
+        }
+        this._setCursor(null);
+        this._updateFrameClasses();
+        if (commit && state.moved && !this.dead) {
+            if (state.axis.includes('x')) this._setSetting('custom-width',state.width);
+            if (state.axis.includes('y')) this._setSetting('custom-height',state.height);
+            this._render();
+            Main.layoutManager?.updateChrome?.();
+        } else if (!this.dead) {
+            this._render();
+        }
+    }
+
+    _menuActions() {
+        const add = (s, fn) => {
+            const item = new PopupMenu.PopupMenuItem(s);
+            item.connect('activate',fn);
+            this._menu.addMenuItem(item);
+        };
+        add('Sync all sources',() => this.refreshAll());
+        add('Sync selected source',() => this._refresh(this.selected?.src || this.filter));
+        add('Toggle statistics',() => this._toggleStats());
+        add('Fit to screen',() => this.fitToScreen());
+        add('Reset automatic size',() => this.resetSize());
+        add('Open data folder',() => this._open(this.data));
+        add('Open configuration file',() => this._open(this.config));
+        add('Sync diagnostics',() => this.openDiagnostics());
+    }
+
+    _timer(key, ms, callback, repeat=false) {
+        if (this.timers.has(key)) GLib.source_remove(this.timers.get(key));
+        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,() => {
+            if (!repeat) this.timers.delete(key);
+            if (this.dead) return GLib.SOURCE_REMOVE;
+            callback();
+            return repeat ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
+        });
+        this.timers.set(key,id);
+    }
+
+    on_desklet_added_to_desktop() {
+        if (this.added) return;
+        this.added = true;
+        this._ensureSettingsRegistered();
+        // Cinnamon fades out a reloaded desklet over 500ms (DESKLET_DESTROY_TIME) and calls
+        // oldDesklet.settings.finalize() at t=500ms, which unregisters our shared UUID slot.
+        // Re-assert registration before and after that 500ms window so D-Bus settings never hang.
+        this._timer('reg-250',250,() => this._ensureSettingsRegistered());
+        this._timer('reg-600',600,() => this._ensureSettingsRegistered());
+        this._timer('reg-1200',1200,() => this._ensureSettingsRegistered());
+
+        const watch = (dir, basename, key, callback) => {
+            try {
+                const mon = file(dir).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES,this.cancellable);
+                const signal = mon.connect('changed',(m, a, b) => {
+                    if (a?.get_basename() === basename || b?.get_basename() === basename)
+                        this._timer(key,100,callback);
+                });
+                this.monitors.push([mon,signal]);
+            } catch (e) { /* Periodic polling also covers missing directories at login. */ }
+        };
+        watch(this.cache,'snapshot.json','data',() => this._checkSnapshot());
+        watch(GLib.path_get_dirname(this.config),'config.json','config',() => this._loadConfig());
+        if (this.settings?.file) {
+            const spPath = this.settings.file.get_path?.();
+            if (spPath) {
+                watch(GLib.path_get_dirname(spPath),GLib.path_get_basename(spPath),'spices-settings',() => {
+                    if (Date.now() - (this.lastLocalSettingsWrite || 0) > 400) this._syncSettingsFile();
+                });
+            }
+        }
+        if (this._draggable) this.dragSignal = this._draggable.connect('drag-end',() => this._render());
+        this.layoutSignal = Main.layoutManager.connect('monitors-changed',() => this._render());
+        if (global.display?.connect) {
+            this.workareaSignal = global.display.connect('workareas-changed',() => this._render());
+        }
+        this._timer('check',5000,() => {
+            this._ensureSettingsRegistered();
+            this._checkSnapshot();
+            this._checkHealth();
+            if (this.today !== this._today()) this._render();
+        },true);
+        this._render();
+        this._loadConfig();
+        this._checkHealth();
+        this._checkSnapshot();
+    }
+
+    _read(name, callback) {
+        file(name).load_contents_async(this.cancellable,(f,res) => {
+            if (this.dead) return;
+            try {
+                const [ok,bytes] = f.load_contents_finish(res);
+                if (!ok) return;
+                callback(JSON.parse(ByteArray.toString(bytes)));
+            } catch (err) {
+                if (name.endsWith('snapshot.json')) this._notice('Could not read snapshot update.');
+            }
+        });
+    }
+
+    _checkSnapshot() {
+        const p = path(this.cache,'snapshot.json');
+        let tag;
+        try {
+            tag = file(p).query_info('etag::value',Gio.FileQueryInfoFlags.NONE,null).get_etag();
+        } catch (e) { return; }
+        if (tag === this.tag) return;
+        this.tag = tag;
+        this._read(p,obj => {
+            if (this.tag !== tag) return;
+            if (obj.schema_version !== 1 || !Array.isArray(obj.years) || !SOURCES.every(s =>
+                obj.sources?.[s]?.days && obj.sources[s].years) || !/^\d{4}-\d{2}-\d{2}$/.test(obj.today)) {
+                this._notice('Unrecognized calendar snapshot.');
+                return;
+            }
+            this.snap = obj;
+            this._render();
+            if (this.selected && this.p('click-behavior') === 'detail') this._dayDetails();
+        });
+    }
+
+    _checkHealth() {
+        this._read(path(this.cache,'service.json'),state => {
+            this.serviceOn = state.running && Number.isInteger(state.pid) &&
+                GLib.file_test('/proc/' + state.pid, GLib.FileTest.IS_DIR);
+            this._syncStateIndicator();
+        });
+    }
+
+    _loadConfig() {
+        this._read(this.config,cfg => {
+            if (Date.now() - (this.lastBackendWrite || 0) >= 2500) {
+                this.mirroring = true;
+                try {
+                    for (const key of BACKEND) {
+                        if (!this.edits.has(key) && Object.hasOwn(cfg,key) &&
+                            JSON.stringify(this.p(key)) !== JSON.stringify(cfg[key])) {
+                            this._setSetting(key,cfg[key]);
+                        }
+                    }
+                } finally { this.mirroring = false; }
+            }
+            this._render();
+        });
+    }
+
+    _changed(key) {
+        if (!this.ready || this.dead || this.mirroring) return;
+        if (BACKEND.includes(key)) this.edits.add(key);
+        if (CHESS_KEYS.includes(key)) this._timer('chess-config',1100,() => this._saveChess());
+        if (key === 'enabled') this._apply([key]);
+        if (key === 'default-view') this.filter = this.p(key);
+        if (key === 'display-year' || key === 'demo' || key === 'click-behavior') this._closeDetails();
+        this._timer('render',55,() => this._render());
+    }
+
+    _ctl(args, callback) {
+        return new Promise(resolve => {
+            let proc;
+            try {
+                proc = Gio.Subprocess.new([this.cli,...args], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+            } catch (e) {
+                this._notice('Lifeprint service files missing. Run scripts/install.sh.');
+                resolve(false);
+                return;
+            }
+            this.childrenProc.add(proc);
+            proc.communicate_utf8_async(null,this.cancellable,(p,res) => {
+                this.childrenProc.delete(p);
+                let ok = false;
+                try {
+                    const [,out,err] = p.communicate_utf8_finish(res);
+                    if (this.dead) return;
+                    if (!p.get_successful()) {
+                        this._notice((err || 'Command failed.').trim().slice(0,250));
+                        return;
+                    }
+                    if (callback) callback(JSON.parse(out));
+                    ok = true;
+                } catch (e) {
+                    if (!this.dead) this._notice('Could not read response from Lifeprint service.');
+                } finally { resolve(ok); }
+            });
+        });
+    }
+
+    _syncSettingsFile() {
+        if (typeof this.settings?._checkSettings === 'function') {
+            try { this.settings._checkSettings(); } catch (e) {}
+        }
+    }
+
+    _apply(keys, onlyEdited=false, notify=true) {
+        this.settingsWrites = this.settingsWrites.then(() => {
+            if (this.dead) return false;
+            const patch = {};
+            for (const k of keys) {
+                if (!BACKEND.includes(k)) continue;
+                if (!onlyEdited || this.edits.has(k)) {
+                    const val = this.p(k);
+                    patch[k] = typeof val === 'number' ? Math.round(val) : val;
+                }
+            }
+            if (!Object.keys(patch).length) {
+                if (!onlyEdited && notify) this._notice('Settings saved.');
+                return true;
+            }
+            this.lastBackendWrite = Date.now();
+            return this._ctl(['config','--patch',JSON.stringify(patch)],() => {
+                this.lastBackendWrite = Date.now();
+                for (const [key,value] of Object.entries(patch)) if (this.p(key) === value) this.edits.delete(key);
+                if (!onlyEdited && notify) this._notice('Settings saved.');
+            });
+        });
+        return this.settingsWrites;
+    }
+
+    _saveSection(keys, updateDefaultFilter=false) {
+        this._ensureSettingsRegistered();
+        if (updateDefaultFilter) this.filter = this.p('default-view');
+        this._render();
+        // Gtk.SpinButton commits typed digits 300ms after focus moves to the Save button;
+        // commit once cleanly after that window to avoid duplicate subprocess & file writes.
+        this._timer('save-commit',340,() => {
+            this._syncSettingsFile();
+            if (updateDefaultFilter) this.filter = this.p('default-view');
+            const merged = [...new Set([...keys,...this.edits])];
+            this._apply(merged,false,true);
+            this._render();
+        });
+    }
+
+    _saveChess() { return this._apply(CHESS_KEYS,true,false); }
+    saveSettings() { this._saveSection(['enabled'],true); }
+    applySources() { this._saveSection(SOURCE_KEYS); }
+    applyTiming() { this._saveSection(TIMING); }
+    applyLevels() { this._saveSection(LEVELS); }
+    openDiagnostics() { this._open(path(this.cache,'diagnostics.json')); }
+    _open(p) {
+        try { Gio.AppInfo.launch_default_for_uri(file(p).get_uri(),null); }
+        catch (e) { this._notice('Could not open file or folder.'); }
+    }
+    _import(preview) {
+        const value = this.p('import-file');
+        if (!value) { this._notice('Choose a CSV or JSON file in Settings.'); return; }
+        const sourceFile = Gio.File.new_for_commandline_arg(value).get_path();
+        if (!sourceFile) { this._notice('Choose a local file.'); return; }
+        this._ctl(['import',sourceFile,'--source',this.p('import-source'),...(preview ? ['--preview'] : [])],
+            r => this._notice(preview ? 'Preview · ' + quantity(r.inserted,'new record') : 'Imported ' + quantity(r.inserted,'record')));
+    }
+    previewImport() { this._import(true); }
+    applyImport() { this._import(false); }
+    refreshAll() { this._refresh('all'); }
+    async _refresh(s) {
+        if (!this.p('enabled')) { this._notice('Enable Lifeprint to sync.'); return; }
+        const source = s === 'combined' ? 'all' : s;
+        if ((source === 'all' || source === 'chess') && !await this._saveChess()) return;
+        if (this.dead) return;
+        return this._ctl(['refresh',source],() => {
+            if (this.serviceOn === false) this._notice('Sync queued · Check lifeprint.service');
+        });
+    }
+
+    _toggleStats() {
+        this.statsOpen = !this.statsOpen;
+        this._render(this.statsOpen);
+    }
+
+    _setYear(y) { this._setSetting('display-year',y); this._closeDetails(); this._render(); }
+    _year(delta) {
+        const y = this.year + delta;
+        if (y > 0 && y <= Number(this.today.slice(0,4))) this._setYear(y);
+    }
+    _setFilter(source) {
+        this.filter = source;
+        this._closeDetails();
+        this._render();
+    }
+
+    _workBounds(monitor, ui) {
+        const m = monitor || {x:0,y:0,width:1000,height:760};
+        let wx = m.x || 0, wy = m.y || 0, ww = m.width || 1000, wh = m.height || 760;
+        try {
+            const ws = global.workspace_manager?.get_active_workspace?.() ||
+                global.workspace_manager?.get_workspace_by_index?.(0);
+            const idx = m.index ?? Main.layoutManager?.primaryIndex ?? 0;
+            const wa = ws?.get_work_area_for_monitor?.(idx);
+            if (wa && wa.width > 0 && wa.height > 0) {
+                wx = wa.x; wy = wa.y; ww = wa.width; wh = wa.height;
+            }
+        } catch (e) {}
+        const margin = Math.ceil(12*ui);
+        let ax = wx + margin, ay = wy + margin;
+        if (this.actor && typeof this.actor.get_position === 'function') {
+            const [px,py] = this.actor.get_position();
+            if (Number.isFinite(px) && Number.isFinite(py) && (px !== 0 || py !== 0 || this.added)) {
+                ax = px;
+                ay = py;
+            }
+        }
+        const availRight = (wx + ww - margin) - ax;
+        const availBottom = (wy + wh - margin) - ay;
+        const maxWidth = Math.max(Math.ceil(260*ui),availRight);
+        const maxHeight = Math.max(Math.ceil(190*ui),availBottom);
+        return {workX:wx,workY:wy,workW:ww,workH:wh,margin,maxWidth,maxHeight};
+    }
+
+    fitToScreen() {
+        const ui = global.ui_scale || 1;
+        const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
+        const bounds = this._workBounds(monitor,ui);
+        const availW = Math.max(Math.ceil(280*ui),bounds.workW - bounds.margin*2);
+        const availH = Math.max(Math.ceil(220*ui),bounds.workH - bounds.margin*2);
+
+        const visibleCount = SOURCES.filter(src =>
+            this.p('show-' + src) && (this.filter === 'all' || this.filter === src)
+        ).length || 1;
+        const {cols,totalRows,visibleRows} = resolveGrid(visibleCount,this.p('grid-columns'),this.p('grid-rows'));
+        const rows = visibleRows > 0 ? visibleRows : Math.max(1,totalRows);
+        const density = this.p('scale') / 100;
+        const scale = ui * density;
+        const padding = Math.max(8,Math.round(14*density));
+        const edges = Math.ceil((padding*2+2)*ui);
+        const scrollbar = Math.ceil(8*ui);
+        const sectionGap = this.p('section-gap');
+        const colGapPx = cols > 1 ? Math.ceil(Math.max(8,Math.round((sectionGap+4)*density))*ui) : 0;
+        const rowGapPx = Math.ceil(Math.round(sectionGap*density)*ui);
+        const totalGaps = (cols-1)*colGapPx;
+        const fontCss = Math.max(9,Math.round(this.p('font-size')*density));
+        const headPx = (this.p('show-headings') || this.p('show-stats'))
+            ? Math.ceil((fontCss*1.55 + 4)*ui)
+            : 0;
+        const headerPx = Math.ceil((this.header?.vertical ? 62 : 30)*scale);
+        const chromePx = edges + headerPx + Math.ceil(16*ui);
+
+        const maxPlotW = Math.max(60,Math.floor((availW - edges - scrollbar - totalGaps) / cols));
+        const left = Math.min(32*scale,maxPlotW*0.14);
+        const maxWPitch = (maxPlotW - left) / 54;
+        const maxChartH = Math.max(Math.ceil(36*scale),Math.floor((availH - chromePx - (rows-1)*rowGapPx) / rows) - headPx);
+        const top = Math.min(20*scale,Math.max(11*scale,Math.floor(maxChartH*0.2)));
+        const maxHPitch = (maxChartH - top) / 7;
+        const bestPitch = Math.max(3.5*scale,Math.min(maxWPitch,maxHPitch));
+
+        const bestSinglePlot = Math.ceil(left + 54*bestPitch);
+        const bestW = Math.min(availW,cols*bestSinglePlot + totalGaps + edges + scrollbar);
+        const bestChartH = Math.ceil(top + 7*bestPitch);
+        const bestH = Math.min(availH,chromePx + rows*(headPx + bestChartH) + (rows-1)*rowGapPx + Math.ceil(4*ui));
+
+        if (this.actor && typeof this.actor.get_position === 'function' && typeof this.actor.set_position === 'function') {
+            const [ax,ay] = this.actor.get_position();
+            const nx = Math.max(bounds.workX + bounds.margin,Math.min(ax,bounds.workX + bounds.workW - bounds.margin - bestW));
+            const ny = Math.max(bounds.workY + bounds.margin,Math.min(ay,bounds.workY + bounds.workH - bounds.margin - bestH));
+            if (nx !== ax || ny !== ay) this.actor.set_position(nx,ny);
+        }
+        this.liveResize = null;
+        this._setSetting('fit-screen',true);
+        this._setSetting('custom-width',Math.round(bestW));
+        this._setSetting('custom-height',Math.round(bestH));
+        this._render();
+        Main.layoutManager?.updateChrome?.();
+        this._notice('Sized to fit screen.');
+    }
+
+    resetSize() {
+        this.liveResize = null;
+        this._setSetting('custom-width',0);
+        this._setSetting('custom-height',0);
+        this._render();
+        Main.layoutManager?.updateChrome?.();
+        this._notice('Size reset to automatic.');
+    }
+
+    _toggleFilter() {
+        const animate = this.p('animations');
+        if (this.filterMenu.isOpen) { this.filterMenu.close(animate); return; }
+        this.filterMenu.removeAll();
+        for (const s of ['all',...SOURCES.filter(src => this.p('show-' + src))]) {
+            const item = this.filterMenu.addAction(LABEL[s],() => this._setFilter(s));
+            item.setShowDot(this.filter === s);
+        }
+        this.filterMenu.open(animate);
+    }
+
+    _today() {
+        return dateAt(new Date().toISOString(),this.snap?.timezone,'%Y-%m-%d');
+    }
+
+    _render(animateStats=false) {
+        if (!this.root || this.dead) return;
+        this.today = this._today();
+        this.year = this.p('display-year') || Number(this.today.slice(0,4));
+        const demo = this.p('demo');
+        const enabled = this.p('enabled');
+        this.dataSources = demo ? example(this.year,this.today) : this.snap?.sources || {};
+        this.title.set_text(!enabled ? 'Lifeprint · Paused' : demo ? 'Lifeprint · Demo' : 'Lifeprint');
+        const light = this.p('theme') === 'light';
+        const ui = global.ui_scale || 1;
+        const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
+        const bounds = this._workBounds(monitor,ui);
+
+        if (this.filter !== 'all' && !this.p('show-' + this.filter)) this.filter = 'all';
+        const visibleSources = enabled
+            ? SOURCES.filter(src => this.p('show-' + src) && (this.filter === 'all' || this.filter === src))
+            : [];
+        const {cols,totalRows,visibleRows} = resolveGrid(visibleSources.length,this.p('grid-columns'),this.p('grid-rows'));
+        const rowsForFit = visibleRows > 0 ? visibleRows : totalRows;
+        const sectionGap = this.p('section-gap');
+        const font = this.p('font-size');
+        const densityEst = this.p('scale') / 100;
+        const fontCss = Math.max(9,Math.round(font*densityEst));
+        const showHeadLine = Boolean(this.p('show-headings') || this.p('show-stats'));
+        const headPx = showHeadLine ? Math.ceil((fontCss*1.55 + 4)*ui) : 0;
+        const padEst = Math.max(8,Math.round(14*densityEst));
+        const edgesEst = Math.ceil((padEst*2 + 2)*ui);
+        const headerPxEst = Math.max(
+            Math.ceil((this.header?.vertical ? 60 : 30)*ui*densityEst),
+            this.header?.get_preferred_height?.(-1)?.[1] || 0
+        );
+        const chromePx = edgesEst + headerPxEst + Math.ceil(16*ui);
+
+        const fitScreen = Boolean(this.p('fit-screen'));
+        const liveW = this.liveResize ? this.liveResize.width : (this.p('custom-width') || 0);
+        const liveH = this.liveResize ? this.liveResize.height : (this.p('custom-height') || 0);
+
+        const {width,content,plot,scale,padding,density,colGapPx,rowGapPx,maxChartHeight,stretch,targetHeight} = cardGeometry(
+            monitor?.width || 1000,ui,this.p('scale'),this.p('cell-size'),this.p('cell-gap'),cols,sectionGap,
+            {
+                maxWidth: fitScreen ? bounds.maxWidth : 0,
+                maxHeight: fitScreen ? bounds.maxHeight : 0,
+                customWidth: liveW,
+                customHeight: liveH,
+                fitScreen,
+                rows: rowsForFit,
+                headPx,
+                chromePx,
+                year: this.year
+            }
+        );
+
+        this.root.set_style_class_name(light ? 'lifeprint lp-light' : 'lifeprint');
+        this._updateFrameClasses();
+        this.tip.set_style_class_name(light ? 'lp-tooltip lp-tooltip-light' : 'lp-tooltip');
+        const bg = light ? '250,251,253' : '17,20,27';
+        this.root.set_style(`padding:${padding}px; background-color:rgba(${bg},${this.p('opacity') / 100}); ` +
+            `font-size:${Math.max(9,Math.round(font*density))}px;`);
+        this.root.set_width(width);
+        this.root.set_height(targetHeight > 0 ? targetHeight : -1);
+        this.title.set_style(`font-size:${Math.max(13,Math.round((font+3)*density))}px;`);
+        this.body.set_style(`spacing:${Math.round(sectionGap*density)}px; padding-right:${Math.ceil(4*ui)}px;`);
+
+        this.yearButton.get_child().set_text(String(this.year));
+        this.previousButton.reactive = this.year > 1;
+        this.nextButton.reactive = this.year < Number(this.today.slice(0,4));
+        this.previousButton.set_opacity(this.previousButton.reactive ? 255 : 95);
+        this.nextButton.set_opacity(this.nextButton.reactive ? 255 : 95);
+        this.filterLabel.set_text(this.filter === 'all' ? 'All' : LABEL[this.filter]);
+        this.filterButton.accessible_name = `Activity filter (${LABEL[this.filter]})`;
+        if (this.statsOpen) this.statsButton.add_style_class_name('lp-active');
+        else this.statsButton.remove_style_class_name('lp-active');
+        this._layoutHeader(content,ui);
+
+        const arrangement = visibleSources.join(',') + ':' + cols;
+        if (arrangement !== this.gridArrangement) {
+            this.gridArrangement = arrangement;
+            this.gridBox.remove_all_children();
+            visibleSources.forEach((src,idx) => {
+                const box = this.rows[src].box;
+                const parent = box.get_parent();
+                if (parent) parent.remove_child(box);
+                this.gridLayout.attach(box,idx % cols,Math.floor(idx / cols),1,1);
+            });
+        }
+        this.gridLayout.set_column_spacing(colGapPx);
+        this.gridLayout.set_row_spacing(rowGapPx);
+        this.gridBox.visible = visibleSources.length > 0;
+
+        let sampleChartHeight = 0;
+        let sampleHeadVisible = false;
+        for (const src of visibleSources) {
+            const row = this.rows[src];
+            row.box.set_width(plot);
+            const data = this.dataSources[src] || {};
+            const stats = data.years?.[this.year] || FLAT_STATS;
+            const days = {};
+            for (const [day,n] of Object.entries(data.days || {})) {
+                if (day.startsWith(String(this.year).padStart(4,'0') + '-')) days[day] = n;
+            }
+            const accent = this.p('theme') === 'mono' ? [0.83,0.85,0.83] : color(this.p('color-' + src));
+            const colorCSS = 'rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')';
+            row.dot.set_style(`background-color:${colorCSS};`);
+            row.identity.visible = this.p('show-headings');
+            const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
+            const known = stats.active || data.last_success || data.status === 'demo' || src === 'combined';
+            const counts = this.p('show-stats') && known;
+            const state = STATUS[data.status] || STATUS.pending;
+            const needsAttention = src !== 'combined' && !['connected','cached','demo'].includes(data.status) && !cachedOffline;
+            const total = src === 'combined' ? quantity(stats.active,'active day') : quantity(stats.total,UNIT[src]);
+            row.total.set_text(counts ? total : needsAttention ? state : '');
+            row.line.visible = row.identity.visible || Boolean(row.total.get_text());
+            sampleHeadVisible = sampleHeadVisible || row.line.visible;
+            row.chart.update({
+                year:this.year,width:plot,size:this.p('cell-size'),gap:this.p('cell-gap'),scale,fontSize:font,
+                light,accent,cuts:stats.cuts,days,today:data.today || this.today,radius:this.p('radius'),
+                maxHeight:maxChartHeight,stretch
+            }, this.selected?.src === src ? this.selected.day : null);
+            sampleChartHeight = row.chart.grid?.height || sampleChartHeight;
+        }
+
+        this._renderStats(visibleSources,content,ui,animateStats);
+
+        const headerActual = this.header?.get_preferred_height?.(content)?.[1] || Math.ceil((this.header.vertical ? 64 : 30)*scale);
+        const chromeActual = Math.ceil((padding*2+2)*ui) + headerActual + Math.ceil(12*ui);
+        const availCardHeight = targetHeight > 0
+            ? targetHeight
+            : (fitScreen ? bounds.maxHeight : Math.max(240,(monitor?.height || 760) - Math.ceil(28*ui)));
+        const monitorCapCss = Math.max(96,Math.floor((availCardHeight - chromeActual) / ui));
+        let maxHeightCss = monitorCapCss;
+        if (targetHeight === 0 && visibleRows > 0 && visibleRows < totalRows && sampleChartHeight > 0 && !this.statsOpen && !this.selected) {
+            const headCss = sampleHeadVisible ? Math.round((font+10)*density) : 0;
+            const rowCss = Math.ceil(sampleChartHeight/ui) + headCss;
+            const gapCss = Math.round(sectionGap*density);
+            maxHeightCss = Math.min(monitorCapCss,visibleRows*rowCss + (visibleRows-1)*gapCss + 4);
+        }
+        this.scroll.set_style(`max-height:${maxHeightCss}px;`);
+
+        this.lastRenderWidth = width;
+        this.lastRenderHeight = targetHeight > 0
+            ? targetHeight
+            : (chromeActual + rowsForFit * ((sampleHeadVisible ? headPx : 0) + sampleChartHeight) + Math.max(0,rowsForFit-1)*rowGapPx);
+
+        if (this.selected && !visibleSources.includes(this.selected.src)) this._closeDetails();
+        this._syncStateIndicator();
+    }
+
+    _renderStats(visibleSources, content, ui, animate=false) {
+        if (!this.statsBox) return;
+        if (!this.statsOpen || !this.p('enabled') || !visibleSources.length) {
+            this.statsBox.hide();
+            return;
+        }
+        this.statsBox.destroy_all_children();
+        const head = new St.BoxLayout({style:'spacing:8px;'});
+        head.add(label(`Statistics · ${this.year}`,'lp-heading'),{expand:true,x_fill:false,x_align:St.Align.START});
+        const comb = this.dataSources.combined?.years?.[this.year];
+        if (comb && comb.active > 0) {
+            head.add_actor(label(`${quantity(comb.active,'active day')} · ${amount(comb.current)}d streak`,'lp-muted'));
+        }
+        head.add_actor(button('Close statistics',() => this._toggleStats(),'window-close-symbolic','lp-button lp-action'));
+        this.statsBox.add_actor(head);
+
+        const tableLayout = new Clutter.GridLayout();
+        tableLayout.set_row_spacing(Math.ceil(4*ui));
+        tableLayout.set_column_spacing(Math.ceil(12*ui));
+        const table = new St.Widget({layout_manager:tableLayout});
+        const wide = content >= 420*ui;
+
+        visibleSources.forEach((src,rowIdx) => {
+            const data = this.dataSources[src] || {};
+            const stats = data.years?.[this.year] || FLAT_STATS;
+            const accent = this.p('theme') === 'mono' ? [0.83,0.85,0.83] : color(this.p('color-' + src));
+            const colorCSS = 'rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')';
+
+            const nameCell = new St.BoxLayout({style_class:'lp-source',x_expand:true});
+            const dot = new St.Widget({style_class:'lp-source-dot',y_align:Clutter.ActorAlign.CENTER});
+            dot.set_style(`background-color:${colorCSS};`);
+            nameCell.add_actor(dot);
+            nameCell.add_actor(label(LABEL[src]));
+            tableLayout.attach(nameCell,0,rowIdx,1,1);
+
+            const known = stats.active || data.last_success || data.status === 'demo' || src === 'combined';
+            const state = STATUS[data.status] || STATUS.pending;
+            const totalText = known
+                ? (src === 'combined' ? quantity(stats.active,'day') : quantity(stats.total,UNIT[src]))
+                : state;
+            const totalCell = label(totalText,'lp-stat-num',Clutter.ActorAlign.END);
+            tableLayout.attach(totalCell,1,rowIdx,1,1);
+
+            const streakText = known ? `${amount(stats.current)}d · max ${amount(stats.longest)}d` : '';
+            tableLayout.attach(label(streakText,'lp-muted',Clutter.ActorAlign.END),2,rowIdx,1,1);
+
+            if (wide) {
+                const detailText = known ? `${amount(stats.average)}/d · ${amount(stats.month)}/mo` : '';
+                tableLayout.attach(label(detailText,'lp-muted',Clutter.ActorAlign.END),3,rowIdx,1,1);
+            }
+        });
+        this.statsBox.add_actor(table);
+        this.statsBox.show();
+        if (animate && this.p('animations')) {
+            this.statsBox.opacity = 160;
+            this.statsBox.ease({opacity:255,duration:120,mode:Clutter.AnimationMode.EASE_OUT_QUAD});
+        }
+    }
+
+    _layoutHeader(content,uiScale) {
+        this.filterLabel.show();
+        this.filterIcon.icon_name = 'pan-down-symbolic';
+        this.actions.remove_style_class_name('lp-actions-compact');
+        if (this.actions.get_preferred_width(-1)[1] > content) {
+            this.filterLabel.hide();
+            this.filterIcon.icon_name = 'view-list-symbolic';
+            this.actions.add_style_class_name('lp-actions-compact');
+        }
+        const toolbarWidth = this.brand.get_preferred_width(-1)[1] + this.actions.get_preferred_width(-1)[1];
+        this.header.vertical = toolbarWidth + 12*uiScale > content;
+    }
+
+    _syncStateIndicator() {
+        if (!this.refreshButton) return;
+        const syncing = TRACKED.some(s => this.snap?.sources?.[s]?.status === 'syncing');
+        if (syncing) this.refreshButton.add_style_class_name('lp-syncing');
+        else this.refreshButton.remove_style_class_name('lp-syncing');
+    }
+
+    _notice(text) {
+        this.message = text;
+        if (!this.noticeLabel) return;
+        if (text) {
+            this.noticeLabel.set_text(text);
+            this.noticeLabel.show();
+            this._timer('notice',4500,() => {
+                this.message = '';
+                this.noticeLabel?.hide();
+            });
+        } else {
+            this.noticeLabel.hide();
+        }
+    }
+
+    _hover(src, day, x, y, actor) {
+        if (!day || !this.p('tooltips')) { this.tip.hide(); return; }
+        const data = this.dataSources[src] || {}, n = data.days?.[day] || 0;
+        const sourceDay = data.today || this.today;
+        const unknown = !data.last_success && !Object.hasOwn(data.days || {},day) && src !== 'combined' && !this.p('demo');
+        const info = day > sourceDay ? 'Future date' : unknown ? 'No data yet' : quantity(n,UNIT[src]);
+        const breakdown = src === 'combined' && this.p('tooltip-detail') === 'full' ? '\n' +
+            CORE.map(s => quantity(this.dataSources[s]?.days?.[day] || 0,UNIT[s])).join(' · ') : '';
+        const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
+        const extra = this.p('tooltip-detail') === 'full' && data.status &&
+            !['connected','cached','demo'].includes(data.status) && !cachedOffline
+            ? '\n' + (STATUS[data.status] || '') : '';
+        const body = prettyDate(day) + '   ·   ' + info + breakdown + extra;
+        if (this.tip.get_text() !== body) this.tip.set_text(body);
+        const m = Main.layoutManager.findMonitorForActor(actor) || Main.layoutManager.primaryMonitor;
+        if (!m) return;
+        this.tip.show();
+        const [, , w,h] = this.tip.get_preferred_size();
+        this.tip.set_position(Math.max(m.x,Math.min(x+12,m.x+m.width-w)),
+            Math.max(m.y,Math.min(y+18,m.y+m.height-h)));
+    }
+
+    _closeDetails() {
+        this.selected = null;
+        this.detailTicket = (this.detailTicket || 0) + 1;
+        this.detailBox?.hide();
+    }
+    _select(src,day) {
+        if (this.p('click-behavior') === 'none') return;
+        this.tip.hide();
+        if (this.selected?.src === src && this.selected.day === day) this._closeDetails();
+        else {
+            this.selected = {src,day};
+            if (this.p('click-behavior') === 'detail') this._dayDetails(true);
+        }
+        this._render();
+    }
+
+    _dayDetails(animate=false) {
+        const {src,day} = this.selected;
+        const ticket = this.detailTicket = (this.detailTicket || 0) + 1;
+        const show = details => {
+            if (this.dead || this.detailTicket !== ticket) return;
+            this.detailBox.destroy_all_children();
+            const line = new St.BoxLayout();
+            const title = label(LABEL[src] + '   ·   ' + prettyDate(day),'lp-heading');
+            line.add(title,{expand:true,x_fill:false,x_align:St.Align.START});
+            line.add_actor(button('Close',() => { this._closeDetails(); this._render(); },'window-close-symbolic','lp-button lp-action'));
+            this.detailBox.add_actor(line);
+            const names = src === 'combined' ? CORE : [src];
+            const events = [];
+            const counts = [];
+            let entries = 0;
+            for (const s of names) {
+                const d = details?.[s];
+                const count = d?.count ?? this.dataSources[s]?.days?.[day] ?? 0;
+                counts.push((src === 'combined' ? LABEL[s] + ' ' : '') + quantity(count,UNIT[s]));
+                entries += d?.entries || 0;
+                for (const e of (d?.events || [])) events.push({...e,source:s});
+            }
+            const totals = label(counts.join('   ·   '),'lp-muted');
+            wrap(totals);
+            this.detailBox.add_actor(totals);
+            events.sort((a,b) => (b.at || '').localeCompare(a.at || ''));
+            for (const e of events.slice(0,8)) {
+                const suffix = (e.source === 'readest' || e.source === 'journal')
+                    ? '   ·   ' + quantity(e.count,UNIT[e.source])
+                    : (e.count > 1 ? '   ×' + e.count : '');
+                const text = (e.at && e.source === 'github' ? 'Repository total   ' : e.at ? dateAt(e.at,this.snap?.timezone,'%H:%M') + '   ' : '') +
+                    (e.title || LABEL[e.source]) + suffix;
+                const safe = /^https:\/\/(github\.com|(?:www\.)?chess\.com|lichess\.org)\//i.test(e.url);
+                if (safe) {
+                    const link = button(text,() => {
+                        try { Gio.AppInfo.launch_default_for_uri(e.url,null); }
+                        catch (err) { this._notice('Could not open the link.'); }
+                    },null,'lp-link');
+                    ellipsize(link.get_child());
+                    link.x_align = Clutter.ActorAlign.START;
+                    this.detailBox.add_actor(link);
+                } else {
+                    const eventLabel = label(text);
+                    wrap(eventLabel);
+                    this.detailBox.add_actor(eventLabel);
+                }
+            }
+            if (entries > 8) this.detailBox.add_actor(label('Latest 8 of ' + quantity(entries,'record'),'lp-muted'));
+            const state = this.dataSources[src];
+            const cachedOffline = state?.status === 'disconnected' && Boolean(state?.last_success);
+            if (state?.last_error && !cachedOffline) { const l = label(state.last_error,'lp-muted'); wrap(l); this.detailBox.add_actor(l); }
+            this.detailBox.show();
+            if (animate) this._timer('detail-scroll',90,() => {
+                const a = this.scroll.vscroll.adjustment;
+                a.value = Math.max(a.lower,a.upper - a.page_size);
+            });
+            if (animate && this.p('animations')) {
+                this.detailBox.opacity = 160;
+                this.detailBox.ease({opacity:255,duration:120,mode:Clutter.AnimationMode.EASE_OUT_QUAD});
+            }
+        };
+        show(null);
+        if (!this.p('demo')) this._ctl(['day',src,day],r => show(r.details));
+    }
+
+    on_desklet_removed() {
+        this._endResize(false);
+        this.dead = true;
+        for (const id of this.timers.values()) GLib.source_remove(id);
+        this.timers.clear();
+        for (const [actor,id] of (this.gripSignals || [])) {
+            try { actor.disconnect(id); } catch (e) {}
+        }
+        this.gripSignals = [];
+        for (const [mon,id] of this.monitors) { mon.disconnect(id); mon.cancel(); }
+        if (this.dragSignal) this._draggable.disconnect(this.dragSignal);
+        if (this.layoutSignal) Main.layoutManager.disconnect(this.layoutSignal);
+        if (this.workareaSignal && global.display?.disconnect) global.display.disconnect(this.workareaSignal);
+        this.cancellable.cancel();
+        for (const proc of this.childrenProc) { try { proc.force_exit(); } catch (e) {} }
+        this.childrenProc.clear();
+        for (const row of Object.values(this.rows)) row.chart.dispose();
+        this.filterMenu?.destroy();
+        this.tip.destroy();
+        // Guard against Cinnamon's 500ms DESKLET_DESTROY_TIME race: if a reloaded desklet
+        // has already registered in Main.settingsManager under the same uuid/instanceId,
+        // restore its registration after finalize() so D-Bus updateSetting never hits null.
+        const reg = Main.settingsManager?.uuids?.[this.settings?.uuid];
+        const instId = this.settings?.instanceId;
+        const activeReg = instId !== undefined ? reg?.[instId] : null;
+        this.settings.finalize();
+        if (reg && activeReg && activeReg !== this.settings) {
+            reg[instId] = activeReg;
+        }
+    }
+}
+function main(metadata, id) { return new Lifeprint(metadata, id); }

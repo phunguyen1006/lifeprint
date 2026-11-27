@@ -1,0 +1,218 @@
+import json
+import logging
+import os
+import signal
+import sqlite3
+import subprocess
+import threading
+import time
+import uuid
+
+from .adapters import anki, chess, github, journal, local_git, readest
+from .adapters.common import SyncError, Transport, signature
+from .config import SOURCES, file_lock, get_zone, now, read_config, write_json
+from .database import Stage, cursor_for, local_day, redate, transaction
+from .statistics import publish
+
+
+def selector(cfg, src):
+    if src == "chess":
+        provider = cfg["chess-provider"]
+        return [provider, cfg["chesscom-user" if provider == "chess.com" else "lichess-user"]]
+    if src == "anki":
+        wanted = sorted({d.strip() for d in cfg["anki-decks"].splitlines() if d.strip()})
+        return [wanted, cfg["anki-all-types"]]
+    if src == "github":
+        return [cfg["github-user"]]
+    if src == "journal":
+        return [cfg["journal-vault"]]
+    if src == "readest":
+        return [cfg["readest-path"]]
+    return [cfg["local-repos"], cfg["local-email"]]
+
+
+def initialize(db, cfg):
+    redate(db, cfg)
+    with transaction(db):
+        for src in SOURCES:
+            values = selector(cfg, src)
+            key = signature(*values)
+            old = db.execute("SELECT selector, stream FROM source_config WHERE source=?", (src,)).fetchone()
+            if old and old[0] == key:
+                if old[1] or src != "anki" or values[0] or not values[1]:
+                    continue
+            stream = ""
+            if src == "chess" and values[1]:
+                stream = "chess:" + ":".join(values)
+            elif src == "anki" and not values[0] and values[1]:
+                prev = db.execute("SELECT stream FROM history WHERE stream LIKE 'anki:%' "
+                                  "ORDER BY last_success DESC LIMIT 1").fetchone()
+                stream = prev[0] if prev else ""
+            elif src == "github" and values[0]:
+                stream = "github:" + values[0]
+            elif src == "journal" and values[0]:
+                stream = journal.stream_for(values[0])
+            elif src == "readest":
+                stream = readest.stream_for(values[0])
+            db.execute("INSERT OR REPLACE INTO source_config VALUES (?,?,?)", (src, key, stream))
+            missing = src == "chess" and not values[1] or src in ("journal", "local_git") and not values[0]
+            has_history = db.execute("SELECT 1 FROM history WHERE stream=?", (stream,)).fetchone()
+            state = "needs_configuration" if missing else ("cached" if has_history else "pending")
+            db.execute("INSERT OR REPLACE INTO sync_state(source,status) VALUES (?,?)", (src, state))
+
+
+class StopSync(Exception):
+    pass
+
+
+def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
+    row = db.execute("SELECT * FROM sync_state WHERE source=?", (src,)).fetchone()
+    if row["status"] == "rate_limited" and row["retry_at"] > time.time():
+        return False
+    db.execute("UPDATE sync_state SET status='syncing',last_sync_started=? WHERE source=?", (now().isoformat(), src))
+    publish(db, paths, cfg)
+    stage = Stage(db, cfg, src)
+    history = lambda stream: cursor_for(db, stream)
+    def checkpoint():
+        if stop is not None and stop.is_set():
+            raise StopSync
+
+    def add(event):
+        checkpoint()
+        stage.add(event)
+
+    def gh_query(query, variables):
+        checkpoint()
+        return github.graphql(query, variables)
+
+    try:
+        http = net or Transport(checkpoint)
+        if adapter:
+            result = adapter(cfg, history, add)
+        elif src == "chess":
+            fetch = chess.chesscom if cfg["chess-provider"] == "chess.com" else chess.lichess
+            result = fetch(cfg, http, history, add)
+        elif src == "anki":
+            result = anki.anki(cfg, http, history, add)
+        elif src == "github":
+            result = github.github(cfg, history, add, gh_query)
+        elif src == "journal":
+            result = journal.sync(cfg, history, add, checkpoint)
+        elif src == "readest":
+            result = readest.sync(cfg, history, add, checkpoint, paths=paths, stage=stage)
+        else:
+            result = local_git.local_git(cfg, history, add)
+        checkpoint()
+        stream, cursor, note = result
+        complete = now().isoformat()
+        with transaction(db):
+            stage.publish(stream)
+            if src in ("journal", "readest"):
+                stage.remove_missing(stream)
+            db.execute("UPDATE source_config SET stream=? WHERE source=?", (stream, src))
+            db.execute("INSERT OR REPLACE INTO history VALUES (?,?,?)", (stream, json.dumps(cursor), complete))
+            db.execute("""UPDATE sync_state SET status='connected',consecutive_failures=0,
+              last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
+                       (complete, note, time.time() + cfg["interval-" + src], src))
+        ok = True
+    except StopSync:
+        db.execute("UPDATE sync_state SET status='cached',retry_at=0 WHERE source=?", (src,))
+        ok = False
+    except (SyncError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError,
+            OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        if isinstance(exc, SyncError):
+            status, message, wait = exc.status, str(exc), exc.wait
+        elif isinstance(exc, (OSError, subprocess.TimeoutExpired)):
+            status, message, wait = "disconnected", "The source could not be read or the request timed out.", 0
+        else:
+            status, message, wait = "error", "Invalid source data or response (" + type(exc).__name__ + ").", 0
+        failures = row["consecutive_failures"] + 1
+        if src == "anki" and status == "disconnected":
+            # AnkiConnect is a local 127.0.0.1 socket that is normally closed until Anki opens;
+            # poll gently at interval-anki instead of backing off for hours so opening Anki syncs promptly.
+            delay = cfg["interval-anki"]
+        else:
+            delay = min(cfg["retry-max"], cfg["interval-" + src] * 2 ** min(failures - 1, 12))
+            if status in ("needs_configuration", "authentication_required"):
+                delay = max(delay, 900)
+        db.execute("""UPDATE sync_state SET status=?,last_error=?,consecutive_failures=?,
+            last_sync_completed=?,retry_at=? WHERE source=?""",
+                   (status, message, failures, now().isoformat(), time.time() + max(wait, delay), src))
+        logging.info("%s · %s · %s", src, status, message)
+        ok = False
+    finally:
+        db.execute("DROP TABLE IF EXISTS temp.incoming")
+    publish(db, paths, cfg)
+    return ok
+
+
+def enqueue(paths, src):
+    if src not in (*SOURCES, "all", "snapshot"):
+        raise ValueError("Invalid source.")
+    write_json(paths.requests / (uuid.uuid4().hex + ".json"), {"source": src})
+
+
+def daemon(db, paths):
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    with file_lock(paths.cache / "daemon.lock", nonblock=True):
+        cfg = read_config(paths, recover=True)
+        initialize(db, cfg)
+        db.execute("UPDATE sync_state SET status='cached',retry_at=0 WHERE status='syncing'")
+        config_time = 0
+        previous_clock = None
+        last_pulse = 0
+        try:
+            while not stop.is_set():
+                queue = {}
+                for request in sorted(paths.requests.glob("*.json")):
+                    try:
+                        which = json.loads(request.read_text())["source"]
+                        if which not in ("all", "snapshot", *SOURCES):
+                            raise ValueError
+                        queue[request] = which
+                    except (ValueError, TypeError, KeyError, OSError):
+                        request.unlink(missing_ok=True)
+                # A refresh may follow a settings write. Collect requests before reading config.
+                mtime = paths.settings.stat().st_mtime_ns if paths.settings.exists() else 0
+                changed = mtime != config_time
+                if changed:
+                    config_time = mtime
+                    try:
+                        new = read_config(paths)
+                        initialize(db, new)
+                        # A new schedule takes effect immediately; API rate-limit deadlines survive edits.
+                        for src in SOURCES:
+                            if new["interval-" + src] != cfg["interval-" + src]:
+                                db.execute("UPDATE sync_state SET retry_at=0 WHERE source=? AND status!='rate_limited'", (src,))
+                        if new["anki-port"] != cfg["anki-port"]:
+                            db.execute("UPDATE sync_state SET retry_at=0 WHERE source='anki' AND status!='rate_limited'")
+                        cfg = new
+                    except (OSError, ValueError):
+                        logging.warning("Invalid configuration. The service is using the previous valid settings.")
+                moment, zone = now(), get_zone(cfg["timezone"])
+                clock = (moment.astimezone(zone).date(), local_day(moment, zone, cfg["anki-rollover"]))
+                if changed or clock != previous_clock:
+                    publish(db, paths, cfg)
+                    previous_clock = clock
+                if time.monotonic() - last_pulse >= 30 or not last_pulse:
+                    write_json(paths.cache / "service.json", {"pid": os.getpid(), "running": True, "at": now().isoformat()})
+                    last_pulse = time.monotonic()
+                wanted = set(queue.values())
+                if "snapshot" in wanted:
+                    publish(db, paths, cfg)
+                if cfg["enabled"]:
+                    for src in SOURCES:
+                        if stop.is_set():
+                            break
+                        manual = "all" in wanted or src in wanted
+                        due = db.execute("SELECT retry_at FROM sync_state WHERE source=?", (src,)).fetchone()[0]
+                        if manual or (cfg["auto-sync"] and due <= time.time()):
+                            run_source(db, paths, cfg, src, stop=stop)
+                if not stop.is_set():
+                    for request in queue:
+                        request.unlink(missing_ok=True)
+                stop.wait(2)
+        finally:
+            write_json(paths.cache / "service.json", {"pid": os.getpid(), "running": False, "at": now().isoformat()})

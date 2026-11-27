@@ -1,0 +1,200 @@
+import contextlib
+import fcntl
+import json
+import logging
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+CORE = ("chess", "anki", "github", "journal", "readest")
+SOURCES = (*CORE, "local_git")
+DEFAULTS = {
+    "enabled": True, "auto-sync": True, "timezone": "", "chess-provider": "chess.com",
+    "chesscom-user": "", "lichess-user": "", "anki-decks": "", "anki-rollover": 4,
+    "anki-all-types": True, "anki-port": 8765, "github-user": "",
+    "journal-vault": "", "interval-journal": 60,
+    "readest-path": "", "interval-readest": 60,
+    "local-repos": "", "local-email": "", "interval-chess": 900, "interval-anki": 60,
+    "interval-github": 1800, "interval-local_git": 300, "retry-max": 21600,
+}
+for src in SOURCES:
+    DEFAULTS["thresholds-" + src] = ""
+
+
+@dataclass(frozen=True)
+class Paths:
+    data: Path
+    config: Path
+    cache: Path
+
+    @classmethod
+    def current(cls):
+        home = Path.home()
+        def xdg(key, fallback):
+            value = Path(os.environ.get(key) or home / fallback)
+            return (value if value.is_absolute() else home / fallback) / "lifeprint"
+        return cls(xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"),
+                   xdg("XDG_CACHE_HOME", ".cache"))
+
+    @property
+    def settings(self):
+        return self.config / "config.json"
+
+    @property
+    def db(self):
+        return self.data / "lifeprint.sqlite3"
+
+    @property
+    def requests(self):
+        return self.cache / "requests"
+
+    def init(self):
+        for path in (self.data, self.config, self.cache, self.requests):
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def get_zone(name=""):
+    if name:
+        return ZoneInfo(name)
+    localtime = Path("/etc/localtime")
+    candidates = [os.getenv("TZ", "").removeprefix(":")]
+    if localtime.exists():
+        candidates.append(str(localtime.resolve()).partition("/zoneinfo/")[2])
+    try:
+        candidates.append(Path("/etc/timezone").read_text().strip())
+    except OSError:
+        pass
+    for key in filter(None, candidates):
+        try:
+            return ZoneInfo(key)
+        except (ValueError, ZoneInfoNotFoundError):
+            continue
+    with localtime.open("rb") as fh:
+        return ZoneInfo.from_file(fh, key="localtime")
+
+
+def thresholds(value):
+    if not value.strip():
+        return None
+    try:
+        seq = [int(i.strip()) for i in value.split(",")]
+        if len(seq) == 3 and seq == sorted(set(seq)) and seq[0] > 0:
+            return seq
+    except ValueError:
+        pass
+    raise ValueError("Enter three increasing positive integers, for example 2,5,10.")
+
+
+def validate(cfg):
+    if not isinstance(cfg, dict) or cfg.keys() - DEFAULTS.keys():
+        raise ValueError("The configuration contains an invalid key.")
+    cfg = {**DEFAULTS, **cfg}
+    for k, default in DEFAULTS.items():
+        if type(cfg[k]) is not type(default) or isinstance(default, str) and len(cfg[k]) > 8192:
+            raise ValueError("Invalid value for " + k)
+    if cfg["chess-provider"] not in ("chess.com", "lichess"):
+        raise ValueError("Select chess.com or lichess.")
+    for path_key, label in (("journal-vault", "Obsidian vault"), ("readest-path", "Readest statistics path")):
+        raw_path = cfg[path_key].strip()
+        if raw_path.startswith("file:"):
+            uri = urlsplit(raw_path)
+            if uri.netloc not in ("", "localhost"):
+                raise ValueError(f"Select a {label} on this computer.")
+            raw_path = unquote(uri.path)
+        if raw_path:
+            expanded = Path(raw_path).expanduser()
+            if not expanded.is_absolute() or "\0" in raw_path:
+                raise ValueError(f"Use the full path to the {label}.")
+            cfg[path_key] = str(expanded)
+        else:
+            cfg[path_key] = ""
+    for key in ("chesscom-user", "lichess-user", "github-user"):
+        cfg[key] = cfg[key].strip().lower()
+        if cfg[key] and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", cfg[key]):
+            raise ValueError("Invalid username for " + key)
+    try:
+        get_zone(cfg["timezone"])
+    except (ValueError, FileNotFoundError, ZoneInfoNotFoundError) as err:
+        raise ValueError("Invalid IANA time zone.") from err
+    for k, low, high in (("anki-rollover", 0, 23), ("anki-port", 1, 65535),
+                         ("retry-max", 60, 86400),
+                         *(("interval-" + s, 30, 86400) for s in SOURCES)):
+        if not low <= cfg[k] <= high:
+            raise ValueError(f"{k} must be between {low} and {high}.")
+    for s in SOURCES:
+        thresholds(cfg["thresholds-" + s])
+    return cfg
+
+
+def read_config(paths, recover=False):
+    if not paths.settings.exists():
+        return dict(DEFAULTS)
+    try:
+        return validate(json.loads(paths.settings.read_text(encoding="utf-8")))
+    except ValueError:
+        if not recover:
+            raise
+        logging.warning("Invalid JSON configuration. Using the last valid settings.")
+        saved = paths.config / "last-valid.json"
+        if saved.is_file():
+            return validate(json.loads(saved.read_text(encoding="utf-8")))
+        return {**DEFAULTS, "auto-sync": False}
+
+
+@contextlib.contextmanager
+def file_lock(path, nonblock=False):
+    with path.open("a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX | (fcntl.LOCK_NB if nonblock else 0))
+        yield
+
+
+def atomic(path, content):
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix="." + path.name + "-",
+                                     delete=False) as tmp:
+        temp_path = Path(tmp.name)
+        try:
+            tmp.write(content)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            tmp.close()
+            os.replace(temp_path, path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+
+def write_json(path, obj):
+    atomic(path, (json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                  + "\n").encode())
+
+
+def restore_cinnamon_chess(paths, cfg):
+    keys = ("chess-provider", "chesscom-user", "lichess-user")
+    if any(cfg[key] != DEFAULTS[key] for key in keys):
+        return cfg
+    desktop = paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
+    try:
+        if paths.settings.is_file() and desktop.stat().st_mtime_ns <= paths.settings.stat().st_mtime_ns:
+            return cfg
+        saved = json.loads(desktop.read_text(encoding="utf-8"))
+        return validate({**cfg, **{key: saved.get(key, {}).get("value", cfg[key]) for key in keys}})
+    except (OSError, ValueError, AttributeError):
+        return cfg
+
+
+def configure(paths, updates, *, restore_chess=False):
+    with file_lock(paths.config / "config.lock"):
+        cfg = validate({**read_config(paths, recover=True), **updates})
+        if restore_chess:
+            cfg = restore_cinnamon_chess(paths, cfg)
+        write_json(paths.settings, cfg)
+        write_json(paths.config / "last-valid.json", cfg)
+        return cfg

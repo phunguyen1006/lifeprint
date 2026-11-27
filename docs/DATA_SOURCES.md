@@ -1,0 +1,72 @@
+# Data Sources
+
+## Chess
+
+Each finished game contributes `1` game on its completion date. Only the currently selected provider and username appear on the Chess heatmap; switching accounts keeps earlier history intact in SQLite.
+
+| Provider | Initial backfill | Incremental sync | Timestamp used |
+| --- | --- | --- | --- |
+| Chess.com | Reads the official monthly archive index and fetches monthly game lists | Skips closed historical months; checks the archive index, current month, and previous month with `ETag` / `Last-Modified` | `end_time` |
+| Lichess | Streams account NDJSON and separates ongoing, aborted, and finished games | Fetches from the saved cursor with a 2-day overlap and polls previously ongoing game IDs until completion | `lastMoveAt` |
+
+Game IDs deduplicate repeated records. Lifeprint is independent and not affiliated with Chess.com. See the [Chess.com Published Data API](https://support.chess.com/en/articles/9650547-what-is-the-pubapi-and-how-do-i-use-it) and [Lichess API](https://lichess.org/api#tag/Games/operation/apiGamesUser).
+
+## Anki
+
+Lifeprint sends read-only requests to `127.0.0.1` (default port `8765`). Deck names come from `deckNames`, and `apiReflect` is used when available to detect `version`, `deckNames`, `getNumCardsReviewedToday`, `getNumCardsReviewedByDay`, `cardReviews`, `getLatestReviewID`, and `getActiveProfile`.
+
+1. **Read-only JSON-RPC (`/api/v1` `reviews.list`)**: Preferred when exposed by AnkiConnect, paginated via `nextCursor` (up to 1,000 items/page). Blank deck filters read full history in one stream; selected decks include subdecks by name.
+2. **Legacy API v6 (`cardReviews(deck, startID)`)**: Uses `getLatestReviewID` when available to skip unchanged decks. Unix-millisecond review IDs deduplicate parent/child deck overlaps, and a full reconciliation runs every 7 days to catch late-synced reviews from other devices.
+3. **Daily summary fallback (`getNumCardsReviewedByDay`)**: Used only when detailed review actions are unavailable, all decks are selected, and all review types are included.
+
+Reviews respect the configured **Anki day rollover hour** (default `4`: a review at `03:59` counts toward the previous study day). If Anki switches profiles mid-sync, the batch is rolled back and retried.
+
+## Obsidian Journal
+
+Lifeprint reads `.md` notes inside the Daily folder configured in `.obsidian/plugins/journal-insights/data.json` (default `01 Daily`), excluding nested Weekly, Monthly, Quarterly, and Yearly folders and ignoring symlinks and dotfiles.
+
+- Note dates resolve from an ISO filename prefix (`YYYY-MM-DD`), frontmatter `journal-date` / `date`, or an English calendar date in the filename.
+- Word counts match **Journal Insights 0.8**: YAML frontmatter, fenced code blocks, Templater tags, hidden HTML blocks, embedded images, Journal callouts, template headings, and markdown syntax are stripped before counting Unicode words.
+- Only daily word counts (and file `[mtime_ns, ctime_ns, size]` cursors keyed by SHA-256 path hashes) are persisted—note prose is never stored in SQLite or snapshots. When multiple files map to the same date, the longest version wins, and deleted or edited notes reconcile automatically.
+
+## Readest
+
+Lifeprint reads Readest's KOReader-compatible `statistics.db` (`book` and `page_stat_data`).
+
+- When **Readest statistics.db or folder** is blank, Lifeprint checks `~/.config/com.bilingify.readest/settings.json` (`customRootDir` and `localBooksDir`), then `~/.local/share/com.bilingify.readest/Readest/statistics.db` (and the Flatpak data path when applicable). You can also point it directly to any `statistics.db` file or Readest directory.
+- Because Readest's Turso/SQLite engine keeps recent page events in `statistics.db-wal` until checkpointed, Lifeprint copies `statistics.db` and `statistics.db-wal` into a private temporary directory before querying—never locking or modifying Readest's live files. When neither file's `[mtime_ns, ctime_ns, size]` nor the configured time zone has changed, syncing completes without re-copying the database.
+- Matching Readest's own heatmap (`readingStats.ts`), `page_stat_data` durations are grouped into 15-minute UTC buckets (`start_time / 900`), folded into local calendar days in the configured time zone, and converted to whole reading minutes (`seconds // 60`). Days under 60 seconds (`0` minutes) do not count toward active reading streaks. Clicking a day lists the books read that day ordered from longest to shortest reading time.
+
+## GitHub and Local Git
+
+GitHub queries `contributionsCollection` through `gh api graphql`, summing `commitCount` per repository and day from `commitContributionsByRepository`. On first sync it discovers `contributionYears`; subsequent syncs recheck the last 7 days plus the current year, with a full reconciliation every 30 days. Multi-repository pagination automatically bisects date windows so Relay cursors are only used for single-repository pages.
+
+Local Git reads `refs/heads` via `git -C`, filters commits by exact author email (`user.email` when left blank), and deduplicates shared commits across repositories by commit hash. Local Git appears on its own optional heatmap and is excluded from the Combined heatmap so GitHub commits are not double-counted.
+
+## Importing and Exporting Files
+
+Minimal CSV imports require `date,count` (plus `--source` or an explicit `source` column):
+
+```csv
+date,count
+2026-01-01,25
+2026-01-02,10
+2026-01-03,0
+```
+
+Daily JSON imports can declare the source inline:
+
+```json
+{"source":"readest","activities":[{"date":"2026-01-01","count":25}]}
+```
+
+Exported `Snapshot.games` files from `chess-heatmap` are also accepted directly for the `chess` source.
+
+```bash
+lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
+"$lp" import "$HOME/Downloads/activity.csv" --source readest --preview
+"$lp" import "$HOME/Downloads/activity.csv" --source readest
+"$lp" day readest 2026-01-01
+```
+
+Dates must be valid `YYYY-MM-DD` and counts must be non-negative integers. Identical records are idempotent; conflicting counts or malformed rows abort the entire import transaction. Live source data takes precedence over imported daily totals on dates where both exist.

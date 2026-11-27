@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$(readlink -f "$0")")"
+if [ ! -d lifeprint ] && [ -d ../lifeprint ]; then cd ..; fi
+exec /usr/bin/python3 -E -s -m lifeprint "$@"

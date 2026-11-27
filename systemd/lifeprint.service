@@ -1,0 +1,14 @@
+[Unit]
+Description=Lifeprint personal activity journal
+
+[Service]
+Type=simple
+ExecStart="%h/.local/share/lifeprint/app/lifeprintctl" serve
+Restart=on-failure
+RestartSec=15
+UMask=0077
+TimeoutStopSec=95
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
