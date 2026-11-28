@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 
-from .adapters import anki, chess, github, journal, local_git, readest, super_productivity
+from .adapters import activitywatch, anki, chess, github, journal, local_git, readest, super_productivity
 from .adapters.common import SyncError, Transport, signature
 from .config import SOURCES, file_lock, get_zone, now, read_config, write_json
 from .database import Stage, cursor_for, local_day, redate, transaction
@@ -30,6 +30,8 @@ def selector(cfg, src):
         return [cfg["readest-path"]]
     if src == "super_productivity":
         return [cfg["super-productivity-path"]]
+    if src == "activitywatch":
+        return [cfg["activitywatch-path"], activitywatch.local_host()]
     return [cfg["local-repos"], cfg["local-email"]]
 
 
@@ -58,6 +60,8 @@ def initialize(db, cfg):
                 stream = readest.stream_for(values[0])
             elif src == "super_productivity":
                 stream = super_productivity.stream_for(values[0])
+            elif src == "activitywatch":
+                stream = activitywatch.stream_for(*values)
             db.execute("INSERT OR REPLACE INTO source_config VALUES (?,?,?)", (src, key, stream))
             missing = src == "chess" and not values[1] or src in ("journal", "local_git") and not values[0]
             has_history = db.execute("SELECT 1 FROM history WHERE stream=?", (stream,)).fetchone()
@@ -106,6 +110,8 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
             result = readest.sync(cfg, history, add, checkpoint, paths=paths, stage=stage)
         elif src == "super_productivity":
             result = super_productivity.sync(cfg, history, add, checkpoint, paths=paths, stage=stage)
+        elif src == "activitywatch":
+            result = activitywatch.sync(cfg, history, add, checkpoint, paths=paths, stage=stage)
         else:
             result = local_git.local_git(cfg, history, add)
         checkpoint()
@@ -113,7 +119,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
         complete = now().isoformat()
         with transaction(db):
             stage.publish(stream)
-            if src in ("journal", "readest", "super_productivity"):
+            if src in ("journal", "readest", "super_productivity", "activitywatch"):
                 stage.remove_missing(stream)
             db.execute("UPDATE source_config SET stream=? WHERE source=?", (stream, src))
             db.execute("INSERT OR REPLACE INTO history VALUES (?,?,?)", (stream, json.dumps(cursor), complete))

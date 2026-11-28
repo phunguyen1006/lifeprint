@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 
 from .selectors import DateWindow, iter_dates
-from .types import get_capability
+from .types import get_capability, tracked_time_sources
 
 
 def fmt_minutes(minutes: int | float | None) -> str:
@@ -90,7 +90,7 @@ def build_time_distribution(
     Aggregate ONLY sources with genuine recorded duration (minutes).
     Never estimate duration from journal words, chess games, or untimed Anki summaries.
     """
-    duration_sources = [s for s in selected_sources if get_capability(s).has_duration]
+    duration_sources = tracked_time_sources(selected_sources)
     excluded_sources = [get_capability(s).label for s in selected_sources if not get_capability(s).has_duration]
 
     entries = []
@@ -198,6 +198,8 @@ def build_time_distribution(
             f" {overlap_days} day(s) have multiple duration sources active; if you also track Anki or reading "
             "inside Super Productivity tasks, each source's own timer is shown without cross-source subtraction."
         )
+    if "activitywatch" in selected_sources:
+        overlap_note += " ActivityWatch computer time is shown separately because activity timers can run during it."
 
     return {
         "has_duration_sources": bool(duration_sources),
@@ -238,7 +240,7 @@ def build_activity_comparison_table(
         comp = safe_comparison(total, prev_total)
 
         unit_lbl = cap.unit if total == 1 else cap.plural_unit
-        if cap.has_duration and src in ("readest", "super_productivity"):
+        if cap.unit == "minute":
             total_display = f"{fmt_minutes(total)} ({total:,} min)" if total >= 60 else f"{total:,} {unit_lbl}"
         else:
             total_display = f"{total:,} {unit_lbl}"

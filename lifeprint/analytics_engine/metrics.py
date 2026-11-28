@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 from .comparisons import _bucket_sparkline, fmt_minutes, safe_comparison
 from .selectors import DateWindow, iter_dates
-from .types import DAILY_METRIC_DEFS, MIN_YEAR, WEEKDAY_NAMES, get_capability
+from .types import DAILY_METRIC_DEFS, MIN_YEAR, WEEKDAY_NAMES, get_capability, tracked_time_sources
 
 
 def _percentile(sorted_vals: list[float], p: float) -> float:
@@ -102,7 +102,7 @@ def build_kpis(
     })
 
     # 2. Total Tracked Time (strictly duration-capable sources)
-    dur_sources = [s for s in selected_sources if get_capability(s).has_duration]
+    dur_sources = tracked_time_sources(selected_sources)
     if dur_sources:
         def _day_mins(d_str: str) -> int:
             tot = 0
@@ -137,6 +137,23 @@ def build_kpis(
             "sparkline": _bucket_sparkline(curr_min_seq, 20),
             "tooltip": time_dist.get("note", "Sum of recorded durations from timed sources only."),
         })
+
+    if "activitywatch" in selected_sources:
+        days = daily_matrix["source_days"]["activitywatch"]
+        recorded = [days[d] for d in curr_dates if d in days]
+        previous = [days[d] for d in prev_dates if d in days]
+        if recorded:
+            total = sum(recorded)
+            kpis.append({
+                "id": "computer_time",
+                "label": "Active Computer Time",
+                "value": total,
+                "formatted": fmt_minutes(total),
+                "unit": f"{len(recorded)} recorded day{'s' if len(recorded) != 1 else ''}",
+                "comparison": safe_comparison(total, sum(previous) if previous else None),
+                "sparkline": _bucket_sparkline(recorded, 20),
+                "tooltip": "ActivityWatch active minutes on this computer. Comparisons use minutes.",
+            })
 
     # 3. Tasks Tracked (Super Productivity)
     if "super_productivity" in selected_sources and (
@@ -392,7 +409,7 @@ def build_patterns(
         wd_dates[wd].append(d_str)
 
     # Tracked duration per weekday across duration-capable selected sources
-    dur_sources = [s for s in selected_sources if get_capability(s).has_duration]
+    dur_sources = tracked_time_sources(selected_sources)
     wd_tracked_minutes = [0] * 7
     for wd in range(7):
         for d_str in wd_dates[wd]:
@@ -605,6 +622,8 @@ def build_personal_records(
             lambda v: f"{v:,} games",
             "games",
         )
+        add_peak("peak_computer_time", "Highest Daily Computer Time", "activitywatch",
+                 daily_matrix["source_days"]["activitywatch"], fmt_minutes, "minutes")
         add_peak(
             "highest_focus_time",
             "Highest Recorded Focus Time",

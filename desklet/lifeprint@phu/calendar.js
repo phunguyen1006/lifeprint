@@ -104,12 +104,20 @@ function axisLabels(cr, g, cells, scale) {
     return labels;
 }
 
+function computerTimePalette(accent, light) {
+    // A recorded zero is pale. More time moves towards a deeper shade of the selected color.
+    const pale = accent.map(v => 0.88 + 0.10 * v);
+    const deep = accent.map(v => (light ? 0.06 : 0.20) + 0.44 * v);
+    return [0, 0.25, 0.5, 0.75, 1].map(k => pale.map((v,i) => v * (1-k) + deep[i] * k));
+}
+
 function paint(cr, g, cells, view) {
     const {scale, accent, light, cuts, days, selected, hover, today, radius} = view;
     const base = light ? [0.90, 0.92, 0.94] : [0.14, 0.16, 0.20];
     const ink = light ? [0.38, 0.44, 0.52] : [0.54, 0.59, 0.66];
     const active = light ? accent.map(v => v * 0.78) : accent;
-    const palette = [0, 0.34, 0.55, 0.76, 1].map(k => base.map((v,i) => v * (1-k) + active[i] * k));
+    const palette = view.darkerLevels ? computerTimePalette(accent, light) :
+        [0, 0.34, 0.55, 0.76, 1].map(k => base.map((v,i) => v * (1-k) + active[i] * k));
     cr.selectFontFace('Noto Sans', 0, 0);
     cr.setFontSize(Math.min(Math.max(8, Math.min(11, view.fontSize-2))*scale, Math.max(6,g.pitch*1.2)));
     cr.setSourceRGB(...ink);
@@ -120,7 +128,8 @@ function paint(cr, g, cells, view) {
     for (const {day, box} of cells) {
         const [x,y,size] = box;
         const level = intensity(days[day] || 0, cuts);
-        cr.setSourceRGBA(...palette[level], day > today ? 0.35 : 1);
+        const fill = view.darkerLevels && !Object.hasOwn(days,day) ? base : palette[level];
+        cr.setSourceRGBA(...fill, day > today ? 0.35 : 1);
         rounded(cr, x, y, size, radius * scale);
         cr.fill();
         if (day === hover || day === selected || day === today) {
@@ -132,4 +141,4 @@ function paint(cr, g, cells, view) {
     }
 }
 
-module.exports = {geometry, preferredWidth, calendarCells, iso, bounds, hit, paint, intensity, axisLabels};
+module.exports = {geometry, preferredWidth, calendarCells, iso, bounds, hit, paint, intensity, axisLabels, computerTimePalette};

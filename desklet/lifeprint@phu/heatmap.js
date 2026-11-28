@@ -66,7 +66,7 @@ class Heatmap {
             this.cells = Cal.calendarCells(this.grid);
             this.actor.set_size(view.width, this.grid.height);
         }
-        const key = JSON.stringify([layout,view.light,view.accent,view.cuts,view.days,view.today,
+        const key = JSON.stringify([layout,view.light,view.accent,view.darkerLevels,view.cuts,view.days,view.today,
             view.radius,view.fontSize,selected]);
         if (key !== this.key) {
             this.key = key;

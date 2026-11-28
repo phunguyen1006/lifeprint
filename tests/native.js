@@ -24,7 +24,7 @@ const mod = src => FU.requireModule('./' + src,dir);
 const read = name => JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/'+name)[1]));
 function assert(ok,msg) { if (!ok) throw new Error(msg); }
 function group(name,fn) { fn(); print('OK  ' + name); }
-const cal=mod('calendar'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo');
+const cal=mod('calendar'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary');
 const meta=read('metadata.json'), schema=read('settings-schema.json');
 
 group('Cinnamon imports and native APIs',() => {
@@ -81,19 +81,75 @@ group('Calendar coordinates across 400 Gregorian years',() => {
     assert(cal.geometry(2012,640,9,3,1).columns===54,'leap Sunday needs 54 columns');
     assert(cal.geometry(2100,640,9,3,1).length===365,'century rule');
 });
+group('Pinned year overview, statistic choices, and recording coverage',() => {
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const options = Object.fromEntries(Object.entries(schema).map(([key,entry]) => [key,entry.default]));
+    desk.p = key => options[key];
+    const defaultMetrics = ['active_days','current_streak','computer_time'];
+    assert(desk._summaryMetrics().join() === defaultMetrics.join(),'default statistics in display order');
+    const items = desk._gridItems();
+    assert(items[0] === 'summary' && items.length === 8 && ui.resolveGrid(items.length,2).totalRows === 4,
+        'top-left summary and seven heatmaps fill four two-column rows');
+    options['heatmap-order'] = [{source:'activitywatch'},{source:'journal'}];
+    assert(desk._gridItems().slice(0,3).join() === 'summary,activitywatch,journal','pinned above a custom heatmap order');
+    options['show-summary'] = false;
+    assert(desk._gridItems().length === 7 && desk._gridItems()[0] === 'activitywatch','disabling restores heatmap positions');
+    options['show-summary'] = true;
+    for (const src of items.slice(1)) options['show-' + src] = false;
+    assert(desk._gridItems().join() === 'summary','overview works with heatmaps hidden');
+    for (const [i,id] of ['anki_reviews','none','anki_reviews'].entries()) options[summary.SLOT_KEYS[i]] = id;
+    assert(desk._summaryMetrics().join() === 'anki_reviews','hidden and repeated statistics use no extra space');
+    for (const key of summary.SLOT_KEYS) options[key] = 'none';
+    assert(!desk._gridItems().length,'no empty overview when all slots are off');
+    assert(!summary.selectedMetrics(['unknown',null]).length,'unknown saved choices are ignored');
+
+    const today = '2026-11-28';
+    const sources = {
+        combined:{years:{2025:{active:200,current:1,longest:82},2026:{active:172,current:8,longest:90}}},
+        activitywatch:{days:{'2023-01-01':0,'2026-11-28':125},years:{2023:{active:0,total:0},2026:{active:1,total:125}}},
+        anki:{status:'disconnected',last_success:today,years:{2026:{active:14,total:12500}}},
+        journal:{status:'cached',days:{'2025-12-20':200},years:{2025:{active:1,total:200}}}
+    };
+    const metric = (id,y=2026) => summary.metricValue(id,sources,y,today);
+    assert(metric('active_days').value === '172' && metric('longest_streak',2025).value === '82 days','combined year totals');
+    assert(metric('current_streak').value === '8 days' && metric('current_streak',2025).label === 'Year-end streak' &&
+        metric('current_streak',2025).value === '1 day','historical streak and singular day');
+    assert(metric('computer_time').value === '2h 5m' && metric('computer_time',2023).value === '0m' &&
+        metric('computer_time',2025).value === '—','hours and minutes, recorded zero, and missing coverage');
+    assert(metric('anki_reviews').value === '12,500' && metric('chess_games').value === '—' &&
+        metric('journal_words',2025).value === '200' && metric('journal_words').value === '0',
+        'cached, unavailable, and imported sources');
+    const demoSources = demo.example(2026,today);
+    const choices = Object.values(schema[summary.SLOT_KEYS[0]].options);
+    for (const key of summary.SLOT_KEYS)
+        assert(Object.values(schema[key].options).join() === choices.join(),'each slot offers the same choices');
+    for (const id of choices.filter(choice => choice !== 'none')) {
+        assert(summary.selectedMetrics([id]).length === 1,'selectable metric ' + id);
+        assert(summary.metricValue(id,demoSources,2026,today).value !== '—','demo metric ' + id);
+    }
+});
 group('English month labels, Cairo rendering, and scaling',() => {
-    const pic=new Cairo.ImageSurface(Cairo.Format.ARGB32,680,688);
+    const pic=new Cairo.ImageSurface(Cairo.Format.ARGB32,680,800);
     const cr=new Cairo.Context(pic);
     cr.setSourceRGB(.10,.12,.12);cr.paint();
     const data=demo.example(2024,'2024-11-26');
-    const colors=[[.84,.68,.45],[.70,.60,.85],[.51,.73,.62],[.9,.64,.61],[.48,.65,.88],[.60,.62,.91]];
-    for(const [idx,src] of ['chess','anki','github','journal','readest','super_productivity'].entries()) {
+    const colors=[[.84,.68,.45],[.70,.60,.85],[.51,.73,.62],[.9,.64,.61],[.48,.65,.88],[.60,.62,.91],[.33,.59,.58]];
+    for(const [idx,src] of ['chess','anki','github','journal','readest','super_productivity','activitywatch'].entries()) {
         cr.save();cr.translate(11,6+idx*113);
         const g=cal.geometry(2024,651,9,3,1);
         cal.paint(cr,g,cal.calendarCells(g),{scale:1,accent:colors[idx],light:false,
-            cuts:data[src].years[2024].cuts,days:data[src].days,radius:2,today:'2024-11-26',selected:'2024-02-29',fontSize:12});
+            cuts:data[src].years[2024].cuts,days:data[src].days,darkerLevels:src==='activitywatch',
+            radius:2,today:'2024-11-26',selected:'2024-02-29',fontSize:12});
         cr.restore();
     }
+    for (const light of [true,false]) {
+        const palette=cal.computerTimePalette(colors[6],light);
+        assert(palette.every((rgb,i)=>i===0 || rgb.every((v,c)=>v<palette[i-1][c])),
+            'each ActivityWatch level gets darker');
+    }
+    const cuts = data.activitywatch.years[2024].cuts;
+    assert([0,120,121,240,241,360,361].map(n=>cal.intensity(n,cuts)).join() === '0,1,2,2,3,3,4',
+        'computer time intensity thresholds in minutes');
     cr.setFontSize(10);
     const main=cal.geometry(2024,650,9,3,1);
     const labels=cal.axisLabels(cr,main,cal.calendarCells(main),1).map(a=>a.text);
@@ -137,6 +193,13 @@ group('Hover, date selection, and cleanup',() => {
     assert(state.tipText.includes('<1 minute · 1 task'),'a short tracked task stays visible');
     state._hover('super_productivity','2024-02-27',0,0,{});
     assert(state.tipText.includes('0 minutes · 0 tasks'),'a day without tracked tasks');
+    state.dataSources.activitywatch={days:{'2024-02-29':197,'2024-02-28':0},status:'connected',last_success:'2024-02-29'};
+    state._hover('activitywatch','2024-02-29',0,0,{});
+    assert(state.tipText.includes('3h 17m active'),'daily active computer time in hours and minutes');
+    state._hover('activitywatch','2024-02-28',0,0,{});
+    assert(state.tipText.includes('0m active'),'idle-only day');
+    state._hover('activitywatch','2024-02-27',0,0,{});
+    assert(state.tipText.includes('No recording'),'day without ActivityWatch coverage');
     state.dataSources.anki={days:{'2024-02-29':45,'2024-02-28':2,'2024-02-26':12},
         study_minutes:{'2024-02-29':14,'2024-02-28':0,'2024-02-26':null},status:'connected',last_success:'2024-02-29'};
     state._hover('anki','2024-02-29',0,0,{});
@@ -340,9 +403,9 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
     assert(stretched.width === 1100 && gs.pitch > 15, 'dragging wider stretches cells proportionally');
 
     const desk = Object.create(ui.Lifeprint.prototype);
-    for (const key of ['fit-screen','custom-width','custom-height','grid-columns','grid-rows','scale',
+    for (const key of ['fit-screen','custom-width','custom-height','grid-columns','grid-rows','scale','show-summary',...summary.SLOT_KEYS,
         'section-gap','font-size','show-headings','show-stats','show-chess','show-anki','show-github','show-journal','show-readest',
-        'show-super_productivity']) {
+        'show-super_productivity','show-activitywatch']) {
         newSettings.bind(key, 'option_' + key);
     }
     Object.assign(desk, {
@@ -367,21 +430,21 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
     assert(desk.p('custom-width') === 0 && desk.p('custom-height') === 0, 'resetSize restores automatic dimensions');
 
     // 4. Custom heatmap ordering, deduplication, fallback append, and resetOrder
-    assert(ui.resolveOrder(null).join(',') === 'chess,anki,github,journal,readest,super_productivity,local_git,combined',
+    assert(ui.resolveOrder(null).join(',') === 'chess,anki,github,journal,readest,super_productivity,activitywatch,local_git,combined',
         'default heatmap order');
     assert(ui.resolveOrder([{source:'super_productivity'},{source:'readest'},{source:'super_productivity'},{source:'unknown'}]).slice(0,3).join(',') ===
         'super_productivity,readest,chess', 'deduplicates, ignores unknown keys, appends remaining sources');
     newSettings.bind('heatmap-order', 'option_heatmap-order');
     newSettings.setValue('heatmap-order', [{source:'super_productivity'},{source:'anki'},{source:'chess'}]);
     desk._ensureValidOrder();
-    assert(desk.p('heatmap-order').length === 8 && desk.p('heatmap-order')[0].source === 'super_productivity' &&
+    assert(desk.p('heatmap-order').length === 9 && desk.p('heatmap-order')[0].source === 'super_productivity' &&
         desk.p('heatmap-order')[1].source === 'anki', '_ensureValidOrder preserves user order and heals missing entries');
     desk.resetOrder();
     assert(desk.p('heatmap-order')[0].source === 'chess' && desk.p('heatmap-order')[5].source === 'super_productivity',
         'resetOrder restores default sequence');
     newSettings.finalize();
 });
-print('8 CJS groups passed');
+print('9 CJS groups passed');
 if (GLib.getenv('LIFEPRINT_BENCHMARK') === '1') {
     const surface=new Cairo.ImageSurface(Cairo.Format.ARGB32,675,110);
     const cr=new Cairo.Context(surface);

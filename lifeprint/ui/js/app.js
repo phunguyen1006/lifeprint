@@ -83,11 +83,11 @@
   };
 
   function renderDayDrawerBody(bodyEl, det) {
-    const activeItems = (det.sources || []).filter((s) => s.active || (s.events && s.events.length));
+    const activeItems = (det.sources || []).filter((s) => s.active || s.extra?.recorded || (s.events && s.events.length));
     const summaryHtml =
       '<div class="stat-pills-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">' +
         '<div class="stat-pill"><div class="stat-pill-key">Active Sources</div><div class="stat-pill-val tnum">' + det.active_sources_count + '</div></div>' +
-        '<div class="stat-pill"><div class="stat-pill-key">Recorded Time</div><div class="stat-pill-val tnum">' + global.LP_UI.esc(det.tracked_formatted) + '</div></div>' +
+        '<div class="stat-pill"><div class="stat-pill-key">Activity Timers</div><div class="stat-pill-val tnum">' + global.LP_UI.esc(det.tracked_formatted) + '</div></div>' +
         '<div class="stat-pill"><div class="stat-pill-key">Earned XP</div><div class="stat-pill-val tnum">+' + global.LP_UI.fmtNum(det.xp_earned) + ' XP</div></div>' +
       '</div>';
 

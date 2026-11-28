@@ -13,6 +13,7 @@ SOURCE_LABELS = {
     "journal": "Journal",
     "readest": "Readest",
     "super_productivity": "Super Productivity",
+    "activitywatch": "ActivityWatch",
     "local_git": "Local Git",
     "combined": "Combined",
 }
@@ -24,6 +25,7 @@ SOURCE_SHORT_LABELS = {
     "journal": "Journal",
     "readest": "Readest",
     "super_productivity": "Super Prod.",
+    "activitywatch": "ActivityWatch",
     "local_git": "Local Git",
     "combined": "Combined",
 }
@@ -35,6 +37,7 @@ SOURCE_UNITS = {
     "journal": "word",
     "readest": "minute",
     "super_productivity": "minute",
+    "activitywatch": "minute",
     "local_git": "commit",
     "combined": "active day",
 }
@@ -46,6 +49,7 @@ SOURCE_PLURAL_UNITS = {
     "journal": "words",
     "readest": "minutes",
     "super_productivity": "minutes",
+    "activitywatch": "minutes",
     "local_git": "commits",
     "combined": "active days",
 }
@@ -58,6 +62,7 @@ DEFAULT_COLORS = {
     "journal": "#E6A49B",
     "readest": "#7BA7E1",
     "super_productivity": "#999FE7",
+    "activitywatch": "#549795",
     "local_git": "#9BADC2",
     "combined": "#83BFC4",
 }
@@ -154,6 +159,18 @@ SOURCE_CAPABILITIES: dict[str, SourceCapability] = {
         timestamp_note="Super Productivity desktop backups store timeSpentOnDay per calendar date without intra-day session timestamps.",
         duration_note="Recorded directly from leaf task timeSpentOnDay timers (whole focus minutes).",
     ),
+    "activitywatch": SourceCapability(
+        key="activitywatch",
+        label="ActivityWatch",
+        short_label="ActivityWatch",
+        unit="minute",
+        plural_unit="minutes",
+        has_duration=True,
+        has_intraday_timestamps=False,
+        is_core=False,
+        timestamp_note="Lifeprint stores daily computer time totals.",
+        duration_note="Active computer time comes from the local ActivityWatch AFK watcher.",
+    ),
     "local_git": SourceCapability(
         key="local_git",
         label="Local Git",
@@ -188,7 +205,21 @@ def get_capability(src: str) -> SourceCapability:
     )
 
 
+def tracked_time_sources(sources):
+    """Activity timers can run during computer use. Keep that device-wide measure separate."""
+    return [s for s in sources if get_capability(s).has_duration and s != "activitywatch"]
+
+
 DAILY_METRIC_DEFS = (
+    {
+        "id": "activitywatch_minutes",
+        "source": "activitywatch",
+        "label": "Active Computer Time",
+        "short_label": "Computer Min",
+        "unit": "min",
+        "plural_unit": "minutes",
+        "kind": "duration",
+    },
     {
         "id": "super_productivity_minutes",
         "source": "super_productivity",

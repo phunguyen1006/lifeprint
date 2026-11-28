@@ -1,6 +1,6 @@
 /* ==========================================================================
    Section 7 & 8: Source-Specific Analytics + Monochrome XP Analytics
-   - Anki, Chess, Obsidian Journal, Super Productivity, Readest, GitHub, Local Git
+   - Anki, Chess, Obsidian Journal, Super Productivity, ActivityWatch, Readest, GitHub, Local Git
    - Extensible generic handler for future sources
    - Monochrome XP Analytics (Daily / Weekly / Monthly / Cumulative / Distribution / Levels)
    ========================================================================== */
@@ -95,6 +95,28 @@
           fontSize: 10.5,
           formatter: function (p) { return global.LP_UI.fmtNum(p.value); }
         }
+      }]
+    };
+  }
+
+  function computerTimeChart(tokens, labels, minutes) {
+    return {
+      tooltip: global.LP_CHARTS.baseTooltip(tokens, {
+        trigger: 'axis',
+        formatter: function (params) {
+          const i = params[0].dataIndex;
+          const value = minutes[i] == null ? 'No recording' : global.LP_UI.fmtMinutes(minutes[i]);
+          return global.LP_UI.esc(labels[i]) + '<br/>' + value;
+        }
+      }),
+      grid: { left: 64, right: 16, top: 12, bottom: 26 },
+      xAxis: global.LP_CHARTS.baseAxis(tokens, 'category', { data: labels }),
+      yAxis: global.LP_CHARTS.baseAxis(tokens, 'value', {
+        min: 0, minInterval: 1, axisLabel: { color: tokens.sub, formatter: global.LP_UI.fmtMinutes }
+      }),
+      series: [{
+        name: 'Computer time', type: 'bar', data: minutes, barMaxWidth: 22,
+        itemStyle: { color: tokens.series[0], borderRadius: [2, 2, 0, 0] }
       }]
     };
   }
@@ -344,6 +366,32 @@
         el1.outerHTML = global.LP_UI.emptyStateHtml('No Super Productivity focus sessions in this period.', '');
         el2.outerHTML = global.LP_UI.emptyStateHtml('No weekly focus history in range.', '');
       }
+      return;
+    }
+
+    if (src === 'activitywatch') {
+      if (!d.recorded_days) {
+        bodyEl.innerHTML = global.LP_UI.emptyStateHtml('No ActivityWatch recordings in this period.',
+          'Choose another date range or check the ActivityWatch AFK watcher in Sources.');
+        return;
+      }
+      bodyEl.innerHTML =
+        statPillsHtml([
+          ['Active computer time', global.LP_UI.fmtMinutes(d.total_minutes)],
+          ['Daily average', global.LP_UI.fmtMinutes(d.average_minutes), 'Per recorded day'],
+          ['Days recorded', d.recorded_days, d.active_days + ' with active use'],
+          ['Highest daily use', d.best_day ? global.LP_UI.fmtMinutes(d.best_minutes) : '—', d.best_day || '']
+        ]) +
+        '<div class="grid-2" style="margin-top:14px">' +
+          '<div class="panel"><div class="panel-header"><h4 class="panel-title">Daily computer time</h4></div><div id="src-el-1" class="chart-box chart-box-sm"></div></div>' +
+          '<div class="panel"><div class="panel-header"><h4 class="panel-title">Average by weekday</h4></div><div id="src-el-2" class="chart-box chart-box-sm"></div></div>' +
+        '</div>';
+      const dates = d.series.dates;
+      global.LP_CHARTS.registry.register('src-chart-primary', document.getElementById('src-el-1'),
+        (t) => computerTimeChart(t, dates, d.series.daily),
+        (p) => { if (dates[p.dataIndex]) appActions.openDayDetail(dates[p.dataIndex]); });
+      global.LP_CHARTS.registry.register('src-chart-secondary', document.getElementById('src-el-2'),
+        (t) => computerTimeChart(t, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], d.weekday_average_minutes));
       return;
     }
 

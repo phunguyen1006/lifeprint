@@ -316,7 +316,7 @@ class Install:
         metadata = json.loads((self.desk / "metadata.json").read_text())
         if metadata.get("uuid") != UUID or not self.unit.is_file() or not self.data.joinpath("lifeprint.sqlite3").is_file():
             raise RuntimeError("An installation component is missing.")
-        for name in ("desklet.js","calendar.js","heatmap.js","demo.js","settings-schema.json","stylesheet.css","stats-symbolic.svg"):
+        for name in ("desklet.js","calendar.js","heatmap.js","demo.js","summary.js","settings-schema.json","stylesheet.css","stats-symbolic.svg"):
             if not self.desk.joinpath(name).is_file():
                 raise RuntimeError("The desklet is missing " + name)
         print(self.control("status"))

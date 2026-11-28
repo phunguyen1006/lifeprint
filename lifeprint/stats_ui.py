@@ -307,6 +307,8 @@ class StatsWindow:
             self.gtk_win.connect("destroy", self._on_destroy)
 
     def _apply_gtk_dark_pref(self):
+        if not self._has_display or Gtk is None:
+            return
         gtk_settings = Gtk.Settings.get_default()
         if gtk_settings is not None and self.data:
             light = (self.data.get("preferences") or {}).get("theme") == "light"

@@ -286,6 +286,18 @@ class AnalyticsTests(unittest.TestCase):
         self.assertTrue(win.prev_btn.get_sensitive())
         self.assertFalse(win.next_btn.get_sensitive())
 
+    def test_stats_window_headless_without_gtk(self):
+        from unittest.mock import patch
+        import lifeprint.stats_ui as stats_ui_mod
+
+        with patch.object(stats_ui_mod, "Gtk", None):
+            win = StatsWindow(None, self.paths, year=2020, demo=True)
+            self.addCleanup(win.destroy)
+            self.assertFalse(win._has_display)
+            self.assertEqual(win.data["selected_year"], 2023)
+            win._step_year(1)
+            self.assertEqual(win.data["selected_year"], 2024)
+
     def test_safe_comparison_zero_baseline_and_neutrality(self):
         # Previous == 0 and Current > 0 must NEVER fabricate +100% growth
         c_from_zero = safe_comparison(42, 0)

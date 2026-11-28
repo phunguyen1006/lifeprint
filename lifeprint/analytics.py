@@ -8,11 +8,15 @@ from datetime import date, datetime, timedelta, timezone
 
 from .config import CORE, SOURCES, get_zone, now
 from .database import anki_days, effective, iso_time, productivity_days
-from .statistics import auto_cuts, intensity, snapshot
+from .statistics import COMPUTER_TIME_CUTS, auto_cuts, intensity, snapshot
 from .analytics_engine import (
     DAILY_METRIC_DEFS,
     PRESET_KEYS,
     SOURCE_CAPABILITIES,
+    SOURCE_LABELS,
+    SOURCE_UNITS,
+    DEFAULT_COLORS,
+    activitywatch_details,
     build_activity_comparison_table,
     build_activity_overlap,
     build_contribution_overview,
@@ -40,39 +44,6 @@ from .analytics_engine import (
 )
 
 MIN_YEAR = 2023
-
-SOURCE_LABELS = {
-    "chess": "Chess",
-    "anki": "Anki",
-    "github": "GitHub",
-    "journal": "Journal",
-    "readest": "Readest",
-    "super_productivity": "Super Productivity",
-    "local_git": "Local Git",
-    "combined": "Combined",
-}
-
-SOURCE_UNITS = {
-    "chess": "game",
-    "anki": "review",
-    "github": "commit",
-    "journal": "word",
-    "readest": "minute",
-    "super_productivity": "minute",
-    "local_git": "commit",
-    "combined": "active day",
-}
-
-DEFAULT_COLORS = {
-    "chess": "#D7AB74",
-    "anki": "#AD98DC",
-    "github": "#84B99B",
-    "journal": "#E6A49B",
-    "readest": "#7BA7E1",
-    "super_productivity": "#999FE7",
-    "local_git": "#9BADC2",
-    "combined": "#83BFC4",
-}
 
 SKILL_META = (
     {"id": "strategy", "name": "Strategy", "color": "#E0B85A", "icon": "strategy"},
@@ -449,7 +420,8 @@ def _demo_sources_and_details(selected_year, today_date, zone):
     current_year = max(MIN_YEAR, today_date.year)
     today_str = today_date.isoformat()
     start_all = date(MIN_YEAR, 1, 1)
-    scales = {"chess": 2, "anki": 19, "github": 3, "journal": 112, "readest": 12, "super_productivity": 15, "local_git": 1}
+    scales = {"chess": 2, "anki": 19, "github": 3, "journal": 112, "readest": 12,
+              "super_productivity": 15, "activitywatch": 65, "local_git": 1}
     sources = {}
     hourly_by_src = {s: [0] * 24 for s in (*SOURCES, "all")}
     punch_by_src = {s: [[0] * 24 for _ in range(7)] for s in (*SOURCES, "all")}
@@ -487,6 +459,8 @@ def _demo_sources_and_details(selected_year, today_date, zone):
                 cuts = [1, 2, 3]
             elif src == "journal":
                 cuts = [99, 299, 699]
+            elif src == "activitywatch":
+                cuts = COMPUTER_TIME_CUTS
             else:
                 cuts = auto_cuts(vals)
             data["years"][str(y)] = {"cuts": cuts}
@@ -848,6 +822,8 @@ def compute_analytics(db, paths, cfg, year=0, *, demo=False, moment=None):
 
     today_str = today_date.isoformat()
     start_date, end_date = _date_range_bounds(selected_year, today_date)
+    source_details["activitywatch"] = activitywatch_details(sources_data["activitywatch"]["days"],
+                                                          iter_dates(start_date, end_date))
     start_str, end_str = start_date.isoformat(), end_date.isoformat()
     elapsed_days = max(1, (end_date - start_date).days + 1)
     year_len = _year_length(selected_year)

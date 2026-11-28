@@ -426,6 +426,27 @@ def _series_bundle_for_source(daily_matrix: dict, src: str, curr_dates: list[str
     }
 
 
+def activitywatch_details(days, dates):
+    recorded = {d: days[d] for d in dates if d in days}
+    weekdays = [[] for _ in range(7)]
+    for d, minutes in recorded.items():
+        weekdays[date.fromisoformat(d).weekday()].append(minutes)
+    total = sum(recorded.values())
+    best = max((d for d in recorded if recorded[d] > 0), key=recorded.get, default=None)
+    return {
+        "source": "activitywatch",
+        "label": "ActivityWatch",
+        "total_minutes": total,
+        "recorded_days": len(recorded),
+        "active_days": sum(minutes > 0 for minutes in recorded.values()),
+        "average_minutes": total / len(recorded) if recorded else None,
+        "best_day": best,
+        "best_minutes": recorded.get(best),
+        "series": {"dates": dates, "daily": [recorded.get(d) for d in dates]},
+        "weekday_average_minutes": [sum(values) / len(values) if values else None for values in weekdays],
+    }
+
+
 def _assemble_source_details(
     *,
     daily_matrix: dict,
@@ -625,6 +646,7 @@ def _assemble_source_details(
     lg_meta = git_details.get("local_git", {"top_repos": [], "repos_count": 0, "public_commits": 0, "private_commits": 0})
 
     out = {
+        "activitywatch": activitywatch_details(daily_matrix["source_days"]["activitywatch"], curr_dates),
         "anki": anki_detail,
         "chess": chess_detail,
         "journal": journal_detail,
@@ -983,7 +1005,7 @@ def build_day_inspector(
         if not demo and db is not None:
             raw_det = db_day_detail(db, src, target_day, limit=16)
             events = raw_det.get("events", [])
-        elif demo and is_active:
+        elif demo and is_active and src != "activitywatch":
             events = [{"at": None, "title": f"Demo {cap.label} activity", "url": "", "count": count}]
 
         if src == "anki":
@@ -997,6 +1019,10 @@ def build_day_inspector(
             extra["task_count"] = tasks
             total_tracked_mins += count
             value_display = f"{fmt_minutes(count)}" + (f" · {tasks:,} task{'s' if tasks != 1 else ''}" if tasks is not None else "")
+        elif src == "activitywatch":
+            recorded = target_day in daily_matrix["source_days"][src]
+            extra["recorded"] = recorded
+            value_display = fmt_minutes(count) if recorded else "No recording"
         elif src == "readest":
             total_tracked_mins += count
             value_display = fmt_minutes(count)

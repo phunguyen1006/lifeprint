@@ -256,8 +256,8 @@
         let emptyBox = timeWrap.querySelector('.empty-state');
         if (!emptyBox) {
           timeWrap.insertAdjacentHTML('beforeend', global.LP_UI.emptyStateHtml(
-            'This source does not provide time-based data.',
-            'Enable Super Productivity, Anki (with card timers), or Readest to view recorded duration breakdown.'
+            'No activity timers selected.',
+            'Select Super Productivity, Anki, or Readest for this breakdown. Computer time is available in the ActivityWatch tab.'
           ));
         }
       } else if (!hasTimedMinutes) {

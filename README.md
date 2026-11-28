@@ -5,11 +5,11 @@
 <h1 align="center">Lifeprint</h1>
 
 <p align="center">
-  A minimalist annual activity heatmap desklet for <strong>Linux Mint &amp; Cinnamon</strong> — uniting <strong>Chess.com / Lichess</strong>, <strong>Anki</strong>, <strong>GitHub &amp; Local Git</strong>, <strong>Obsidian Journal</strong>, <strong>Readest</strong>, and <strong>Super Productivity</strong> right on your desktop.
+  A minimalist annual activity heatmap desklet for <strong>Linux Mint &amp; Cinnamon</strong> — uniting <strong>Chess.com / Lichess</strong>, <strong>Anki</strong>, <strong>GitHub &amp; Local Git</strong>, <strong>Obsidian Journal</strong>, <strong>Readest</strong>, <strong>Super Productivity</strong>, and <strong>ActivityWatch</strong> right on your desktop.
 </p>
 
 <p align="center">
-  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.2.0)</strong></a>
+  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.3.0)</strong></a>
   · <a href="#what-you-can-do">Features</a>
   · <a href="#preview">Preview</a>
   · <a href="#installation">Installation</a>
@@ -32,6 +32,8 @@ See your daily consistency at a glance across your games, flashcards, code, writ
 ## What you can do
 
 - **Track six core habits (plus Local Git & Combined).** View dedicated annual calendars for **Chess** (Chess.com or Lichess), **Anki** (AnkiConnect), **GitHub** (`gh` GraphQL), **Journal** (Obsidian Journal Insights daily notes), **Readest** (local SQLite reading telemetry), **Super Productivity** (tracked minutes and tasks), optional **Local Git** repositories, and a **Combined** multi-habit consistency calendar.
+- **See active computer time with ActivityWatch.** Darker squares show longer use. Hover over a day for hours and minutes or open **Statistics → Sources → ActivityWatch** for daily totals, peak usage and weekday averages.
+- **Year overview.** The first grid cell shows active days, current streak, and ActivityWatch computer time for the selected year. Choose up to three statistics under **Display → Year overview**.
 - **Flexible grid layout, custom heatmap order & direct desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid, and reorder heatmaps in any sequence under **Display → Heatmap order**. Drag the right edge, bottom edge, or bottom-right corner directly on your desktop to resize smoothly at 60 fps, double-click any edge to reset to automatic sizing, or click **Fit to screen** to match your monitor's usable workarea.
 - **Monochrome Personal Analytics Dashboard (`stats-ui`).** Click the bar-chart button next to Sync (`↻`) or run `./scripts/stats.sh` to open the standalone GTK3 + WebKit2 analytics dashboard powered by Apache ECharts — featuring global date presets (`7 Days`–`All Time`/`Custom`), prior-period comparison, synchronized timelines, `24h × Mon–Sun` circadian heatmaps, duration-pure breakdowns, Spearman/Pearson correlations, Tukey box plots, personal records with a click-to-inspect **Daily Detail Drawer**, per-source deep-dives, and 5-branch Character XP analytics.
 - **Explore any day in detail.** Hover over a square for instant counts or click any day to inspect recorded games, review decks, repository commits, daily note word counts, and book reading durations — with direct clickable links for Chess.com, Lichess, and GitHub.
@@ -111,11 +113,11 @@ Lifeprint runs natively on **Linux Mint** and other **Cinnamon** desktop distrib
 
 ### Option 1 — Install from the latest release
 
-1. Download `lifeprint-v1.2.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
+1. Download `lifeprint-v1.3.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
 2. Extract the archive and run the user-level installer inside your Cinnamon desktop session:
    ```bash
-   tar -xzf lifeprint-v1.2.0.tar.gz
-   cd lifeprint-1.2.0
+   tar -xzf lifeprint-v1.3.0.tar.gz
+   cd lifeprint-1.3.0
    ./scripts/install.sh
    ```
 3. Optional flags let you pre-connect your Obsidian vault or custom Readest folder during install:
@@ -147,6 +149,7 @@ Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess
 | **Obsidian Journal** | Enter the full path to an Obsidian vault with the **Journal Insights** plugin installed | Daily note word count in the configured Daily folder (default cuts `99, 299, 699`) |
 | **Readest** | Automatic on Linux (`~/.local/share/com.bilingify.readest/Readest/statistics.db`), or specify a custom `statistics.db` / folder path | Whole reading minutes (`>= 1` minute per active day) |
 | **Super Productivity** | Detects the desktop or Flatpak automatic backups folder. You can also select a backup folder or a full JSON export in **Sources** | Tracked minutes and distinct tasks with time logged that day. Hover or click a day to see both. |
+| **ActivityWatch** | Automatically reads the local ActivityWatch server database. A custom database file can be selected in **Sources** | Active computer time per day, shown in hours and minutes. The default shade changes above 2, 4 and 6 hours. |
 | **Local Git** *(optional)* | Add local repository folder paths (one per line) and author email, then enable **Local Git** under **Display** | Unique commits authored across local branches |
 
 Detailed adapter behavior and data semantics are documented in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
@@ -174,7 +177,7 @@ lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 | Command | Purpose |
 | --- | --- |
 | `python3 -m unittest discover -s tests -v` | Run the Python backend, SQLite, migration, and adapter tests |
-| `./scripts/test-native.sh` | Run all 8 native Cinnamon CJS + Cairo + St test groups (146,097 calendar days verified) |
+| `./scripts/test-native.sh` | Run all 9 native Cinnamon CJS + Cairo + St test groups (146,097 calendar days verified) |
 | `./scripts/check.sh` | Verify installed files, `systemd --user` health, and live Cinnamon desklet status |
 | `./scripts/package-release.sh` | Build `releases/lifeprint-vX.Y.Z.tar.gz`, `lifeprint@phu-desklet-vX.Y.Z.zip`, and `SHA256SUMS.txt` |
 | `./scripts/uninstall.sh` | Remove the desklet and service while keeping your database and settings (`--purge` deletes all data) |

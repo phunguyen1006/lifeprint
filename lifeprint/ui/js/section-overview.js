@@ -32,7 +32,7 @@
       const series = durEntries.map((s, idx) => ({
         name: s.label,
         type: 'bar',
-        stack: 'minutes',
+        stack: s.source === 'activitywatch' ? 'computer-time' : 'minutes',
         data: s.values,
         itemStyle: {
           color: tokens.series[idx % tokens.series.length],
@@ -76,7 +76,8 @@
           type: global.LP_CHARTS.LINE_STYLES[idx % global.LP_CHARTS.LINE_STYLES.length]
         },
         itemStyle: { color: tokens.series[idx % tokens.series.length] },
-        data: state.showMA && labels.length > 14 ? s.ma_short.map((v) => Math.min(100, Math.round((v / Math.max(1, s.p95_reference)) * 1000) / 10)) : s.normalized_pct,
+        data: state.showMA && labels.length > 14 ? s.ma_short.map((v) =>
+          v == null ? null : Math.min(100, Math.round((v / Math.max(1, s.p95_reference)) * 1000) / 10)) : s.normalized_pct,
         _rawValues: s.values,
         _unit: s.plural_unit
       }));
@@ -91,6 +92,10 @@
             for (const p of params) {
               const sObj = srcEntries[p.seriesIndex];
               const raw = sObj ? sObj.values[idx] : p.value;
+              if (sObj && raw == null) {
+                lines.push(global.LP_UI.esc(sObj.label) + ' · No recording');
+                continue;
+              }
               lines.push(
                 global.LP_UI.esc(sObj ? sObj.label : p.seriesName) + ': <strong>' +
                 global.LP_UI.fmtNum(raw) + ' ' + global.LP_UI.esc(sObj ? sObj.plural_unit : '') +
@@ -120,13 +125,13 @@
     }
 
     /* Default: Synchronized Small Multiples — each source gets its own pure-unit lane! */
-    const lanes = srcEntries.slice(0, 6);
+    const lanes = srcEntries;
     const n = lanes.length;
     const topPad = 14;
     const botPad = labels.length > 45 ? 48 : 28;
-    const gapPct = 6.2;
+    const gapPct = Math.min(6.2, 36 / n);
     const availPct = 100 - 7 - (labels.length > 45 ? 12 : 7);
-    const laneH = Math.max(7.5, (availPct - gapPct * Math.max(0, n - 1)) / n);
+    const laneH = (availPct - gapPct * (n - 1)) / n;
 
     const grids = [];
     const xAxes = [];
@@ -397,7 +402,7 @@
     const activeLanesCount = Math.max(1, selectedCatalog.filter((s) => !state.hiddenSources.has(s.key)).length);
     if (tlEl) {
       if (state.viewMode === 'multiples') {
-        tlEl.style.height = Math.max(250, Math.min(560, activeLanesCount * 88 + 46)) + 'px';
+        tlEl.style.height = Math.max(250, activeLanesCount * 88 + 46) + 'px';
         if (tlNoteEl) {
           tlNoteEl.textContent = 'Synchronized small multiples preserve each source\'s native unit while linking time crosshairs and zoom. Click any date bar/point to inspect.';
         }
@@ -406,7 +411,7 @@
         if (tlNoteEl) tlNoteEl.textContent = (ov.timeline && ov.timeline.normalization_note) || '';
       } else {
         tlEl.style.height = '300px';
-        if (tlNoteEl) tlNoteEl.textContent = 'Stacked recorded duration (minutes) across timed activity sources only.';
+        if (tlNoteEl) tlNoteEl.textContent = 'Activity timers are stacked in minutes. ActivityWatch shows computer time in its own bar.';
       }
 
       global.LP_CHARTS.registry.register(

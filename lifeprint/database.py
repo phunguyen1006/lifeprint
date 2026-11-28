@@ -279,6 +279,8 @@ def detail(db, source, day, limit=24):
         rows = db.execute("SELECT kind,count,entries FROM daily_counts WHERE stream=? AND date=? "
                           "ORDER BY kind LIMIT 1", (stream, day)).fetchone()
         if rows:
+            if source == "activitywatch":
+                return {"count": rows[1], "recorded": True, "entries": 0, "events": []}
             events = db.execute("SELECT occurred_at_utc AS at,title,url,activity_count AS count FROM "
                                 "activity_events WHERE stream=? AND local_date=? AND kind=? "
                                 "ORDER BY occurred_at_utc DESC, id DESC LIMIT ?",
@@ -289,4 +291,6 @@ def detail(db, source, day, limit=24):
             return result
     if source == "anki":
         return {"count": 0, "study_minutes": 0, "entries": 0, "events": []}
+    if source == "activitywatch":
+        return {"count": 0, "recorded": False, "entries": 0, "events": []}
     return {"count": 0, "entries": 0, "events": []}

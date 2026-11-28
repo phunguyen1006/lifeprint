@@ -77,7 +77,7 @@ def earliest_recorded_date(sources_data: dict, selected_sources: list[str], toda
     for src in selected_sources:
         days_map = (sources_data.get(src) or {}).get("days") or {}
         for d_str, val in days_map.items():
-            if int(val or 0) <= 0:
+            if int(val or 0) <= 0 and src != "activitywatch":
                 continue
             d = _parse_iso_date(d_str)
             if d and d <= today:

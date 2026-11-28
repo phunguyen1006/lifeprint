@@ -55,6 +55,9 @@
 .lp-source { spacing: 6px; }
 .lp-source-dot { width: 6px; height: 6px; border-radius: 6px; }
 .lp-heading { font-weight: 600; }
+.lp-summary-value { font-weight: 600; }
+.lp-summary-divider { border-left: 1px solid rgba(255, 255, 255, 0.12); }
+.lp-light .lp-summary-divider { border-color: rgba(15, 23, 42, 0.14); }
 .lp-total { font-weight: 500; text-align: right; color: #8b95a7; }
 .lp-light .lp-total { color: #64748b; }
 

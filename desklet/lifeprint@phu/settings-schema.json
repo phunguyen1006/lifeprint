@@ -12,6 +12,7 @@
       "title": "Display",
       "sections": [
         "grid",
+        "summary",
         "order",
         "sections",
         "calendar",
@@ -30,6 +31,16 @@
         "fit-screen-btn",
         "reset-size-btn",
         "save-layout"
+      ]
+    },
+    "summary": {
+      "type": "section",
+      "title": "Year overview",
+      "keys": [
+        "show-summary",
+        "summary-metric-1",
+        "summary-metric-2",
+        "summary-metric-3"
       ]
     },
     "order": {
@@ -51,6 +62,7 @@
         "show-journal",
         "show-readest",
         "show-super_productivity",
+        "show-activitywatch",
         "show-local_git",
         "show-combined",
         "show-headings",
@@ -110,6 +122,7 @@
         "color-journal",
         "color-readest",
         "color-super_productivity",
+        "color-activitywatch",
         "color-local_git",
         "color-combined"
       ]
@@ -124,6 +137,7 @@
         "thresholds-journal",
         "thresholds-readest",
         "thresholds-super_productivity",
+        "thresholds-activitywatch",
         "thresholds-local_git",
         "apply-levels"
       ]
@@ -137,6 +151,7 @@
         "journal",
         "readest",
         "super-productivity",
+        "activitywatch",
         "git",
         "apply"
       ]
@@ -202,6 +217,7 @@
         "interval-journal",
         "interval-readest",
         "interval-super_productivity",
+        "interval-activitywatch",
         "interval-local_git",
         "retry-max",
         "apply-timing"
@@ -236,6 +252,14 @@
       "title": "Super Productivity",
       "keys": [
         "super-productivity-path"
+      ]
+    },
+    "activitywatch": {
+      "type": "section",
+      "title": "ActivityWatch",
+      "keys": [
+        "activitywatch-path",
+        "activitywatch-description"
       ]
     }
   },
@@ -276,8 +300,73 @@
   },
   "show-stats": {
     "type": "switch",
-    "description": "Show statistics",
+    "description": "Show heatmap totals",
     "default": true
+  },
+  "show-summary": {
+    "type": "switch",
+    "description": "Show year overview in the first grid cell",
+    "default": true
+  },
+  "summary-metric-1": {
+    "type": "combobox",
+    "description": "First statistic",
+    "dependency": "show-summary",
+    "default": "active_days",
+    "options": {
+      "Active days": "active_days",
+      "Current streak": "current_streak",
+      "Longest streak": "longest_streak",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "summary-metric-2": {
+    "type": "combobox",
+    "description": "Second statistic",
+    "dependency": "show-summary",
+    "default": "current_streak",
+    "options": {
+      "Active days": "active_days",
+      "Current streak": "current_streak",
+      "Longest streak": "longest_streak",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "summary-metric-3": {
+    "type": "combobox",
+    "description": "Third statistic",
+    "dependency": "show-summary",
+    "default": "computer_time",
+    "options": {
+      "Active days": "active_days",
+      "Current streak": "current_streak",
+      "Longest streak": "longest_streak",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
   },
   "tooltips": {
     "type": "switch",
@@ -578,6 +667,7 @@
       "GitHub": "github",
       "Journal": "journal",
       "Super Productivity": "super_productivity",
+      "ActivityWatch": "activitywatch",
       "Local Git": "local_git"
     }
   },
@@ -731,6 +821,39 @@
     "description": "Backups folder or full JSON export (blank for automatic)",
     "default": ""
   },
+  "show-activitywatch": {
+    "type": "switch",
+    "description": "ActivityWatch",
+    "default": true
+  },
+  "color-activitywatch": {
+    "type": "colorchooser",
+    "description": "ActivityWatch",
+    "default": "#549795"
+  },
+  "thresholds-activitywatch": {
+    "type": "entry",
+    "description": "Active computer minutes (blank uses 120, 240, 360)",
+    "default": ""
+  },
+  "interval-activitywatch": {
+    "type": "spinbutton",
+    "description": "ActivityWatch",
+    "default": 60,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
+  "activitywatch-path": {
+    "type": "entry",
+    "description": "ActivityWatch database file (blank for automatic)",
+    "default": ""
+  },
+  "activitywatch-description": {
+    "type": "label",
+    "description": "Darker squares show more active computer time. Hover over a day to see hours and minutes."
+  },
   "grid-columns": {
     "type": "spinbutton",
     "description": "Columns (0 adjusts to rows)",
@@ -804,6 +927,7 @@
           "Journal": "journal",
           "Readest": "readest",
           "Super Productivity": "super_productivity",
+          "ActivityWatch": "activitywatch",
           "Local Git": "local_git",
           "Combined": "combined"
         }
@@ -827,6 +951,9 @@
       },
       {
         "source": "super_productivity"
+      },
+      {
+        "source": "activitywatch"
       },
       {
         "source": "local_git"

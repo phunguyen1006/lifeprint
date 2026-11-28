@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 · 2026-11-28
+
+- **ActivityWatch source (`lifeprint/adapters/activitywatch.py`)**:
+  - Auto-discovers local ActivityWatch SQLite databases (`aw-server/peewee-sqlite.v2.db` and `aw-server-rust/sqlite.db`, including live WAL files) or reads a user-configured database path in **Settings → Sources**.
+  - Reads hostname-matched AFK watcher buckets, splits `not-afk` intervals across local midnight and DST boundaries, merges overlapping spans, and aggregates whole active minutes per day while distinguishing `0m active` from `No recording`.
+  - Adds the ActivityWatch heatmap with darker intensity shades (`> 120, 240, 360` minutes by default), `h m` tooltip/total formatting, CSV/JSON export support, an **ActivityWatch** tab in **Statistics → Sources** (total computer time, mean per recorded day, peak usage, and weekday averages), and a separate computer-time bar in the Duration-Only timeline without altering the 6-source Combined/XP totals.
+- **Year overview summary card (`desklet/lifeprint@phu/summary.js`)**:
+  - Displays up to three configurable yearly statistics in the first grid cell (`Active days`, `Current streak` / `Year-end streak`, `Computer time`, or per-source totals), customizable under **Settings → Display → Year overview**.
+- Fixed `StatsWindow._apply_gtk_dark_pref` crashing in headless environments when GTK/display is unavailable (preventing CI/Release test failures on headless runners).
+
 ## 1.2.0 · 2026-11-27
 
 - **Personal Analytics Dashboard (`stats-ui` / `lifeprintctl analytics --dashboard`)**:

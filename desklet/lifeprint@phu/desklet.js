@@ -11,39 +11,44 @@ const ByteArray = imports.byteArray;
 const Calendar = require('./calendar');
 const {Heatmap} = require('./heatmap');
 const {example} = require('./demo');
+const {SummaryCard, SLOT_KEYS, selectedMetrics, metricValue, amount, computerTime} = require('./summary');
 
 const CORE = ['chess','anki','github','journal','readest','super_productivity'];
-const TRACKED = [...CORE,'local_git'];
+const TRACKED = [...CORE,'activitywatch','local_git'];
 const SOURCES = [...TRACKED,'combined'];
 const MIN_YEAR = 2023;
 const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',
-    super_productivity:'Super Productivity',local_git:'Local Git',combined:'Combined'};
+    super_productivity:'Super Productivity',activitywatch:'ActivityWatch',local_git:'Local Git',combined:'Combined'};
 const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',
-    super_productivity:'minute',local_git:'commit',combined:'active source'};
+    super_productivity:'minute',activitywatch:'minute',local_git:'commit',combined:'active source'};
 const STATUS = {pending:'Not synced',cached:'Cached',connected:'Synced',disconnected:'Offline',
     needs_configuration:'Setup needed',authentication_required:'Sign-in needed',rate_limited:'Rate limited',
     syncing:'Syncing…',error:'Sync failed',demo:'Demo'};
 const CHESS_KEYS = ['chess-provider','chesscom-user','lichess-user'];
 const SOURCE_KEYS = [...CHESS_KEYS,'anki-port','anki-decks','anki-rollover',
-    'anki-all-types','github-user','journal-vault','readest-path','super-productivity-path','local-repos','local-email','timezone'];
+    'anki-all-types','github-user','journal-vault','readest-path','super-productivity-path','activitywatch-path',
+    'local-repos','local-email','timezone'];
 const TIMING = ['auto-sync',...TRACKED.map(s => 'interval-' + s),'retry-max'];
 const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
 const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','custom-width','custom-height','show-headings','show-stats',
+    'show-summary',...SLOT_KEYS,
     'display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
     'tooltips','tooltip-detail','animations','click-behavior','demo',
     ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
 const FLAT_STATS = {total:0,active:0,current:0,longest:0,average:0,week:0,month:0,best:null,cuts:[1,2,3]};
 const path = (...parts) => GLib.build_filenamev(parts);
 const file = name => Gio.File.new_for_path(name);
-const numberFormat = new Intl.NumberFormat('en-US');
 const dateFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
 const prettyDate = day => dateFormat.format(new Date(day + 'T00:00:00Z'));
-const amount = n => numberFormat.format(n);
 const quantity = (n,unit) => amount(n) + ' ' + unit + (n === 1 ? '' : 's');
 
 function dayQuantity(src, day, data, detail) {
     const count = detail?.count ?? data?.days?.[day] ?? 0;
+    if (src === 'activitywatch') {
+        const recorded = detail?.recorded ?? Object.hasOwn(data?.days || {}, day);
+        return recorded ? computerTime(count) + ' active' : 'No recording';
+    }
     if (src === 'anki') {
         const minutes = detail ? detail.study_minutes : data?.study_minutes?.[day];
         if (minutes === null || (minutes === undefined && Object.hasOwn(data?.days || {}, day))) {
@@ -234,6 +239,13 @@ class Lifeprint extends Desklet.Desklet {
     _orderedSources() { return resolveOrder(this.p('heatmap-order')); }
     _orderedCore() { return this._orderedSources().filter(src => CORE.includes(src)); }
 
+    _summaryMetrics() { return selectedMetrics(SLOT_KEYS.map(key => this.p(key))); }
+
+    _gridItems(metrics=this._summaryMetrics()) {
+        const sources = this._orderedSources().filter(src => this.p('show-' + src));
+        return this.p('show-summary') && metrics.length ? ['summary',...sources] : sources;
+    }
+
     _ensureValidOrder() {
         const raw = this.p('heatmap-order');
         const ordered = resolveOrder(raw);
@@ -316,6 +328,7 @@ class Lifeprint extends Desklet.Desklet {
         this.gridLayout = new Clutter.GridLayout();
         this.gridBox = new St.Widget({layout_manager:this.gridLayout});
         this.body.add_actor(this.gridBox);
+        this.summaryCard = new SummaryCard();
 
         for (const src of SOURCES) {
             const box = new St.BoxLayout({vertical:true,style_class:'lp-section'});
@@ -638,7 +651,7 @@ class Lifeprint extends Desklet.Desklet {
         this._read(p,obj => {
             if (this.tag !== tag) return;
             if (obj.schema_version !== 1 || !Array.isArray(obj.years) || !SOURCES.every(s =>
-                (s === 'super_productivity' && obj.sources?.[s] === undefined) ||
+                (['super_productivity','activitywatch'].includes(s) && obj.sources?.[s] === undefined) ||
                 (obj.sources?.[s]?.days && obj.sources[s].years)) || !/^\d{4}-\d{2}-\d{2}$/.test(obj.today)) {
                 this._notice('Unrecognized calendar snapshot.');
                 return;
@@ -915,7 +928,7 @@ class Lifeprint extends Desklet.Desklet {
         const availW = Math.max(Math.ceil(280*ui),bounds.workW - bounds.margin*2);
         const availH = Math.max(Math.ceil(220*ui),bounds.workH - bounds.margin*2);
 
-        const visibleCount = SOURCES.filter(src => this.p('show-' + src)).length || 1;
+        const visibleCount = this._gridItems().length || 1;
         const {cols,totalRows,visibleRows} = resolveGrid(visibleCount,this.p('grid-columns'),this.p('grid-rows'));
         const rows = visibleRows > 0 ? visibleRows : Math.max(1,totalRows);
         const density = this.p('scale') / 100;
@@ -995,10 +1008,9 @@ class Lifeprint extends Desklet.Desklet {
         const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
         const bounds = this._workBounds(monitor,ui);
 
-        const visibleSources = enabled
-            ? this._orderedSources().filter(src => this.p('show-' + src))
-            : [];
-        const {cols,totalRows,visibleRows} = resolveGrid(visibleSources.length,this.p('grid-columns'),this.p('grid-rows'));
+        const metrics = this._summaryMetrics();
+        const items = enabled ? this._gridItems(metrics) : [];
+        const {cols,totalRows,visibleRows} = resolveGrid(items.length,this.p('grid-columns'),this.p('grid-rows'));
         const rowsForFit = visibleRows > 0 ? visibleRows : totalRows;
         const sectionGap = this.p('section-gap');
         const font = this.p('font-size');
@@ -1059,12 +1071,12 @@ class Lifeprint extends Desklet.Desklet {
         else this.nextButton.add_style_class_name('lp-disabled');
         this._layoutHeader(content,ui);
 
-        const arrangement = visibleSources.join(',') + ':' + cols;
+        const arrangement = items.join(',') + ':' + cols;
         if (arrangement !== this.gridArrangement) {
             this.gridArrangement = arrangement;
             this.gridBox.remove_all_children();
-            visibleSources.forEach((src,idx) => {
-                const box = this.rows[src].box;
+            items.forEach((src,idx) => {
+                const box = src === 'summary' ? this.summaryCard.actor : this.rows[src].box;
                 const parent = box.get_parent();
                 if (parent) parent.remove_child(box);
                 this.gridLayout.attach(box,idx % cols,Math.floor(idx / cols),1,1);
@@ -1072,11 +1084,12 @@ class Lifeprint extends Desklet.Desklet {
         }
         this.gridLayout.set_column_spacing(colGapPx);
         this.gridLayout.set_row_spacing(rowGapPx);
-        this.gridBox.visible = visibleSources.length > 0;
+        this.gridBox.visible = items.length > 0;
 
         let sampleChartHeight = 0;
         let sampleHeadVisible = false;
-        for (const src of visibleSources) {
+        for (const src of items) {
+            if (src === 'summary') continue;
             const row = this.rows[src];
             row.box.set_width(plot);
             const data = this.dataSources[src] || {};
@@ -1097,16 +1110,25 @@ class Lifeprint extends Desklet.Desklet {
             const counts = this.p('show-stats') && known;
             const state = STATUS[data.status] || STATUS.pending;
             const needsAttention = src !== 'combined' && !['connected','cached','demo'].includes(data.status) && !cachedOffline;
-            const total = src === 'combined' ? quantity(stats.active,'active day') : quantity(stats.total,UNIT[src]);
+            const total = src === 'activitywatch' ? computerTime(stats.total) :
+                src === 'combined' ? quantity(stats.active,'active day') : quantity(stats.total,UNIT[src]);
             row.total.set_text(counts ? total : needsAttention ? state : '');
             row.line.visible = row.identity.visible || Boolean(row.total.get_text());
             sampleHeadVisible = sampleHeadVisible || row.line.visible;
             row.chart.update({
                 year:this.year,width:plot,size:this.p('cell-size'),gap:this.p('cell-gap'),scale,fontSize:font,
                 light,accent,cuts:stats.cuts,days,today:data.today || this.today,radius:this.p('radius'),
+                darkerLevels:src === 'activitywatch',
                 maxHeight:maxChartHeight,stretch
             }, this.selected?.src === src ? this.selected.day : null);
             sampleChartHeight = row.chart.grid?.height || sampleChartHeight;
+        }
+        if (items[0] === 'summary') {
+            if (!sampleChartHeight) sampleChartHeight = Calendar.geometry(this.year,plot,this.p('cell-size'),
+                this.p('cell-gap'),scale,maxChartHeight,stretch).height;
+            const values = metrics.map(id => metricValue(id,this.dataSources,this.year,this.today));
+            this.summaryCard.update(values,plot,sampleChartHeight,ui,fontCss,this.p('show-headings'));
+            sampleHeadVisible = sampleHeadVisible || this.p('show-headings');
         }
 
         const headerActual = this.header?.get_preferred_height?.(content)?.[1] || Math.ceil((this.header.vertical ? 64 : 30)*scale);
@@ -1129,7 +1151,7 @@ class Lifeprint extends Desklet.Desklet {
             ? targetHeight
             : (chromeActual + rowsForFit * ((sampleHeadVisible ? headPx : 0) + sampleChartHeight) + Math.max(0,rowsForFit-1)*rowGapPx);
 
-        if (this.selected && !visibleSources.includes(this.selected.src)) this._closeDetails();
+        if (this.selected && !items.includes(this.selected.src)) this._closeDetails();
         this._syncStateIndicator();
     }
 

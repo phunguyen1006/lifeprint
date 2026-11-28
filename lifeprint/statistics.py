@@ -4,6 +4,8 @@ from datetime import date, timedelta
 from .config import CORE, SOURCES, file_lock, get_zone, now, thresholds, write_json
 from .database import anki_days, effective, local_day, productivity_days
 
+COMPUTER_TIME_CUTS = [120, 240, 360]
+
 
 def intensity(count, cuts):
     return 0 if count <= 0 else 1 + sum(count > cut for cut in cuts)
@@ -89,6 +91,8 @@ def snapshot(db, cfg, moment=None):
         manual = thresholds(cfg["thresholds-" + src]) if src != "combined" else [1, 2, 3]
         if src == "journal" and manual is None:
             manual = [99, 299, 699]
+        if src == "activitywatch" and manual is None:
+            manual = COMPUTER_TIME_CUTS
         data["years"] = {str(y): {**summarize(days, y, activity_today, active[src]),
                                   "cuts": manual or auto_cuts(n for d, n in days.items() if int(d[:4]) == y)}
                          for y in sorted(years)}

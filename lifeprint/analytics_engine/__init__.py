@@ -39,6 +39,7 @@ from .selectors import (
 )
 from .sources import (
     SKILL_META,
+    activitywatch_details,
     build_day_inspector,
     build_xp_analytics,
     character_level_from_xp,
@@ -79,6 +80,7 @@ __all__ = [
     "WEEKDAY_FULL",
     "WEEKDAY_NAMES",
     "all_registered_sources",
+    "activitywatch_details",
     "build_activity_comparison_table",
     "build_activity_overlap",
     "build_contribution_overview",

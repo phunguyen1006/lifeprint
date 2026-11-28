@@ -56,7 +56,8 @@ def build_daily_matrix(sources_data: dict, today: date) -> dict:
             act = {d for d, v in clean_days.items() if v > 0}
 
         active_sets[src] = act
-        if act or s_obj.get("last_success") or s_obj.get("status") in ("connected", "demo"):
+        has_recording = bool(clean_days) if src == "activitywatch" else bool(act)
+        if has_recording or s_obj.get("last_success") or s_obj.get("status") in ("connected", "demo"):
             configured_sources.add(src)
 
     combined_days: dict[str, int] = {}
@@ -68,6 +69,8 @@ def build_daily_matrix(sources_data: dict, today: date) -> dict:
 
     # Metric-keyed accessors for correlations, scatter plots, cumulative, and variability
     def metric_value(metric_id: str, d: str) -> int | None:
+        if metric_id == "activitywatch_minutes":
+            return source_days["activitywatch"].get(d)
         if metric_id == "super_productivity_minutes":
             return source_days["super_productivity"].get(d, 0) if "super_productivity" in configured_sources else None
         if metric_id == "super_productivity_tasks":
@@ -107,19 +110,21 @@ def build_daily_matrix(sources_data: dict, today: date) -> dict:
     }
 
 
-def moving_average(values: list[int | float], window: int) -> list[float]:
-    if not values or window <= 1:
-        return [round(float(v), 2) for v in values]
+def moving_average(values: list[int | float | None], window: int) -> list[float | None]:
+    window = max(1, window)
     out = []
     running = 0.0
+    observed = 0
     for i, v in enumerate(values):
-        running += v
+        if v is not None:
+            running += v
+            observed += 1
         if i >= window:
-            running -= values[i - window]
-            denom = window
-        else:
-            denom = i + 1
-        out.append(round(running / denom, 2))
+            prior = values[i - window]
+            if prior is not None:
+                running -= prior
+                observed -= 1
+        out.append(round(running / observed, 2) if v is not None else None)
     return out
 
 
@@ -146,7 +151,7 @@ def _percentile_sorted(sorted_vals: list[float], p: float) -> float:
     return float(sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac)
 
 
-def _aggregate_buckets(dates: list[str], values: list[int], granularity: str) -> tuple[list[str], list[int], list[str]]:
+def _aggregate_buckets(dates: list[str], values: list[int | None], granularity: str) -> tuple[list[str], list[int | None], list[str]]:
     """Return (bucket_labels, bucket_sums, representative_dates) for daily / weekly / monthly."""
     if granularity == "daily" or not dates:
         return dates, list(values), dates
@@ -172,13 +177,15 @@ class OrderedDictBuckets:
         self.sums = {}
         self.rep_date = {}
 
-    def add(self, key: str, label: str, val: int, day_str: str):
+    def add(self, key: str, label: str, val: int | None, day_str: str):
         if key not in self.sums:
             self.keys.append(key)
             self.labels[key] = label
-            self.sums[key] = 0
+            self.sums[key] = None
             self.rep_date[key] = day_str
-        self.sums[key] += val
+        if val is None:
+            return
+        self.sums[key] = (self.sums[key] or 0) + val
         if val > 0:
             self.rep_date[key] = day_str
 
@@ -209,21 +216,23 @@ def build_unified_timeline(
         per_source = {}
         for src in selected_sources:
             cap = get_capability(src)
-            raw_daily = [int(daily_matrix["source_days"][src].get(d, 0) or 0) for d in curr_dates]
+            days = daily_matrix["source_days"][src]
+            missing = None if src == "activitywatch" else 0
+            raw_daily = [days.get(d, missing) for d in curr_dates]
             b_labels, b_vals, b_reps = _aggregate_buckets(curr_dates, raw_daily, gran)
             if not labels:
                 labels = b_labels
                 rep_dates = b_reps
-            pos_sorted = sorted(v for v in b_vals if v > 0)
+            pos_sorted = sorted(v for v in b_vals if v is not None and v > 0)
             p95 = max(1.0, _percentile_sorted(pos_sorted, 0.95)) if pos_sorted else 1.0
-            norm_vals = [round(min(100.0, (v / p95) * 100.0), 1) if pos_sorted else 0.0 for v in b_vals]
+            norm_vals = [round(min(100.0, (v / p95) * 100.0), 1) if v is not None else None for v in b_vals]
 
             ma_short_win = 7 if gran == "daily" else (4 if gran == "weekly" else 3)
             ma_long_win = 30 if gran == "daily" else (12 if gran == "weekly" else 6)
 
             prev_seq = None
             if gran == "daily" and prev_dates:
-                prev_seq = [int(daily_matrix["source_days"][src].get(d, 0) or 0) for d in prev_dates]
+                prev_seq = [days.get(d, missing) for d in prev_dates]
 
             per_source[src] = {
                 "source": src,
@@ -231,7 +240,7 @@ def build_unified_timeline(
                 "short_label": cap.short_label,
                 "unit": cap.unit,
                 "plural_unit": cap.plural_unit,
-                "total": sum(b_vals),
+                "total": sum(v for v in b_vals if v is not None),
                 "values": b_vals,
                 "ma_short": moving_average(b_vals, ma_short_win),
                 "ma_long": moving_average(b_vals, ma_long_win),

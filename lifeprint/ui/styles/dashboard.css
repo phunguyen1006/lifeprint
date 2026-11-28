@@ -155,6 +155,10 @@ a:focus-visible,
   gap: 2px;
 }
 
+#source-analytics-tabs {
+  flex-wrap: wrap;
+}
+
 .seg-btn {
   appearance: none;
   border: none;

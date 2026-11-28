@@ -47,6 +47,14 @@ Each day shows the total tracked minutes and the number of distinct tasks with p
 
 Lifeprint stores daily totals in SQLite. Editing or removing logged time updates the corresponding days after the next valid backup. CSV and JSON daily exports use `count` for whole minutes and `task_count` for tracked tasks. A minutes-only import displays the task count as unavailable.
 
+## ActivityWatch
+
+Lifeprint checks the local ActivityWatch database every 60 seconds. Under `$XDG_DATA_HOME/activitywatch` (usually `~/.local/share/activitywatch`), it looks for `aw-server/peewee-sqlite.v2.db` and `aw-server-rust/sqlite.db`. When both exist, it uses the most recently updated database or write-ahead log. **Settings → Sources → ActivityWatch** accepts a specific database file.
+
+Lifeprint reads the AFK watcher buckets matching this computer's hostname. It splits intervals at midnight in the Lifeprint time zone, merges overlapping `not-afk` intervals and rounds down to whole minutes after adding the day's active time. An idle-only day shows `0m active`. A day without watcher coverage shows **No recording**. Lifeprint stores one daily total. Previously synced days stay visible if the source becomes unavailable. Daily CSV and JSON exports use `count` for whole active minutes.
+
+The four active heatmap shades change above 120, 240 and 360 minutes by default. The ActivityWatch tab in **Statistics → Sources** shows total computer time, mean time per recorded day, peak usage and weekday averages for the selected dates. Anki, Readest and Super Productivity timers can run during computer use, so ActivityWatch has its own time total. Combined and XP continue to use the six core habits.
+
 ## GitHub and Local Git
 
 GitHub queries `contributionsCollection` through `gh api graphql`, summing `commitCount` per repository and day from `commitContributionsByRepository`. On first sync it discovers `contributionYears`; subsequent syncs recheck the last 7 days plus the current year, with a full reconciliation every 30 days. Multi-repository pagination automatically bisects date windows so Relay cursors are only used for single-repository pages.

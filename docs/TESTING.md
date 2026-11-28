@@ -1,8 +1,8 @@
 # Testing Lifeprint
 
-## 1.2.0
+## 1.3.0
 
-**74 Python tests (73 headless-compatible + 1 PyGObject/Pycairo offscreen test) and 8 native Cinnamon CJS test groups pass.**
+**80 Python tests (79 headless-compatible + 1 PyGObject/Pycairo offscreen test) and 9 native Cinnamon CJS test groups pass.**
 
 ```bash
 cd lifeprint
@@ -19,7 +19,8 @@ python3 -m unittest discover -s tests -v
 | Obsidian Journal | Journal Insights 0.8 cleanup parity (frontmatter, code fences, callouts, images, hidden HTML, template headings), date resolution, longest-note conflict handling, symlink/outside-folder exclusion, edit/delete reconciliation |
 | Readest | Auto-discovery from XDG data and `settings.json` (`customRootDir`), live uncheckpointed WAL reading, 15-minute quarter-hour local-day folding across time zones, `< 60s` streak threshold, multi-book minute apportionment, unchanged-file short-circuit, delete reconciliation |
 | Super Productivity | Distinct tracked tasks across active and archived copies, aggregate minute rounding, sub-minute activity, backup rotation and failures, corrected history, and both daily metrics in tooltips and exports |
+| ActivityWatch | `aw-server` & `aw-server-rust` database/WAL discovery, midnight/DST interval splitting, overlap merging, `0m active` vs `No recording`, timezone changes, and source preservation |
 | GitHub & Local Git | Commit-only GraphQL queries, single-repo cursor pagination, multi-repo window bisection, rate-limit backoff, author-filtered incremental `git log` |
 | Import, export & daemon | CSV/JSON and `Snapshot.games` imports, preview mode, conflict rollback, exclusive exports, atomic snapshot replacement, corrupt-config recovery, pause/resume, `SIGTERM` shutdown |
 | Installer & lifecycle | Isolated `--stage` install, `--journal-vault` and `--readest-path` provisioning, upgrade backup, Cinnamon chess recovery from 1.0.0, collision guard, history-preserving uninstall, `--purge` confirmation |
-| Native Cinnamon CJS & Cairo | CJS 115.1 loads `desklet.js` with Cinnamon typelibs, validates every `settings-schema.json` key and callback, renders all 6 core heatmaps to Cairo, verifies hit-testing across all 146,097 days from 2000–2399, tests responsive card/toolbar geometry, and checks resource teardown |
+| Native Cinnamon CJS & Cairo | CJS 115.1 loads `desklet.js` with Cinnamon typelibs, validates every `settings-schema.json` key and callback, renders all heatmaps and the Year overview card to Cairo, verifies hit-testing across all 146,097 days from 2000–2399, tests responsive card/toolbar geometry, and checks resource teardown |
