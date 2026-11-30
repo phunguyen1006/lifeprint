@@ -25,7 +25,7 @@ SHIPPED_TYPES = {
     "lifeprint": {".py"}, "lifeprint/adapters": {".py"}, "lifeprint/analytics_engine": {".py"},
     "lifeprint/ui": {".html"}, "lifeprint/ui/js": {".js"}, "lifeprint/ui/styles": {".css"},
     "lifeprint/ui/fonts": {".txt", ".woff2"}, "lifeprint/ui/vendor": {".js", ".txt"},
-    DESK: {".js", ".json", ".css", ".svg", ".png"},
+    DESK: {".js", ".json", ".css", ".svg", ".png", ".py"}, f"{DESK}/previews": {".png"},
     "docs": {".md"}, "docs/images": {".png"}, "scripts": {".py", ".sh"}, "tests": {".py", ".js"},
     ".github/workflows": {".yml", ".yaml"}, ".github/ISSUE_TEMPLATE": {".md"},
 }

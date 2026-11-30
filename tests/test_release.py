@@ -18,7 +18,9 @@ class ReleaseTests(unittest.TestCase):
         self.output = self.root / "releases"
         self.output.mkdir()
         required = ("README.md", "LICENSE", "scripts/install.sh", "scripts/lifeprintctl", "lifeprint/__main__.py",
-                    "desklet/lifeprint@phu/settings-schema.json", "desklet/lifeprint@phu/desklet.js")
+                    "desklet/lifeprint@phu/settings-schema.json", "desklet/lifeprint@phu/desklet.js",
+                    "desklet/lifeprint@phu/themes.js", "desklet/lifeprint@phu/theme_gallery.py",
+                    "desklet/lifeprint@phu/previews/bw_minimal.png")
         for name in required:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)

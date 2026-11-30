@@ -9,6 +9,7 @@ const PopupMenu = imports.ui.popupMenu;
 const Main = imports.ui.main;
 const ByteArray = imports.byteArray;
 const Calendar = require('./calendar');
+const Themes = require('./themes');
 const {Heatmap} = require('./heatmap');
 const {example} = require('./demo');
 const {SummaryCard, SLOT_KEYS, MONTH_SLOT_KEYS, WEEK_SLOT_KEYS, selectedMetrics, metricValue, weekRange,
@@ -450,8 +451,9 @@ class Lifeprint extends Desklet.Desklet {
 
     _updateFrameClasses() {
         if (!this.frame) return;
-        const light = this.p('theme') === 'light';
-        const classes = ['lp-frame'];
+        const theme = Themes.getTheme(this.p('theme'));
+        const light = Boolean(theme.light);
+        const classes = ['lp-frame', 'lp-frame-' + theme.id];
         if (light) classes.push('lp-light-frame');
         if (this.frameHovered) classes.push(light ? 'lp-hovered-light' : 'lp-hovered-dark');
         if (this.resizing) classes.push(light ? 'lp-resizing-light' : 'lp-resizing-dark');
@@ -1249,7 +1251,8 @@ class Lifeprint extends Desklet.Desklet {
         const week = mode === 'week' ? weekRange(anchor,this.today) : null;
         this.dataSources = demo ? example(this.year,this.today,week ? [...week.dates,...week.previous] : []) : this.snap?.sources || {};
         this.title.set_text(!enabled ? 'Lifeprint · Paused' : demo ? 'Lifeprint · Demo' : 'Lifeprint');
-        const light = this.p('theme') === 'light';
+        const theme = Themes.getTheme(this.p('theme'));
+        const light = Boolean(theme.light);
         const ui = global.ui_scale || 1;
         const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
         const bounds = this._workBounds(monitor,ui);
@@ -1293,12 +1296,22 @@ class Lifeprint extends Desklet.Desklet {
             }
         );
 
-        this.root.set_style_class_name(light ? 'lifeprint lp-light' : 'lifeprint');
+        const rootCls = ['lifeprint', 'lp-theme-' + theme.id];
+        if (light) rootCls.push('lp-light');
+        if (theme.binaryOnly) rootCls.push('lp-bw');
+        this.root.set_style_class_name(rootCls.join(' '));
         this._updateFrameClasses();
-        this.tip.set_style_class_name(light ? 'lp-tooltip lp-tooltip-light' : 'lp-tooltip');
-        const bg = light ? '250,251,253' : '17,20,27';
+        const tipCls = ['lp-tooltip', 'lp-tooltip-' + theme.id];
+        if (light) tipCls.push('lp-tooltip-light');
+        if (theme.binaryOnly) tipCls.push('lp-bw');
+        this.tip.set_style_class_name(tipCls.join(' '));
+        const fontFamilyCss = theme.fontFamily ? ` font-family:${theme.fontFamily};` : '';
+        if (theme.fontFamily) this.tip.set_style(`font-family:${theme.fontFamily};`);
+        else this.tip.set_style('');
+        const bg = theme.surfaceRgb.join(',');
         this.root.set_style(`padding:${padding}px; background-color:rgba(${bg},${this.p('opacity') / 100}); ` +
-            `font-size:${Math.max(9,Math.round(font*density))}px;`);
+            `font-size:${Math.max(9,Math.round(font*density))}px;${fontFamilyCss}`);
+        if (this.selected && this.detailBox?.visible) this._renderDayPopup();
         this.root.set_width(width);
         this.root.set_height(targetHeight > 0 ? targetHeight : -1);
         this.title.set_style(`font-size:${Math.max(13,Math.round((font+3)*density))}px;`);
@@ -1343,9 +1356,10 @@ class Lifeprint extends Desklet.Desklet {
                     days[day] = n === 0 && (data.task_counts?.[day] > 0 || data.study_minutes?.[day] > 0) ? 1 : n;
                 }
             }
-            const accent = this.p('theme') === 'mono' ? [0.83,0.85,0.83] : color(this.p('color-' + src));
-            const colorCSS = 'rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')';
-            row.dot.set_style(`background-color:${colorCSS};`);
+            const accent = Themes.effectiveAccent(theme, color(this.p('color-' + src)));
+            const colorCSS = theme.binaryOnly ? theme.inkHex : ('rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')');
+            const dotSharp = ['bw_pattern', 'brutalist', 'pixel', 'chamfer'].includes(theme.cellShape);
+            row.dot.set_style(`background-color:${colorCSS}; border-radius:${dotSharp ? 0 : 6}px;`);
             row.identity.visible = this.p('show-headings');
             const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
             const known = hasHistory(src,data) || Boolean(stats.active);
@@ -1362,7 +1376,8 @@ class Lifeprint extends Desklet.Desklet {
             const cutsByYear = dateYears.length > 1 ? Object.fromEntries(dateYears.map(year => [year,data.years?.[year]?.cuts])) : null;
             row.chart.update({
                 range,width:plot,size:this.p('cell-size'),gap:this.p('cell-gap'),scale,fontSize:font,
-                light,accent,cuts:stats.cuts,cutsByYear,days,values,today,radius:this.p('radius'),
+                light,theme,accent,cuts:stats.cuts,cutsByYear,days,values,today,
+                radius:Themes.effectiveRadius(theme, this.p('radius')),
                 darkerLevels:src === 'activitywatch',
                 maxHeight:maxChartHeight,stretch
             });
@@ -1549,9 +1564,14 @@ class Lifeprint extends Desklet.Desklet {
 
     _renderDayPopup() {
         const {src,day} = this.selected;
-        const light = this.p('theme') === 'light';
-        this.detailBox.set_style_class_name(light ? 'lp-day-popup lp-light' : 'lp-day-popup');
-        this.detailBox.set_style('font-size:' + Math.max(9,Math.round(this.p('font-size') * this.p('scale') / 100)) + 'px;');
+        const theme = Themes.getTheme(this.p('theme'));
+        const light = Boolean(theme.light);
+        const popCls = ['lp-day-popup', 'lp-popup-' + theme.id];
+        if (light) popCls.push('lp-light');
+        if (theme.binaryOnly) popCls.push('lp-bw');
+        this.detailBox.set_style_class_name(popCls.join(' '));
+        const fontCss = theme.fontFamily ? ' font-family:' + theme.fontFamily + ';' : '';
+        this.detailBox.set_style('font-size:' + Math.max(9,Math.round(this.p('font-size') * this.p('scale') / 100)) + 'px;' + fontCss);
         this.detailTitle.set_text(prettyDate(day));
         const sources = this._orderedSources().filter(s => s !== 'combined' &&
             (this.p('show-' + s) || (src === 'combined' && CORE.includes(s))));

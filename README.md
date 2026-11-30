@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.4.0)</strong></a>
+  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.5.0)</strong></a>
   · <a href="#what-you-can-do">Features</a>
   · <a href="#preview">Preview</a>
   · <a href="#installation">Installation</a>
@@ -114,11 +114,11 @@ Lifeprint runs natively on **Linux Mint** and other **Cinnamon** desktop distrib
 
 ### Option 1 — Install from the latest release
 
-1. Download `lifeprint-v1.4.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
+1. Download `lifeprint-v1.5.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
 2. Extract the archive and run the user-level installer inside your Cinnamon desktop session:
    ```bash
-   tar -xzf lifeprint-v1.4.0.tar.gz
-   cd lifeprint-1.4.0
+   tar -xzf lifeprint-v1.5.0.tar.gz
+   cd lifeprint-1.5.0
    ./scripts/install.sh
    ```
 3. Optional flags let you pre-connect your Obsidian vault or custom Readest folder during install:

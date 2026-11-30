@@ -24,7 +24,7 @@ const mod = src => FU.requireModule('./' + src,dir);
 const read = name => JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/'+name)[1]));
 function assert(ok,msg) { if (!ok) throw new Error(msg); }
 function group(name,fn) { fn(); print('OK  ' + name); }
-const cal=mod('calendar'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary');
+const cal=mod('calendar'), themes=mod('themes'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary');
 const meta=read('metadata.json'), schema=read('settings-schema.json');
 
 group('Cinnamon imports and native APIs',() => {
@@ -42,6 +42,11 @@ group('Cinnamon imports and native APIs',() => {
 group('Settings schema, callbacks, and actual Cinnamon bindings',() => {
     const all = Object.entries(schema).filter(([k,v])=>v.type!=='layout');
     for(const [key,v] of all) {
+        if (v.type === 'custom') {
+            assert(['type', 'file', 'widget', 'description'].every(f => Object.hasOwn(v, f)), key);
+            assert(GLib.file_test(dir + '/' + v.file, GLib.FileTest.IS_REGULAR), 'custom widget missing ' + v.file);
+            continue;
+        }
         const desc=Settings.SETTINGS_TYPES[v.type] || Settings.NON_SETTING_TYPES[v.type];
         assert(desc,'unknown setting '+key);
         assert(desc['required-fields'].every(f=>Object.hasOwn(v,f)),key);
@@ -705,7 +710,100 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
         'resetOrder restores default sequence');
     newSettings.finalize();
 });
-print('15 CJS groups passed');
+group('Multi-theme rendering across Year, Month, Week, and desklet chrome',() => {
+    const optionIds = Object.values(schema.theme.options);
+    assert(themes.THEME_ORDER.length === 12, 'expected 12 themes');
+    assert(optionIds.length === themes.THEME_ORDER.length &&
+        themes.THEME_ORDER.every(id => optionIds.includes(id) && GLib.file_test(dir + '/previews/' + id + '.png', GLib.FileTest.IS_REGULAR)),
+        'every theme must have schema option and PNG preview');
+    assert(themes.THEMES.bw_minimal.binaryOnly && themes.THEMES.bw_minimal.swatches.length === 2, 'bw_minimal strictly 2-color');
+    assert(themes.THEMES.bw_noir.binaryOnly && themes.THEMES.bw_noir.swatches.length === 2, 'bw_noir strictly 2-color');
+    const customAccent = [0.2, 0.7, 0.4];
+    assert(JSON.stringify(themes.effectiveAccent('bw_minimal', customAccent)) !== JSON.stringify(customAccent), 'bw_minimal overrides source rainbow');
+    assert(JSON.stringify(themes.effectiveAccent('cartoon', customAccent)) === JSON.stringify(customAccent), 'cartoon preserves source accent');
+    assert(themes.effectiveRadius('brutalist', 6) === 0 && themes.effectiveRadius('cartoon', 1) === 4, 'effectiveRadius clamps per theme');
+
+    const data = demo.example(2026, '2026-11-30');
+    const weekDates = cal.rangeDates(cal.rangeFor('week', '2026-11-30'));
+    const surface = new Cairo.ImageSurface(Cairo.Format.ARGB32, 680, 180);
+    const cr = new Cairo.Context(surface);
+    for (const id of themes.THEME_ORDER) {
+        const themeCfg = themes.getTheme(id);
+        for (const mode of ['year', 'month', 'week']) {
+            const range = cal.rangeFor(mode, '2026-11-30');
+            const g = cal.rangeGeometry(range, 640, mode === 'year' ? 9 : 24, 3, 1, 0, false, themes.effectiveRadius(themeCfg, 2));
+            const cells = cal.calendarCells(g);
+            const vals = mode === 'year' ? null : Object.fromEntries(weekDates.map(d => [d, {main: String(data.github.days[d] || 0), compact: String(data.github.days[d] || 0), short: String(data.github.days[d] || 0), unit: 'commits', muted: !(data.github.days[d] || 0)}]));
+            cal.paint(cr, g, cells, {
+                scale: 1,
+                accent: themes.effectiveAccent(themeCfg, [0.48, 0.65, 0.88]),
+                light: themeCfg.light,
+                theme: themeCfg,
+                cuts: data.github.years[2026].cuts,
+                days: data.github.days,
+                values: vals,
+                radius: themes.effectiveRadius(themeCfg, 2),
+                today: '2026-11-30',
+                hover: '2026-11-29',
+                selected: '2026-11-28',
+                fontSize: 12,
+                darkerLevels: mode === 'week'
+            });
+        }
+    }
+    cr.$dispose();
+
+    const options = Object.fromEntries(Object.entries(schema).filter(([, entry]) => 'default' in entry).map(([key, entry]) => [key, entry.default]));
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const actor = () => ({
+        visible:true,
+        styleClass:'', style:'',
+        show(){ this.visible=true; }, hide(){ this.visible=false; },
+        set_style(s){ this.style=s; }, set_style_class_name(c){ this.styleClass=c; },
+        get_style_class_name(){ return this.styleClass; },
+        remove_style_class_name(){}, add_style_class_name(){},
+        set_width(w){ this.width=w; }, set_height(h){ this.height=h; }, set_size(w,h){ this.width=w; this.height=h; },
+        set_text(text){ this.text=text; }, get_text(){ return this.text; }, get_child(){ return this; },
+        get_parent(){ return this.parent; }, set_opacity(){}, get_preferred_height(){ return [26,26]; }
+    });
+    for (const field of ['frame','root','title','tip','body','scroll','header','periodButton','previousButton','nextButton','detailBox','detailTitle','noteButton','weekButton','detailActions'])
+        desk[field] = actor();
+    desk.calendarButtons = {year:actor(),month:actor(),week:actor()};
+    desk.gridBox = {remove_all_children(){}};
+    desk.gridLayout = {attach(child){ child.parent=desk.gridBox; },set_column_spacing(){},set_row_spacing(){}};
+    desk.summaryCard = {actor:actor(),update(){}};
+    desk.rows = Object.fromEntries(ui.resolveOrder(null).map(src => [src,{
+        box:actor(),line:actor(),identity:actor(),dot:actor(),total:actor(),
+        chart:Object.assign(Object.create(heat.Heatmap.prototype),{actor:actor(),hoverMark:actor(),pinMark:actor(),canvas:{queue_repaint(){}}})
+    }]));
+    desk._layoutHeader = () => {};
+    desk._fillDayContent = () => {};
+    desk._positionDayPopup = () => {};
+    desk._queueDayPosition = () => {};
+    desk.p = key => options[key];
+    desk._setSetting = (key,value) => { options[key]=value; };
+    desk._today = () => '2026-11-30';
+    Main.layoutManager = {primaryMonitor:{width:1366,height:768}};
+    desk.snap = {today:'2026-11-30',sources:data};
+    desk.selected = {src:'github', day:'2026-11-30'};
+
+    for (const id of themes.THEME_ORDER) {
+        options.theme = id;
+        desk._render();
+        const themeCfg = themes.getTheme(id);
+        assert(desk.root.styleClass.includes('lp-theme-' + id), 'missing class lp-theme-' + id);
+        assert(desk.root.styleClass.includes('lp-light') === themeCfg.light, 'lp-light mismatch for ' + id);
+        assert(desk.root.styleClass.includes('lp-bw') === themeCfg.binaryOnly, 'lp-bw mismatch for ' + id);
+        assert(desk.frame.styleClass.includes('lp-frame-' + id), 'missing frame class for ' + id);
+        assert(desk.tip.styleClass.includes('lp-tooltip-' + id), 'missing tooltip class for ' + id);
+        assert(desk.detailBox.styleClass.includes('lp-popup-' + id), 'missing popup class for ' + id);
+        assert(desk.root.style.includes('rgba(' + themeCfg.surfaceRgb.join(',') + ','), 'surface RGB mismatch for ' + id);
+        if (themeCfg.binaryOnly) {
+            assert(desk.rows.github.dot.style.includes(themeCfg.inkHex), 'bw dot must use ink color for ' + id);
+        }
+    }
+});
+print('16 CJS groups passed');
 if (GLib.getenv('LIFEPRINT_BENCHMARK') === '1') {
     const surface=new Cairo.ImageSurface(Cairo.Format.ARGB32,675,110);
     const cr=new Cairo.Context(surface);

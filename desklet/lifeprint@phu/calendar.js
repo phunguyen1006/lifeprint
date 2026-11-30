@@ -156,6 +156,101 @@ function intensity(count, cuts) {
     return count > 0 ? 1 + cuts.filter(n => count > n).length : 0;
 }
 
+function resolveTheme(view) {
+    const t = view && view.theme ? view.theme : null;
+    if (t && t.id) return t;
+    const light = Boolean(view && view.light);
+    return {
+        id: light ? 'light' : 'dark',
+        light,
+        strictMono: false,
+        binaryOnly: false,
+        cellShape: 'rounded',
+        cairoFont: 'Noto Sans',
+        surfaceRgb: light ? [250, 251, 253] : [17, 20, 27],
+    };
+}
+
+function rgbUnit(rgb255) {
+    return [rgb255[0] / 255, rgb255[1] / 255, rgb255[2] / 255];
+}
+
+function hashSeed(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+}
+
+function chamfer(cr, x, y, width, height, cut) {
+    const c = Math.max(0.8, Math.min(width * 0.34, height * 0.34, cut));
+    if (c < 1) {
+        cr.rectangle(x, y, width, height);
+        return;
+    }
+    cr.newSubPath();
+    cr.moveTo(x + c, y);
+    cr.lineTo(x + width - c, y);
+    cr.lineTo(x + width, y + c);
+    cr.lineTo(x + width, y + height - c);
+    cr.lineTo(x + width - c, y + height);
+    cr.lineTo(x + c, y + height);
+    cr.lineTo(x, y + height - c);
+    cr.lineTo(x, y + c);
+    cr.closePath();
+}
+
+function shapePath(cr, shape, x, y, width, height, radius) {
+    if (shape === 'chamfer') {
+        chamfer(cr, x, y, width, height, Math.max(1.4, Math.min(width, height) * 0.24));
+        return;
+    }
+    if (shape === 'brutalist' || shape === 'pixel' || shape === 'bw_pattern') {
+        cr.rectangle(x, y, width, height);
+        return;
+    }
+    if (shape === 'cartoon') {
+        rounded(cr, x, y, width, height, Math.max(radius, Math.min(width, height) * 0.23));
+        return;
+    }
+    if (shape === 'clay') {
+        rounded(cr, x, y, width, height, Math.max(radius, Math.min(width, height) * 0.25));
+        return;
+    }
+    rounded(cr, x, y, width, height, radius);
+}
+
+function wobbleStroke(cr, x, y, width, height, seed, scale, passes, dashed) {
+    const j = Math.min(1.4 * scale, width * 0.08, height * 0.08);
+    const n = k => (((seed >> ((k % 6) * 4)) & 15) / 15 - 0.5) * 2 * j;
+    for (let p = 0; p < passes; p++) {
+        const d = p * 0.45 * scale;
+        cr.save();
+        if (dashed) cr.setDash([Math.max(2, 3 * scale), Math.max(1.5, 2.2 * scale)], 0);
+        cr.newSubPath();
+        cr.moveTo(x + d + n(p), y + d + n(p + 1));
+        cr.lineTo(x + width - d + n(p + 2), y + d + n(p + 3));
+        cr.lineTo(x + width - d + n(p + 4), y + height - d + n(p + 5));
+        cr.lineTo(x + d + n(p + 6), y + height - d + n(p + 7));
+        cr.closePath();
+        cr.stroke();
+        cr.restore();
+    }
+}
+
+function paintCornerBrackets(cr, x, y, width, height, arm, lineW) {
+    const a = Math.max(2, Math.min(width * 0.38, height * 0.38, arm));
+    cr.setLineWidth(lineW);
+    cr.newSubPath();
+    cr.moveTo(x, y + a); cr.lineTo(x, y); cr.lineTo(x + a, y);
+    cr.moveTo(x + width - a, y); cr.lineTo(x + width, y); cr.lineTo(x + width, y + a);
+    cr.moveTo(x + width, y + height - a); cr.lineTo(x + width, y + height); cr.lineTo(x + width - a, y + height);
+    cr.moveTo(x + a, y + height); cr.lineTo(x, y + height); cr.lineTo(x, y + height - a);
+    cr.stroke();
+}
+
 function rounded(cr, x, y, width, height, radius) {
     const r = Math.min(width/2,height/2,radius);
     if (r < 0.5) {
@@ -214,32 +309,73 @@ function luminance(rgb) {
     return 0.2126*linear[0]+0.7152*linear[1]+0.0722*linear[2];
 }
 
-function contrastInk(bgRgb) {
+function contrastInk(bgRgb, light) {
     const bgLum = luminance(bgRgb);
     const darkInk = [0.065, 0.088, 0.128];
     const lightInk = [0.955, 0.968, 0.988];
     const cDark = (bgLum + 0.05) / (luminance(darkInk) + 0.05);
     const cLight = (luminance(lightInk) + 0.05) / (bgLum + 0.05);
-    return cDark >= cLight ? darkInk : lightInk;
+    if (cDark !== cLight) return cDark >= cLight ? darkInk : lightInk;
+    return light ? darkInk : lightInk;
 }
 
-function tilePalette(accent, light, darkerLevels) {
-    const ground = light ? [0.980, 0.984, 0.992] : [0.067, 0.078, 0.106];
-    const emptyBg = light ? [0.937, 0.947, 0.963] : [0.106, 0.121, 0.157];
-    const emptyBorder = light ? [0.855, 0.875, 0.905] : [0.175, 0.196, 0.247];
+function themeColors(theme, light) {
+    const ground = theme?.surfaceRgb ? rgbUnit(theme.surfaceRgb) : (light ? [0.980, 0.984, 0.992] : [0.067, 0.078, 0.106]);
+    const id = theme?.id || (light ? 'light' : 'dark');
+    if (id === 'bw_minimal') return { ground: [1, 1, 1], ink: [0.039, 0.039, 0.039], outline: [0.039, 0.039, 0.039], muted: [0.039, 0.039, 0.039], emptyBg: [1, 1, 1], emptyBorder: [0.039, 0.039, 0.039] };
+    if (id === 'bw_noir') return { ground: [0.039, 0.039, 0.039], ink: [0.980, 0.980, 0.980], outline: [0.980, 0.980, 0.980], muted: [0.980, 0.980, 0.980], emptyBg: [0.039, 0.039, 0.039], emptyBorder: [0.980, 0.980, 0.980] };
+    if (id === 'cartoon') return { ground, ink: [0.102, 0.086, 0.208], outline: [0.102, 0.086, 0.208], muted: [0.337, 0.314, 0.478], emptyBg: [0.969, 0.941, 0.847], emptyBorder: [0.102, 0.086, 0.208] };
+    if (id === 'sketch') return { ground, ink: [0.137, 0.125, 0.118], outline: [0.169, 0.149, 0.137], muted: [0.388, 0.361, 0.329], emptyBg: [0.933, 0.898, 0.816], emptyBorder: [0.388, 0.361, 0.329] };
+    if (id === 'angular') return { ground, ink: [0.886, 0.945, 1.0], outline: [0.149, 0.263, 0.369], muted: [0.478, 0.565, 0.659], emptyBg: [0.071, 0.106, 0.161], emptyBorder: [0.149, 0.263, 0.369] };
+    if (id === 'brutalist') return { ground, ink: [0.067, 0.067, 0.067], outline: [0.067, 0.067, 0.067], muted: [0.290, 0.290, 0.275], emptyBg: [0.985, 0.980, 0.965], emptyBorder: [0.067, 0.067, 0.067] };
+    if (id === 'retro_arcade') return { ground, ink: [0.949, 0.961, 1.0], outline: [0.224, 0.267, 0.502], muted: [0.549, 0.588, 0.784], emptyBg: [0.063, 0.078, 0.173], emptyBorder: [0.224, 0.267, 0.502] };
+    if (id === 'riso') return { ground, ink: [0.114, 0.208, 0.569], outline: [0.114, 0.208, 0.569], muted: [0.286, 0.365, 0.620], emptyBg: [0.945, 0.914, 0.835], emptyBorder: [0.114, 0.208, 0.569] };
+    if (id === 'clay') return { ground, ink: [0.145, 0.192, 0.298], outline: [0.816, 0.855, 0.925], muted: [0.431, 0.490, 0.608], emptyBg: [0.965, 0.976, 0.992], emptyBorder: [0.816, 0.855, 0.925] };
+    return {
+        ground,
+        ink: light ? [0.09, 0.14, 0.22] : [0.95, 0.97, 1.0],
+        outline: light ? [0.855, 0.875, 0.905] : [0.175, 0.196, 0.247],
+        muted: light ? [0.41, 0.47, 0.56] : [0.53, 0.58, 0.67],
+        emptyBg: light ? [0.937, 0.947, 0.963] : [0.106, 0.121, 0.157],
+        emptyBorder: light ? [0.855, 0.875, 0.905] : [0.175, 0.196, 0.247]
+    };
+}
+
+function tilePalette(accent, light, darkerLevels, theme) {
+    const tc = themeColors(theme, light);
+    const {ground, emptyBg, emptyBorder} = tc;
+    if (theme && theme.binaryOnly) {
+        return {
+            ground,
+            emptyBg: tc.ground,
+            emptyBorder: tc.ink,
+            fills: [tc.ground, tc.ground, tc.ground, tc.ground, tc.ink],
+            borders: [tc.ink, tc.ink, tc.ink, tc.ink, tc.ink]
+        };
+    }
     if (darkerLevels) {
         // Recorded 0 -> peak gets darker while sitting cleanly on dark/light card surfaces.
         const pale = light ? accent.map(v => 0.88 + 0.10 * v) : accent.map(v => 0.74 + 0.12 * v);
         const deep = light ? accent.map(v => 0.06 + 0.44 * v) : accent.map(v => 0.13 + 0.34 * v);
         const fills = [0, 0.25, 0.5, 0.75, 1].map(k => mixRgb(pale, deep, k));
-        const edgeTarget = light ? [0.10, 0.15, 0.20] : [0.90, 0.95, 1.0];
-        const borders = fills.map(f => mixRgb(f, edgeTarget, 0.14));
+        const edgeTarget = tc.outline;
+        const borders = fills.map(f => mixRgb(f, edgeTarget, 0.22));
         return {ground, emptyBg, emptyBorder, fills, borders};
     }
-    const active = light ? accent.map(v => v * 0.80) : accent;
-    const weights = [0, 0.18, 0.35, 0.56, 0.84];
+    const shape = theme?.cellShape || 'rounded';
+    const active = shape === 'clay'
+        ? mixRgb(accent, [1, 1, 1], 0.18)
+        : (light ? accent.map(v => v * 0.84) : accent);
+    const weights = shape === 'brutalist' || shape === 'cartoon'
+        ? [0, 0.30, 0.52, 0.76, 0.96]
+        : [0, 0.18, 0.35, 0.56, 0.84];
     const fills = weights.map(k => k === 0 ? emptyBg : mixRgb(ground, active, k));
-    const borders = weights.map((k, i) => i === 0 ? emptyBorder : mixRgb(fills[i], active, 0.32));
+    const borders = weights.map((k, i) => {
+        if (shape === 'cartoon' || shape === 'brutalist' || shape === 'riso') return tc.outline;
+        if (i === 0) return emptyBorder;
+        if (shape === 'clay') return mixRgb(fills[i], [1, 1, 1], 0.35);
+        return mixRgb(fills[i], active, 0.36);
+    });
     return {ground, emptyBg, emptyBorder, fills, borders};
 }
 
@@ -260,67 +396,391 @@ function fitText(cr, candidates, maxWidth, baseSize, minSize=6) {
     return {text:last, size:scaled, metrics:cr.textExtents(last)};
 }
 
+function paintBwYearCell(cr, x, y, w, h, scale, level, future, tc, day, today, hover, selected) {
+    const px = Math.round(x), py = Math.round(y);
+    const pw = Math.max(2, Math.round(x + w) - px), ph = Math.max(2, Math.round(y + h) - py);
+    cr.setSourceRGB(...tc.ground);
+    cr.rectangle(px, py, pw, ph);
+    cr.fill();
+
+    const lw = Math.max(1, Math.round(scale));
+    cr.setSourceRGB(...tc.ink);
+    if (future) {
+        const tick = Math.max(1, Math.round(Math.min(pw, ph) * 0.22));
+        cr.rectangle(px + Math.floor((pw - tick) / 2), py + Math.floor((ph - tick) / 2), tick, Math.max(1, Math.round(tick * 0.45)));
+        cr.fill();
+    } else if (level <= 0) {
+        const d = Math.max(1.5, Math.round(Math.min(pw, ph) * 0.20));
+        cr.rectangle(px + (pw - d) / 2, py + (ph - d) / 2, d, d);
+        cr.fill();
+    } else if (level === 1) {
+        cr.setLineWidth(lw);
+        cr.rectangle(px + lw / 2, py + lw / 2, pw - lw, ph - lw);
+        cr.stroke();
+    } else if (level === 2) {
+        cr.setLineWidth(lw);
+        cr.rectangle(px + lw / 2, py + lw / 2, pw - lw, ph - lw);
+        cr.stroke();
+        cr.newSubPath();
+        cr.moveTo(px + pw, py);
+        cr.lineTo(px + pw, py + ph);
+        cr.lineTo(px, py + ph);
+        cr.closePath();
+        cr.fill();
+    } else if (level === 3) {
+        cr.rectangle(px, py, pw, ph);
+        cr.fill();
+        const hole = Math.max(2, Math.round(Math.min(pw, ph) * 0.34));
+        cr.setSourceRGB(...tc.ground);
+        cr.rectangle(px + (pw - hole) / 2, py + (ph - hole) / 2, hole, hole);
+        cr.fill();
+    } else {
+        cr.rectangle(px, py, pw, ph);
+        cr.fill();
+    }
+
+    if (day === selected || day === hover || day === today) {
+        const ringW = Math.max(1, Math.round((day === selected ? 1.8 : 1.1) * scale));
+        if (level >= 3) {
+            cr.setSourceRGB(...tc.ground);
+            cr.setLineWidth(Math.max(1, ringW));
+            cr.rectangle(px + ringW, py + ringW, Math.max(1, pw - ringW * 2), Math.max(1, ph - ringW * 2));
+            cr.stroke();
+        }
+        cr.setSourceRGB(...tc.ink);
+        cr.setLineWidth(ringW);
+        cr.rectangle(px + ringW / 2, py + ringW / 2, Math.max(1, pw - ringW), Math.max(1, ph - ringW));
+        cr.stroke();
+    }
+}
+
+function paintBwTileSurface(cr, x, y, w, h, scale, level, future, tc, day, today, hover, selected) {
+    const px = Math.round(x), py = Math.round(y);
+    const pw = Math.max(4, Math.round(x + w) - px), ph = Math.max(4, Math.round(y + h) - py);
+    cr.setSourceRGB(...tc.ground);
+    cr.rectangle(px, py, pw, ph);
+    cr.fill();
+
+    cr.setSourceRGB(...tc.ink);
+    if (future || level < 0) {
+        paintCornerBrackets(cr, px + 0.5, py + 0.5, pw - 1, ph - 1, Math.min(pw, ph) * 0.22, Math.max(1, Math.round(scale)));
+    } else if (level >= 4) {
+        cr.rectangle(px, py, pw, ph);
+        cr.fill();
+    } else {
+        const bw = level === 3 ? Math.max(2, Math.round(2.4 * scale)) : Math.max(1, Math.round((level === 2 ? 1.4 : 1) * scale));
+        cr.setLineWidth(bw);
+        cr.rectangle(px + bw / 2, py + bw / 2, pw - bw, ph - bw);
+        cr.stroke();
+        if (level >= 1) {
+            const tri = Math.max(4, Math.min(pw * 0.25, ph * 0.25, 8 * scale));
+            cr.newSubPath();
+            cr.moveTo(px + pw - tri, py);
+            cr.lineTo(px + pw, py);
+            cr.lineTo(px + pw, py + tri);
+            cr.closePath();
+            cr.fill();
+        }
+        if (level === 2) {
+            const tri2 = Math.max(4, Math.min(pw * 0.22, ph * 0.22, 7 * scale));
+            cr.newSubPath();
+            cr.moveTo(px, py + ph - tri2);
+            cr.lineTo(px + tri2, py + ph);
+            cr.lineTo(px, py + ph);
+            cr.closePath();
+            cr.fill();
+        } else if (level === 3) {
+            const strip = Math.max(2, Math.round(2.5 * scale));
+            cr.rectangle(px, py + ph - strip, pw, strip);
+            cr.fill();
+        }
+    }
+
+    if (day === selected || day === hover || day === today) {
+        const rw = Math.max(1, Math.round((day === selected ? 2.2 : 1.4) * scale));
+        if (level >= 4) {
+            cr.setSourceRGB(...tc.ground);
+            cr.setLineWidth(rw);
+            cr.rectangle(px + rw * 1.4, py + rw * 1.4, Math.max(2, pw - rw * 2.8), Math.max(2, ph - rw * 2.8));
+            cr.stroke();
+        }
+        cr.setSourceRGB(...tc.ink);
+        cr.setLineWidth(rw);
+        cr.rectangle(px + rw / 2, py + rw / 2, pw - rw, ph - rw);
+        cr.stroke();
+    }
+    return level >= 4 ? tc.ground : tc.ink;
+}
+
+function paintShapeDetails(cr, shape, x, y, w, h, r, scale, fill, level, future, compact) {
+    if (future || w < 6 * scale || h < 6 * scale) return;
+    cr.save();
+    shapePath(cr, shape, x, y, w, h, r);
+    cr.clip();
+
+    if (shape === 'sketch' && level >= 1) {
+        const step = level >= 4 ? 4.2 * scale : level === 3 ? 4.5 * scale : level === 2 ? 6.5 * scale : 9.5 * scale;
+        const alpha = compact ? 0.42 : 0.11;
+        cr.setSourceRGBA(0.137, 0.125, 0.118, alpha);
+        cr.setLineWidth(Math.max(0.75, 0.85 * scale));
+        const span = w + h;
+        for (let d = -h; d < span; d += step) {
+            cr.moveTo(x + d, y + h);
+            cr.lineTo(x + d + h, y);
+        }
+        cr.stroke();
+        if (level >= 4) {
+            for (let d = -h; d < span; d += step * 1.25) {
+                cr.moveTo(x + d, y);
+                cr.lineTo(x + d + h, y + h);
+            }
+            cr.stroke();
+        }
+    } else if (shape === 'cartoon' && level >= 2) {
+        cr.setSourceRGBA(1, 1, 1, compact ? 0.50 : 0.42);
+        const gx = x + Math.max(1.5, w * 0.16);
+        const gy = y + Math.max(1.5, h * 0.16);
+        const gw = Math.max(2, Math.min(w * 0.34, 14 * scale));
+        const gh = Math.max(1.4, Math.min(h * 0.14, 3 * scale));
+        rounded(cr, gx, gy, gw, gh, gh / 2);
+        cr.fill();
+    } else if (shape === 'pixel') {
+        const b = Math.max(1, Math.min(2 * scale, w * 0.14, h * 0.14));
+        if (level >= 1) {
+            cr.setSourceRGBA(...mixRgb(fill, [1, 1, 1], 0.48), 0.9);
+            cr.rectangle(x, y, w, b);
+            cr.rectangle(x, y, b, h);
+            cr.fill();
+            cr.setSourceRGBA(...mixRgb(fill, [0, 0, 0], 0.52), 0.9);
+            cr.rectangle(x, y + h - b, w, b);
+            cr.rectangle(x + w - b, y, b, h);
+            cr.fill();
+        } else if (compact) {
+            const dot = Math.max(1.5, 2 * scale);
+            cr.setSourceRGBA(0.55, 0.60, 0.82, 0.45);
+            cr.rectangle(x + (w - dot) / 2, y + (h - dot) / 2, dot, dot);
+            cr.fill();
+        }
+    } else if (shape === 'clay') {
+        const topRim = Math.max(1.2, Math.min(2.2 * scale, h * 0.11));
+        cr.setSourceRGBA(1, 1, 1, level >= 1 ? 0.50 : 0.65);
+        rounded(cr, x + w * 0.19, y + Math.max(1, h * 0.10), w * 0.62, topRim, topRim / 2);
+        cr.fill();
+        cr.setSourceRGBA(0.14, 0.20, 0.36, level >= 1 ? 0.14 : 0.08);
+        rounded(cr, x + w * 0.20, y + h - topRim - Math.max(0.8, h * 0.08), w * 0.60, topRim, topRim / 2);
+        cr.fill();
+    } else if (shape === 'chamfer' && level >= 1) {
+        const cut = Math.max(1.4, Math.min(w, h) * 0.24);
+        cr.setSourceRGBA(...mixRgb(fill, [1, 1, 1], 0.55), 0.85);
+        cr.setLineWidth(Math.max(1, 1.1 * scale));
+        cr.moveTo(x + 1, y + cut + 1);
+        cr.lineTo(x + cut + 1, y + 1);
+        cr.lineTo(x + w - cut - 1, y + 1);
+        cr.stroke();
+    } else if (shape === 'riso' && level >= 2) {
+        const step = compact ? 3.5 * scale : 5.5 * scale;
+        const dr = compact ? 0.75 * scale : 0.9 * scale;
+        cr.setSourceRGBA(0.114, 0.208, 0.569, compact ? 0.26 : 0.12);
+        for (let py = y + step * 0.6; py < y + h - 1; py += step) {
+            for (let px = x + step * 0.6; px < x + w - 1; px += step) {
+                cr.newSubPath();
+                cr.arc(px, py, dr, 0, Math.PI * 2);
+                cr.fill();
+            }
+        }
+    }
+
+    cr.restore();
+}
+
 function paintYear(cr, g, cells, view) {
     const {scale, accent, light, cuts, cutsByYear, days, selected, hover, today, radius} = view;
-    const base = light ? [0.90, 0.92, 0.94] : [0.14, 0.16, 0.20];
-    const ink = light ? [0.38, 0.44, 0.52] : [0.54, 0.59, 0.66];
+    const theme = resolveTheme(view);
+    const shape = theme.cellShape || 'rounded';
+    const tc = themeColors(theme, light);
+    const pal = tilePalette(accent, light, view.darkerLevels, theme);
     const active = light ? accent.map(v => v * 0.78) : accent;
-    const palette = view.darkerLevels ? computerTimePalette(accent, light) :
-        [0, 0.34, 0.55, 0.76, 1].map(k => base.map((v,i) => v * (1-k) + active[i] * k));
-    cr.selectFontFace('Noto Sans', 0, 0);
-    const font = Math.max(8,Math.min(11,view.fontSize-2))*scale;
-    cr.setSourceRGB(...ink);
-    cr.setFontSize(Math.min(font,Math.max(6,g.pitchX*1.2)));
-    for (const {text,x,y} of axisLabels(cr,g,cells,scale)) {
-        cr.moveTo(x,y);
+    const palette = view.darkerLevels
+        ? pal.fills
+        : (shape === 'rounded'
+            ? [0, 0.34, 0.55, 0.76, 1].map(k => tc.emptyBg.map((v, i) => v * (1 - k) + active[i] * k))
+            : pal.fills);
+
+    cr.selectFontFace(theme.cairoFont || 'Noto Sans', 0, 0);
+    const font = Math.max(8, Math.min(11, view.fontSize - 2)) * scale;
+    cr.setSourceRGB(...tc.muted);
+    cr.setFontSize(Math.min(font, Math.max(6, g.pitchX * 1.2)));
+    for (const {text, x, y} of axisLabels(cr, g, cells, scale)) {
+        cr.moveTo(x, y);
         cr.showText(text);
     }
+
     for (const {day, box} of cells) {
-        const [x,y,w,h] = box;
-        const level = intensity(days[day] || 0,cutsByYear?.[day.slice(0,4)] || cuts);
-        const fill = view.darkerLevels && !Object.hasOwn(days,day) ? base : palette[level];
-        cr.setSourceRGBA(...fill,day > today ? 0.35 : 1);
-        rounded(cr,x,y,w,h,radius*scale);
+        const [x, y, w, h] = box;
+        const level = intensity(days[day] || 0, cutsByYear?.[day.slice(0, 4)] || cuts);
+        const future = day > today;
+
+        if (shape === 'bw_pattern') {
+            paintBwYearCell(cr, x, y, w, h, scale, level, future, tc, day, today, hover, selected);
+            continue;
+        }
+
+        const fill = view.darkerLevels && !Object.hasOwn(days, day) ? tc.emptyBg : palette[level];
+        const hasShadow = ['cartoon', 'brutalist', 'riso'].includes(shape) && w >= 5 * scale && !future;
+        const off = hasShadow ? Math.min(1.3 * scale, Math.max(0.8, (g.pitchX - w) * 0.6), Math.max(0.8, (g.pitchY - h) * 0.6)) : 0;
+        const bx = x, by = y, bw = w - off * 0.35, bh = h - off * 0.35;
+        const effR = radius * scale;
+
+        if (shape === 'clay' && !future && level > 0 && w >= 5 * scale) {
+            cr.setSourceRGBA(0.16, 0.22, 0.38, 0.16);
+            shapePath(cr, shape, bx, by + Math.min(1.4 * scale, h * 0.14), bw, bh, effR);
+            cr.fill();
+        } else if (hasShadow && (level > 0 || shape === 'cartoon')) {
+            if (shape === 'cartoon') {
+                cr.setSourceRGBA(0.102, 0.086, 0.208, 0.92);
+                shapePath(cr, shape, bx + off, by + off, bw, bh, effR);
+                cr.fill();
+            } else if (shape === 'brutalist' && level >= 2) {
+                cr.setSourceRGBA(0.067, 0.067, 0.067, 1);
+                cr.rectangle(bx + off, by + off, bw, bh);
+                cr.fill();
+            } else if (shape === 'riso' && level >= 1) {
+                cr.setSourceRGBA(0.114, 0.208, 0.569, 0.55);
+                cr.setLineWidth(Math.max(0.8, 0.9 * scale));
+                rounded(cr, bx + off, by + off, bw, bh, effR);
+                cr.stroke();
+            }
+        }
+
+        cr.setSourceRGBA(...fill, future ? 0.35 : 1);
+        shapePath(cr, shape, bx, by, bw, bh, effR);
         cr.fill();
-        if (day === hover || day === selected || day === today) {
-            cr.setSourceRGBA(...(day === today ? active : ink),day === today ? 0.85 : 1);
-            const line = Math.min(w/3,h/3,(day === selected ? 1.6 : 1)*scale);
-            cr.setLineWidth(line);
-            rounded(cr,x+line/2,y+line/2,w-line,h-line,radius*scale);
+
+        paintShapeDetails(cr, shape, bx, by, bw, bh, effR, scale, fill, level, future, true);
+
+        if (shape === 'sketch') {
+            cr.setSourceRGBA(...tc.outline, future ? 0.32 : (level > 0 ? 0.85 : 0.45));
+            cr.setLineWidth(Math.max(0.8, 0.9 * scale));
+            wobbleStroke(cr, bx + 0.4, by + 0.4, bw - 0.8, bh - 0.8, hashSeed(day), scale, level >= 2 ? 2 : 1, level === 0);
+        } else if (['cartoon', 'brutalist', 'riso', 'chamfer'].includes(shape)) {
+            const borderCol = shape === 'chamfer' ? (level > 0 ? mixRgb(fill, active, 0.4) : tc.outline) : tc.outline;
+            const lw = Math.min(bw / 4, bh / 4, (shape === 'cartoon' || shape === 'brutalist' ? 1.15 : 0.9) * scale);
+            cr.setSourceRGBA(...borderCol, future ? 0.28 : (level === 0 && shape === 'chamfer' ? 0.55 : 0.90));
+            cr.setLineWidth(lw);
+            shapePath(cr, shape, bx + lw / 2, by + lw / 2, bw - lw, bh - lw, effR);
             cr.stroke();
+        }
+
+        if (day === hover || day === selected || day === today) {
+            if (shape === 'chamfer') {
+                cr.setSourceRGBA(...(day === today ? active : tc.ink), day === today ? 0.95 : 1);
+                paintCornerBrackets(cr, bx, by, bw, bh, Math.min(bw, bh) * 0.35, Math.min(bw / 3, bh / 3, 1.4 * scale));
+            } else {
+                cr.setSourceRGBA(...(day === today ? active : tc.ink), day === today ? 0.92 : 1);
+                const line = Math.min(bw / 3, bh / 3, (day === selected ? 1.8 : 1.15) * scale);
+                cr.setLineWidth(line);
+                shapePath(cr, shape, bx + line / 2, by + line / 2, bw - line, bh - line, effR);
+                cr.stroke();
+            }
         }
     }
 }
 
-function paintTileBorder(cr, x, y, w, h, r, scale, border, accent, light, day, today, hover, selected, future) {
+function paintTileBorder(cr, x, y, w, h, r, scale, border, accent, light, day, today, hover, selected, future, shape='rounded', themeInk=null) {
     if (day === selected || day === hover) {
-        const ring = light ? [0.09, 0.14, 0.22] : [0.95, 0.97, 1.0];
-        const lw = Math.min(w / 4, h / 4, (day === selected ? 1.6 : 1.1) * scale);
-        cr.setSourceRGBA(...ring, day === selected ? 0.92 : 0.65);
-        cr.setLineWidth(lw);
-        rounded(cr, x + lw / 2, y + lw / 2, w - lw, h - lw, r);
-        cr.stroke();
+        const ring = themeInk || (light ? [0.09, 0.14, 0.22] : [0.95, 0.97, 1.0]);
+        const lw = Math.min(w / 4, h / 4, (day === selected ? 1.8 : 1.2) * scale);
+        cr.setSourceRGBA(...ring, day === selected ? 0.95 : 0.68);
+        if (shape === 'chamfer') {
+            paintCornerBrackets(cr, x, y, w, h, Math.min(w, h) * 0.22, lw);
+        } else {
+            cr.setLineWidth(lw);
+            shapePath(cr, shape, x + lw / 2, y + lw / 2, w - lw, h - lw, r);
+            cr.stroke();
+        }
         return;
     }
     if (day === today) {
-        const lw = Math.min(w / 4, h / 4, 1.35 * scale);
-        cr.setSourceRGBA(...accent, 0.88);
-        cr.setLineWidth(lw);
-        rounded(cr, x + lw / 2, y + lw / 2, w - lw, h - lw, r);
-        cr.stroke();
+        const lw = Math.min(w / 4, h / 4, 1.45 * scale);
+        cr.setSourceRGBA(...accent, 0.92);
+        if (shape === 'chamfer') {
+            paintCornerBrackets(cr, x, y, w, h, Math.min(w, h) * 0.20, lw);
+        } else {
+            cr.setLineWidth(lw);
+            shapePath(cr, shape, x + lw / 2, y + lw / 2, w - lw, h - lw, r);
+            cr.stroke();
+        }
         return;
     }
-    const lw = Math.min(w / 6, h / 6, 1 * scale);
-    cr.setSourceRGBA(...border, future ? 0.32 : 0.88);
+    if (shape === 'sketch') {
+        cr.setSourceRGBA(...border, future ? 0.30 : 0.85);
+        cr.setLineWidth(Math.min(w / 6, h / 6, 1.05 * scale));
+        wobbleStroke(cr, x + 0.5, y + 0.5, w - 1, h - 1, hashSeed(day), scale, 2, future);
+        return;
+    }
+    const baseLw = (shape === 'cartoon' || shape === 'brutalist') ? 1.55 * scale : 1 * scale;
+    const lw = Math.min(w / 6, h / 6, baseLw);
+    cr.setSourceRGBA(...border, future ? 0.34 : 0.92);
     cr.setLineWidth(lw);
-    rounded(cr, x + lw / 2, y + lw / 2, w - lw, h - lw, r);
+    shapePath(cr, shape, x + lw / 2, y + lw / 2, w - lw, h - lw, r);
     cr.stroke();
+}
+
+function paintTileBackground(cr, g, it, shape, pal, tc, scale, accent, light, today, hover, selected) {
+    const [x, y, w, h] = it.box;
+    if (shape === 'bw_pattern') {
+        const ink = paintBwTileSurface(cr, x, y, w, h, scale, it.level, it.future, tc, it.day, today, hover, selected);
+        return {bx: x, by: y, bw: w, bh: h, ink, invertedBw: it.level >= 4};
+    }
+
+    const fill = it.level < 0 ? pal.emptyBg : pal.fills[it.level];
+    const border = it.level < 0 ? pal.emptyBorder : pal.borders[it.level];
+    const hasShadow = ['cartoon', 'brutalist', 'riso'].includes(shape);
+    const padOff = hasShadow ? Math.min(2.2 * scale, Math.max(1, (g.pitchX - w) * 0.65), Math.max(1, (g.pitchY - h) * 0.65), 2.5 * scale) : 0;
+    const bx = x, by = y, bw = w - padOff * 0.45, bh = h - padOff * 0.45;
+
+    if (shape === 'clay' && !it.future) {
+        cr.setSourceRGBA(0.15, 0.22, 0.38, 0.14);
+        shapePath(cr, shape, bx, by + Math.min(2.2 * scale, bh * 0.08), bw, bh, g.cellRadius);
+        cr.fill();
+    } else if (hasShadow && !it.future) {
+        if (shape === 'cartoon') {
+            cr.setSourceRGBA(...tc.outline, 0.95);
+            shapePath(cr, shape, bx + padOff, by + padOff, bw, bh, g.cellRadius);
+            cr.fill();
+        } else if (shape === 'brutalist' && (it.level >= 1 || g.mode === 'week')) {
+            cr.setSourceRGBA(...tc.outline, 1);
+            cr.rectangle(bx + padOff, by + padOff, bw, bh);
+            cr.fill();
+        } else if (shape === 'riso' && it.level >= 1) {
+            cr.setSourceRGBA(0.114, 0.208, 0.569, 0.55);
+            cr.setLineWidth(Math.max(0.9, 1.1 * scale));
+            shapePath(cr, shape, bx + padOff, by + padOff, bw, bh, g.cellRadius);
+            cr.stroke();
+        }
+    }
+
+    cr.setSourceRGBA(...fill, it.future ? 0.42 : 1);
+    shapePath(cr, shape, bx, by, bw, bh, g.cellRadius);
+    cr.fill();
+
+    paintShapeDetails(cr, shape, bx, by, bw, bh, g.cellRadius, scale, fill, it.level, it.future, false);
+    paintTileBorder(cr, bx, by, bw, bh, g.cellRadius, scale, border, accent, light, it.day, today, hover, selected, it.future, shape, tc.ink);
+
+    const surface = it.future ? mixRgb(pal.ground, fill, 0.42) : fill;
+    let ink = contrastInk(surface, light);
+    if (shape === 'riso' && luminance(surface) > 0.45) ink = tc.ink;
+    return {bx, by, bw, bh, ink, invertedBw: false};
 }
 
 function paintMonth(cr, g, cells, view) {
     const {scale, accent, light, cuts, cutsByYear, days, selected, hover, today} = view;
-    const pal = tilePalette(accent, light, view.darkerLevels);
-    const mutedInk = light ? [0.41, 0.47, 0.56] : [0.53, 0.58, 0.67];
+    const theme = resolveTheme(view);
+    const shape = theme.cellShape || 'rounded';
+    const fontFace = theme.cairoFont || 'Noto Sans';
+    const tc = themeColors(theme, light);
+    const pal = tilePalette(accent, light, view.darkerLevels, theme);
+    const mutedInk = tc.muted;
     const maxValSize = Math.max(8, Math.min(13, view.fontSize + 0.5)) * scale;
     const padX = Math.max(2 * scale, g.cellWidth * 0.08);
     const availW = Math.max(4, g.cellWidth - padX * 2);
@@ -341,7 +801,7 @@ function paintMonth(cr, g, cells, view) {
     // Pick one consistent font size across all active cells in this month card.
     const preferShort = items.some(it => !it.muted && it.compact.length >= 5) && g.cellWidth < 46 * scale;
     let uniformValSize = Math.min(maxValSize, g.cellHeight * 0.40);
-    cr.selectFontFace('Noto Sans', 0, 1);
+    cr.selectFontFace(fontFace, 0, 1);
     for (const it of items) {
         if (it.muted) continue;
         const txt = preferShort ? it.short : it.compact;
@@ -352,37 +812,27 @@ function paintMonth(cr, g, cells, view) {
     }
 
     for (const it of items) {
-        const [x,y,w,h] = it.box;
-        const fill = it.level < 0 ? pal.emptyBg : pal.fills[it.level];
-        const border = it.level < 0 ? pal.emptyBorder : pal.borders[it.level];
-
-        cr.setSourceRGBA(...fill, it.future ? 0.40 : 1);
-        rounded(cr, x, y, w, h, g.cellRadius);
-        cr.fill();
-
-        paintTileBorder(cr, x, y, w, h, g.cellRadius, scale, border, accent, light, it.day, today, hover, selected, it.future);
-
-        const surface = it.future ? mixRgb(pal.ground, fill, 0.40) : fill;
-        const ink = contrastInk(surface);
+        const {bx: x, by: y, bw: w, bh: h, ink, invertedBw} = paintTileBackground(cr, g, it, shape, pal, tc, scale, accent, light, today, hover, selected);
         const activeColor = it.level > 0 || (view.darkerLevels && it.level === 0);
         const showDot = it.day === today && w >= 20 * scale && h >= 20 * scale;
         const valText = preferShort ? it.short : it.compact;
 
         if (it.muted) {
-            cr.selectFontFace('Noto Sans', 0, 0);
+            cr.selectFontFace(fontFace, 0, 0);
             const mutedSize = Math.min(uniformValSize * 0.88, 11.5 * scale);
             const mFitted = fitText(cr, [valText, it.short, '—'], availW, mutedSize, 5.5);
             if (mFitted) {
-                cr.setSourceRGBA(...(activeColor ? ink : mutedInk), it.future ? 0.34 : 0.46);
+                const alpha = theme.binaryOnly ? 1 : (it.future ? 0.34 : 0.46);
+                cr.setSourceRGBA(...(activeColor || theme.binaryOnly ? ink : mutedInk), alpha);
                 cr.moveTo(x + w / 2 - mFitted.metrics.xBearing - mFitted.metrics.width / 2,
                     y + h / 2 - mFitted.metrics.yBearing - mFitted.metrics.height / 2);
                 cr.showText(mFitted.text);
             }
         } else if (valText) {
-            cr.selectFontFace('Noto Sans', 0, 1);
+            cr.selectFontFace(fontFace, 0, 1);
             const vFitted = fitText(cr, [valText, it.short], availW, uniformValSize, 5.5);
             if (vFitted) {
-                cr.setSourceRGBA(...ink, 0.96);
+                cr.setSourceRGBA(...ink, theme.binaryOnly ? 1 : 0.96);
                 cr.moveTo(x + w / 2 - vFitted.metrics.xBearing - vFitted.metrics.width / 2,
                     y + h / 2 - vFitted.metrics.yBearing - vFitted.metrics.height / 2);
                 cr.showText(vFitted.text);
@@ -390,7 +840,8 @@ function paintMonth(cr, g, cells, view) {
         }
 
         if (showDot) {
-            cr.setSourceRGB(...(it.level >= 2 ? ink : accent));
+            cr.setSourceRGB(...(invertedBw ? tc.ground : (it.level >= 2 ? ink : accent)));
+            cr.newSubPath();
             cr.arc(x + w - 4.5 * scale, y + 4.5 * scale, Math.min(1.9 * scale, w * 0.07), 0, Math.PI * 2);
             cr.fill();
         }
@@ -399,8 +850,12 @@ function paintMonth(cr, g, cells, view) {
 
 function paintWeek(cr, g, cells, view) {
     const {scale, accent, light, cuts, cutsByYear, days, selected, hover, today} = view;
-    const pal = tilePalette(accent, light, view.darkerLevels);
-    const mutedInk = light ? [0.41, 0.47, 0.56] : [0.53, 0.58, 0.67];
+    const theme = resolveTheme(view);
+    const shape = theme.cellShape || 'rounded';
+    const fontFace = theme.cairoFont || 'Noto Sans';
+    const tc = themeColors(theme, light);
+    const pal = tilePalette(accent, light, view.darkerLevels, theme);
+    const mutedInk = tc.muted;
     const padX = Math.max(4 * scale, Math.min(10 * scale, g.cellWidth * 0.12));
     const padY = Math.max(5 * scale, Math.min(10 * scale, g.cellHeight * 0.14));
     const daySize = Math.max(7.5, Math.min(10.5, view.fontSize - 1.5)) * scale;
@@ -425,7 +880,7 @@ function paintWeek(cr, g, cells, view) {
     const cellPadX = compactMode ? Math.max(2.5 * scale, g.cellWidth * 0.07) : padX;
     const availW = Math.max(6, g.cellWidth - cellPadX * 2);
     let uniformValSize = Math.min(maxValSize, g.cellHeight * 0.28);
-    cr.selectFontFace('Noto Sans', 0, 1);
+    cr.selectFontFace(fontFace, 0, 1);
     for (const it of items) {
         if (it.muted) continue;
         const txt = compactMode ? it.compact : it.main;
@@ -436,18 +891,7 @@ function paintWeek(cr, g, cells, view) {
     }
 
     for (const it of items) {
-        const [x,y,w,h] = it.box;
-        const fill = it.level < 0 ? pal.emptyBg : pal.fills[it.level];
-        const border = it.level < 0 ? pal.emptyBorder : pal.borders[it.level];
-
-        cr.setSourceRGBA(...fill, it.future ? 0.42 : 1);
-        rounded(cr, x, y, w, h, g.cellRadius);
-        cr.fill();
-
-        paintTileBorder(cr, x, y, w, h, g.cellRadius, scale, border, accent, light, it.day, today, hover, selected, it.future);
-
-        const surface = it.future ? mixRgb(pal.ground, fill, 0.42) : fill;
-        const ink = contrastInk(surface);
+        const {bx: x, by: y, bw: w, bh: h, ink, invertedBw} = paintTileBackground(cr, g, it, shape, pal, tc, scale, accent, light, today, hover, selected);
         const activeColor = it.level > 0 || (view.darkerLevels && it.level === 0);
 
         const num = String(Number(it.day.slice(-2)));
@@ -456,10 +900,12 @@ function paintWeek(cr, g, cells, view) {
         const showDot = it.day === today && w >= 28 * scale;
         const hdrRightReserve = showDot ? (compactMode ? 7.5 : 9) * scale : 0;
         const hdrAvail = Math.max(4, availW - hdrRightReserve);
-        cr.selectFontFace('Noto Sans', 0, it.day === today ? 1 : 0);
+        cr.selectFontFace(fontFace, 0, it.day === today ? 1 : 0);
         const hdrFitted = fitText(cr, [fullHdr, shortHdr, num], hdrAvail, daySize, 5.5);
         if (hdrFitted) {
-            if (it.day === today) {
+            if (theme.binaryOnly) {
+                cr.setSourceRGB(...ink);
+            } else if (it.day === today) {
                 cr.setSourceRGB(...(it.level >= 2 ? ink : accent));
             } else if (activeColor) {
                 cr.setSourceRGBA(...ink, 0.72);
@@ -473,7 +919,8 @@ function paintWeek(cr, g, cells, view) {
             cr.showText(hdrFitted.text);
         }
         if (showDot) {
-            cr.setSourceRGB(...(it.level >= 2 ? ink : accent));
+            cr.setSourceRGB(...(invertedBw ? tc.ground : (it.level >= 2 ? ink : accent)));
+            cr.newSubPath();
             cr.arc(x + w - cellPadX - 1.8 * scale, y + padY + daySize * 0.42, 2.2 * scale, 0, Math.PI * 2);
             cr.fill();
         }
@@ -481,11 +928,12 @@ function paintWeek(cr, g, cells, view) {
         const showUnit = Boolean(it.unit) && !compactMode && h >= 56 * scale && w >= 54 * scale;
         const valText = compactMode ? it.compact : it.main;
         if (it.muted) {
-            cr.selectFontFace('Noto Sans', 0, 0);
+            cr.selectFontFace(fontFace, 0, 0);
             const mutedSize = Math.min(uniformValSize * 0.82, 14 * scale);
             const mFitted = fitText(cr, [valText, '—'], availW, mutedSize, 6);
             if (mFitted) {
-                cr.setSourceRGBA(...(activeColor ? ink : mutedInk), it.future ? 0.34 : 0.48);
+                const alpha = theme.binaryOnly ? 1 : (it.future ? 0.34 : 0.48);
+                cr.setSourceRGBA(...(activeColor || theme.binaryOnly ? ink : mutedInk), alpha);
                 const vy = y + (showUnit ? h * 0.65 : h * 0.70);
                 const vx = compactMode
                     ? x + w / 2 - mFitted.metrics.xBearing - mFitted.metrics.width / 2
@@ -494,7 +942,7 @@ function paintWeek(cr, g, cells, view) {
                 cr.showText(mFitted.text);
             }
         } else if (valText) {
-            cr.selectFontFace('Noto Sans', 0, 1);
+            cr.selectFontFace(fontFace, 0, 1);
             const vFitted = fitText(cr, [valText, it.compact], availW, uniformValSize, 6);
             if (vFitted) {
                 cr.setSourceRGB(...ink);
@@ -506,10 +954,10 @@ function paintWeek(cr, g, cells, view) {
                 cr.showText(vFitted.text);
             }
             if (showUnit) {
-                cr.selectFontFace('Noto Sans', 0, 0);
+                cr.selectFontFace(fontFace, 0, 0);
                 const uFitted = fitText(cr, [it.unit, it.unit.split(' ').pop()], availW, unitSize, 6);
                 if (uFitted) {
-                    cr.setSourceRGBA(...ink, 0.70);
+                    cr.setSourceRGBA(...ink, theme.binaryOnly ? 1 : 0.70);
                     cr.moveTo(x + cellPadX, y + h - padY * 0.85);
                     cr.showText(uFitted.text);
                 }
@@ -525,4 +973,4 @@ function paint(cr, g, cells, view) {
 }
 
 module.exports = {geometry, rangeGeometry, preferredWidth, calendarCells, iso, bounds, dayBounds, hit, paint, intensity,
-    axisLabels, computerTimePalette, tilePalette, contrastInk, rangeFor, rangeDates, moveDate, rangeTitle, dateRange};
+    axisLabels, computerTimePalette, tilePalette, contrastInk, resolveTheme, rangeFor, rangeDates, moveDate, rangeTitle, dateRange};

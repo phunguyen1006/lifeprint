@@ -168,7 +168,8 @@ class Install:
                                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
                     shutil.copy2(ROOT / "scripts/lifeprintctl", fresh / "lifeprintctl", follow_symlinks=False)
                 elif dest == self.desk:
-                    shutil.copytree(ROOT / "desklet" / UUID, fresh, symlinks=True)
+                    shutil.copytree(ROOT / "desklet" / UUID, fresh, symlinks=True,
+                                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
                 else:
                     unit = (ROOT / "systemd" / UNIT).read_text()
                     unit = "# " + MARK + "\n" + unit
@@ -398,9 +399,12 @@ class Install:
         metadata = json.loads((self.desk / "metadata.json").read_text())
         if metadata.get("uuid") != UUID or not self.unit.is_file() or not self.data.joinpath("lifeprint.sqlite3").is_file():
             raise RuntimeError("An installation component is missing.")
-        for name in ("desklet.js","calendar.js","heatmap.js","demo.js","summary.js","settings-schema.json","stylesheet.css","stats-symbolic.svg"):
+        for name in ("desklet.js","themes.js","theme_gallery.py","calendar.js","heatmap.js","demo.js","summary.js","settings-schema.json","stylesheet.css","stats-symbolic.svg"):
             if not self.desk.joinpath(name).is_file():
                 raise RuntimeError("The desklet is missing " + name)
+        previews_dir = self.desk / "previews"
+        if not previews_dir.is_dir() or len(list(previews_dir.glob("*.png"))) < 12:
+            raise RuntimeError("The desklet is missing theme preview images in previews/")
         for path in (self.app, self.cli, self.desk, self.desk / "desklet.js", self.unit, self.data,
                      self.data / "lifeprint.sqlite3", self.conf / "lifeprint/config.json", self.cache / "lifeprint"):
             if path.lstat().st_mode & 0o077:

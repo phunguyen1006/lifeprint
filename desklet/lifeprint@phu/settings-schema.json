@@ -99,16 +99,24 @@
       "type": "page",
       "title": "Appearance",
       "sections": [
+        "themes",
         "surface",
         "colors",
         "levels"
+      ]
+    },
+    "themes": {
+      "type": "section",
+      "title": "Visual Themes",
+      "keys": [
+        "theme",
+        "theme-gallery"
       ]
     },
     "surface": {
       "type": "section",
       "title": "Card and sizing",
       "keys": [
-        "theme",
         "opacity",
         "scale",
         "cell-size",
@@ -557,10 +565,25 @@
     "description": "Theme",
     "default": "dark",
     "options": {
-      "Dark": "dark",
-      "Light": "light",
-      "Monochrome": "mono"
+      "Midnight Slate": "dark",
+      "Daylight Clean": "light",
+      "Soft Monochrome": "mono",
+      "Pure B&W (Light)": "bw_minimal",
+      "Pure B&W (Dark)": "bw_noir",
+      "Toon Pop": "cartoon",
+      "Ink Sketch": "sketch",
+      "Cyber Chamfer": "angular",
+      "Brutalist Grid": "brutalist",
+      "Retro Pixel": "retro_arcade",
+      "Riso Print": "riso",
+      "Clay Pastel": "clay"
     }
+  },
+  "theme-gallery": {
+    "type": "custom",
+    "file": "theme_gallery.py",
+    "widget": "ThemeGalleryWidget",
+    "description": "Theme gallery"
   },
   "opacity": {
     "type": "spinbutton",

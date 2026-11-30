@@ -27,8 +27,70 @@ def hex_to_rgb(value, fallback=(0.51, 0.73, 0.62)):
         return fallback
 
 
+VALID_THEMES = (
+    "dark",
+    "light",
+    "mono",
+    "bw_minimal",
+    "bw_noir",
+    "cartoon",
+    "sketch",
+    "angular",
+    "brutalist",
+    "retro_arcade",
+    "riso",
+    "clay",
+)
+
+LIGHT_THEMES = frozenset({
+    "light",
+    "bw_minimal",
+    "cartoon",
+    "sketch",
+    "brutalist",
+    "riso",
+    "clay",
+})
+
+
+def is_light_theme(theme_name="dark"):
+    return str(theme_name or "dark") in LIGHT_THEMES
+
+
+_THEME_CUSTOM = {
+    "bw_minimal": ((1.0, 1.0, 1.0), (1.0, 1.0, 1.0), (0.039, 0.039, 0.039), (0.039, 0.039, 0.039), (0.039, 0.039, 0.039)),
+    "bw_noir": ((0.039, 0.039, 0.039), (0.039, 0.039, 0.039), (0.980, 0.980, 0.980), (0.980, 0.980, 0.980), (0.980, 0.980, 0.980)),
+    "cartoon": ((1.0, 0.988, 0.941), (1.0, 0.965, 0.839), (0.102, 0.086, 0.208), (0.102, 0.086, 0.208), (1.0, 0.353, 0.373)),
+    "sketch": ((0.969, 0.945, 0.890), (0.937, 0.902, 0.824), (0.169, 0.149, 0.137), (0.137, 0.125, 0.118), (0.784, 0.353, 0.196)),
+    "angular": ((0.039, 0.055, 0.082), (0.067, 0.094, 0.141), (0.149, 0.263, 0.369), (0.886, 0.945, 1.0), (0.133, 0.827, 0.933)),
+    "brutalist": ((0.957, 0.945, 0.918), (1.0, 1.0, 1.0), (0.067, 0.067, 0.067), (0.067, 0.067, 0.067), (0.145, 0.388, 0.922)),
+    "retro_arcade": ((0.031, 0.039, 0.086), (0.067, 0.082, 0.180), (0.224, 0.267, 0.502), (0.949, 0.961, 1.0), (0.290, 0.871, 0.502)),
+    "riso": ((0.980, 0.961, 0.910), (0.953, 0.922, 0.855), (0.114, 0.208, 0.569), (0.114, 0.208, 0.569), (0.910, 0.247, 0.498)),
+    "clay": ((0.933, 0.949, 0.976), (0.973, 0.980, 0.992), (0.816, 0.855, 0.925), (0.145, 0.192, 0.298), (0.424, 0.478, 0.949)),
+}
+
+
 def theme_palette(theme_name="dark"):
-    light = theme_name == "light"
+    name = str(theme_name or "dark")
+    light = is_light_theme(name)
+    if name in _THEME_CUSTOM:
+        bg, card, bdr, ink, accent = _THEME_CUSTOM[name]
+        muted = ink if name in ("bw_minimal", "bw_noir") else tuple(ink[i] * 0.6 + bg[i] * 0.4 for i in range(3))
+        return {
+            "light": light,
+            "mono": name in ("mono", "bw_minimal", "bw_noir"),
+            "bg": bg,
+            "card": card,
+            "card_hover": tuple(card[i] * 0.95 + bg[i] * 0.05 for i in range(3)),
+            "border": (*bdr, 1.0),
+            "track": (*bdr, 0.45),
+            "grid": (*bdr, 0.45),
+            "ink": ink,
+            "muted": muted,
+            "ghost": (*muted, 0.45),
+            "base_cell": card,
+            "accent": accent,
+        }
     if light:
         return {
             "light": True,

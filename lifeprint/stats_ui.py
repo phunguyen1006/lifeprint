@@ -46,6 +46,7 @@ from .analytics import (  # noqa: E402
     inspect_day,
     read_desklet_prefs,
 )
+from .charts import theme_palette  # noqa: E402
 from .config import read_config  # noqa: E402
 from .database import connect, valid_day  # noqa: E402
 from .inputs import decode_json  # noqa: E402
@@ -390,8 +391,11 @@ class StatsWindow:
                 settings.set_property(prop, val)
 
         self.webview = WebKit2.WebView.new_with_settings(settings)
-        light = (self.data.get("preferences") or {}).get("theme") == "light"
-        bg_rgba = Gdk.RGBA(1.0, 1.0, 1.0, 1.0) if light else Gdk.RGBA(0.039, 0.039, 0.039, 1.0)
+        prefs = (self.data.get("preferences") or {})
+        raw_theme = prefs.get("raw_theme") or prefs.get("theme") or "dark"
+        pal = theme_palette(raw_theme)
+        r, g, b = pal["bg"]
+        bg_rgba = Gdk.RGBA(r, g, b, 1.0)
         self.webview.set_background_color(bg_rgba)
         self.webview.connect("decide-policy", self._on_decide_policy)
 

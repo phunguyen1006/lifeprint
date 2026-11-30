@@ -47,9 +47,11 @@
     return res.json();
   }
 
-  function applyTheme(themeName) {
+  function applyTheme(themeName, rawTheme) {
     const resolved = appState.themeOverride || (themeName === 'light' ? 'light' : 'dark');
+    const styleName = appState.themeOverride ? appState.themeOverride : (rawTheme || resolved);
     document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.setAttribute('data-style', styleName);
     const themeBtn = document.getElementById('btn-theme-toggle');
     if (themeBtn) {
       themeBtn.innerHTML = global.LP_ICONS.icon(resolved === 'dark' ? 'sun' : 'moon', 14);
@@ -277,7 +279,8 @@
     }
     appState.payload = payload;
 
-    applyTheme((payload.preferences || {}).theme || 'dark');
+    const prefs = payload.preferences || {};
+    applyTheme(prefs.theme || 'dark', prefs.raw_theme || prefs.theme || 'dark');
     updateHeaderState(payload);
     renderGlobalSourceChips(payload);
 

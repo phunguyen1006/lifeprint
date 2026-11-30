@@ -66,7 +66,9 @@ class Heatmap {
         mark.translation_y = Math.round(y);
         mark.set_size(Math.max(1,Math.round(w)),Math.max(1,Math.round(h)));
         if (typeof mark.set_style === 'function' && this.grid?.cellRadius !== undefined) {
-            mark.set_style('border-radius:' + Math.max(0, Math.round(this.grid.cellRadius)) + 'px;');
+            const sharp = ['bw_pattern', 'brutalist', 'pixel', 'chamfer'].includes(this.cellShape);
+            const r = sharp ? 0 : Math.max(0, Math.round(this.grid.cellRadius));
+            mark.set_style('border-radius:' + r + 'px;');
         }
     }
 
@@ -78,6 +80,9 @@ class Heatmap {
     }
 
     update(view) {
+        const nextShape = view.theme?.cellShape || 'rounded';
+        const shapeChanged = nextShape !== this.cellShape;
+        this.cellShape = nextShape;
         const maxH = Math.max(0, Math.floor(view.maxHeight || 0));
         const stretch = Boolean(view.stretch);
         const range = view.range;
@@ -89,8 +94,12 @@ class Heatmap {
             this.actor.set_size(view.width, this.grid.height);
             this._place(this.hoverMark,this.hover);
             this._place(this.pinMark,this.selected);
+        } else if (shapeChanged) {
+            this._place(this.hoverMark,this.hover);
+            this._place(this.pinMark,this.selected);
         }
-        const key = JSON.stringify([layout,view.light,view.accent,view.darkerLevels,view.cuts,view.cutsByYear,view.days,
+        const themeId = view.theme?.id || (view.light ? 'light' : 'dark');
+        const key = JSON.stringify([layout,themeId,view.light,view.accent,view.darkerLevels,view.cuts,view.cutsByYear,view.days,
             view.values,view.today,view.radius,view.fontSize]);
         if (key !== this.key) {
             this.key = key;

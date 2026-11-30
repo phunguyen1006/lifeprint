@@ -5,7 +5,7 @@ Click the gear button on the desklet (or run `./scripts/configure.sh`) to open S
 | Page | Controls |
 | --- | --- |
 | Display | Grid layout and screen sizing (`Columns`, `Rows`, `Keep desklet within screen bounds`, `Width`, `Height`, `Fit to screen`, `Reset automatic size`), custom **Heatmap order** (`↑` / `↓` reorderable list and reset button), enable/pause Lifeprint, show/hide individual sources and totals, display year, demo mode, tooltips, click behavior |
-| Appearance | Dark, Light, or Monochrome theme, per-source colors, opacity, desklet scale, font size, cell size, spacing, corner radius, section gap |
+| Appearance | Visual theme selector + interactive `@2x` **Theme gallery** with category filters across 12 themes (`Midnight Slate`, `Daylight Clean`, `Soft Monochrome`, `Pure B&W (Light)`, `Pure B&W (Dark)`, `Toon Pop`, `Ink Sketch`, `Cyber Chamfer`, `Brutalist Grid`, `Retro Pixel`, `Riso Print`, `Clay Pastel`), per-source colors, opacity, desklet scale, font size, cell size, spacing, corner radius, section gap |
 | Sources | Chess provider and usernames, AnkiConnect port/decks/rollover, Obsidian Journal vault, Readest path, Super Productivity backup path, ActivityWatch database, GitHub username, Local Git repos/email, time zone, CSV/JSON import |
 | Sync | Automatic sync toggle, per-source sync intervals, maximum retry delay, manual sync, diagnostics |
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 · 2026-11-30
+
+- **12-Theme Visual System (`desklet/lifeprint@phu/themes.js`, `calendar.js`, `desklet.js`, `stylesheet.css`)**:
+  - Added 9 distinct visual themes alongside **Midnight Slate** (`dark`), **Daylight Clean** (`light`), and **Soft Monochrome** (`mono`): **Pure B&W (Light)** (`bw_minimal`, strictly 2-color `#FFFFFF`/`#0A0A0A` with geometric dot/frame/diagonal/cutout density patterns), **Pure B&W (Dark)** (`bw_noir`, strictly 2-color inverted `#0A0A0A`/`#FAFAFA`), **Toon Pop** (`cartoon`, comic outlines, glossy specular pills, hard drop shadows), **Ink Sketch** (`sketch`, notebook vellum, deterministic pen-wobble outlines, diagonal fountain-pen cross-hatching), **Cyber Chamfer** (`angular`, sharp dark HUD with 45° beveled octagons and `[ ]` brackets), **Brutalist Grid** (`brutalist`, raw concrete slabs with `0px` edges and hard black shadows), **Retro Pixel** (`retro_arcade`, 8-bit CRT midnight with beveled arcade cartridges), **Riso Print** (`riso`, risograph paper with federal blue off-register plates and halftone stippling), and **Clay Pastel** (`clay`, soft tactile 3D tiles).
+  - Applied every theme cohesively across **Year**, **Month**, and **Week** Cairo heatmaps, desklet frame, toolbar, Overview summary card, tooltips, pinned day popovers, source dots, and Statistics dashboard (`tokens.css`, `app.js`, `stats_ui.py`, `analytics.py`, `charts.py`).
+- **Illustrated Theme Gallery in Settings (`desklet/lifeprint@phu/theme_gallery.py`, `previews/*.png`, `scripts/generate-theme-previews.py`, `settings-schema.json`)**:
+  - Added a dedicated **Visual Themes** section at the top of **Settings → Appearance** featuring `@2x` pre-rendered illustrated preview cards showing each theme's toolbar, mini Year heatmap, Month/Week number tiles, and color swatches, with category filtering (`All`, `Minimalist`, `Expressive`, `Geometric`, `Craft`, `Classic`) and two-way live synchronization with the `Theme` selector.
+- **Verification**:
+  - Expanded native CJS verification (`tests/native.js`, 16 groups) and Python test coverage (`tests/test_theme_gallery.py`, `tests/test_analytics.py`, `tests/test_release.py`) to validate all 12 themes across Year/Month/Week rendering, schema/gallery parity, preview PNG integrity, and release packaging.
+
 ## 1.4.0 · 2026-11-30
 
 - **Security & Privacy Hardening**:

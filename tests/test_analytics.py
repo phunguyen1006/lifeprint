@@ -26,6 +26,8 @@ try:
         paint_radar_chart,
         paint_sync_icon,
         paint_weekday_chart,
+        VALID_THEMES,
+        is_light_theme,
         theme_palette,
     )
     HAS_CAIRO_GTK = True
@@ -269,6 +271,20 @@ class AnalyticsTests(unittest.TestCase):
                 paint_sync_icon(cr, 20, 20, 135.0, pal["ink"])
                 surf.flush()
                 self.assertTrue(any(surf.get_data()))
+
+        for theme in VALID_THEMES:
+            pal = theme_palette(theme)
+            self.assertEqual(pal["light"], is_light_theme(theme))
+            self.assertEqual(len(pal["bg"]), 3)
+            self.assertEqual(len(pal["accent"]), 3)
+
+        spices = self.paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
+        spices.parent.mkdir(parents=True, exist_ok=True)
+        for tid in VALID_THEMES:
+            spices.write_text(json.dumps({"theme": {"value": tid}}), encoding="utf-8")
+            dash = compute_dashboard_analytics(self.db, self.paths, self.cfg, year=2026, demo=True, moment=moment)
+            self.assertEqual(dash["preferences"]["raw_theme"], tid)
+            self.assertEqual(dash["preferences"]["theme"], "light" if is_light_theme(tid) else "dark")
 
     def test_stats_window_year_floor_controls(self):
         win = StatsWindow(None, self.paths, year=2020, demo=True)

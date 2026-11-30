@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from .analytics_engine.sources import load_effective_events
+from .charts import VALID_THEMES, is_light_theme
 from .config import CORE, SOURCES, get_zone, now
 from .database import anki_days, effective, iso_time, productivity_days
 from .inputs import decode_json, read_input
@@ -126,7 +127,7 @@ def read_desklet_prefs(paths, *, default_demo=False):
         return entry["value"] if isinstance(entry, dict) and "value" in entry else default
 
     theme = val("theme", "dark")
-    if theme in ("dark", "light", "mono"):
+    if theme in VALID_THEMES:
         prefs["theme"] = theme
     if "demo" in raw:
         prefs["demo"] = val("demo", None) is not False
@@ -1262,7 +1263,7 @@ def compute_dashboard_analytics(
 
     payload = cached_call(cache_key, _compute)
     return {**payload, "preferences": {
-        "theme": "light" if prefs["theme"] == "light" else "dark",
+        "theme": "light" if is_light_theme(prefs["theme"]) else "dark",
         "raw_theme": prefs["theme"],
         "demo": prefs["demo"],
         "display_year": prefs["display-year"],
