@@ -3,21 +3,27 @@
 
 from pathlib import Path
 
-import gi
-
-gi.require_version("Gdk", "3.0")
-gi.require_version("GdkPixbuf", "2.0")
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GdkPixbuf, Gtk, Pango  # noqa: E402
-
 try:
-    from JsonSettingsWidgets import SettingsWidget  # type: ignore
-except ImportError:  # pragma: no cover - standalone / unit test fallback
-    class SettingsWidget(Gtk.Box):
-        """Fallback SettingsWidget when running outside Cinnamon xlet-settings."""
+    import gi
 
-        def __init__(self):
-            super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, GdkPixbuf, Gtk, Pango  # noqa: E402
+except (ImportError, ValueError):  # pragma: no cover - pure stdlib CI fallback
+    Gdk = GdkPixbuf = Gtk = Pango = None
+
+if Gtk is not None:
+    try:
+        from JsonSettingsWidgets import SettingsWidget  # type: ignore
+    except ImportError:  # pragma: no cover - standalone / unit test fallback
+        class SettingsWidget(Gtk.Box):
+            """Fallback SettingsWidget when running outside Cinnamon xlet-settings."""
+
+            def __init__(self):
+                super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+else:  # pragma: no cover - pure stdlib CI fallback
+    SettingsWidget = object
 
 
 DESKLET_DIR = Path(__file__).resolve().parent
@@ -113,186 +119,187 @@ def resolve_preview_path(theme_id: str) -> Path | None:
     return resolved
 
 
-class _HiDpiPreview(Gtk.DrawingArea):
-    """Draw a @2x theme preview PNG crisply inside 220x124 logical pixels."""
+if Gtk is not None:
+    class _HiDpiPreview(Gtk.DrawingArea):
+        """Draw a @2x theme preview PNG crisply inside 220x124 logical pixels."""
 
-    def __init__(self, theme_id: str):
-        super().__init__()
-        self.set_size_request(220, 124)
-        self.set_hexpand(False)
-        self.set_vexpand(False)
-        self._pixbuf = None
-        path = resolve_preview_path(theme_id)
-        if path is not None:
-            try:
-                self._pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
-            except Exception:
-                self._pixbuf = None
-        self.connect("draw", self._on_draw)
+        def __init__(self, theme_id: str):
+            super().__init__()
+            self.set_size_request(220, 124)
+            self.set_hexpand(False)
+            self.set_vexpand(False)
+            self._pixbuf = None
+            path = resolve_preview_path(theme_id)
+            if path is not None:
+                try:
+                    self._pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
+                except Exception:
+                    self._pixbuf = None
+            self.connect("draw", self._on_draw)
 
-    def _on_draw(self, widget, cr):
-        alloc = widget.get_allocation()
-        w = max(1, alloc.width)
-        h = max(1, alloc.height)
-        if self._pixbuf is None:
+        def _on_draw(self, widget, cr):
+            alloc = widget.get_allocation()
+            w = max(1, alloc.width)
+            h = max(1, alloc.height)
+            if self._pixbuf is None:
+                return False
+            pw = max(1, self._pixbuf.get_width())
+            ph = max(1, self._pixbuf.get_height())
+            scale = min(w / pw, h / ph)
+            dx = (w - pw * scale) / 2.0
+            dy = (h - ph * scale) / 2.0
+            cr.save()
+            cr.translate(dx, dy)
+            cr.scale(scale, scale)
+            Gdk.cairo_set_source_pixbuf(cr, self._pixbuf, 0.0, 0.0)
+            cr.paint()
+            cr.restore()
             return False
-        pw = max(1, self._pixbuf.get_width())
-        ph = max(1, self._pixbuf.get_height())
-        scale = min(w / pw, h / ph)
-        dx = (w - pw * scale) / 2.0
-        dy = (h - ph * scale) / 2.0
-        cr.save()
-        cr.translate(dx, dy)
-        cr.scale(scale, scale)
-        Gdk.cairo_set_source_pixbuf(cr, self._pixbuf, 0.0, 0.0)
-        cr.paint()
-        cr.restore()
-        return False
 
 
-class ThemeGalleryWidget(SettingsWidget):
-    """Custom Cinnamon Settings widget displaying illustrated cards for all 12 themes."""
+    class ThemeGalleryWidget(SettingsWidget):
+        """Custom Cinnamon Settings widget displaying illustrated cards for all 12 themes."""
 
-    def __init__(self, info, key, settings):
-        SettingsWidget.__init__(self)
-        _ensure_css()
-        self.info = info
-        self.key = key
-        self.settings = settings
-        self._selected = self._read_selected_theme()
-        self._active_category = "All"
-        self._cards = {}
-        self._filter_buttons = {}
+        def __init__(self, info, key, settings):
+            SettingsWidget.__init__(self)
+            _ensure_css()
+            self.info = info
+            self.key = key
+            self.settings = settings
+            self._selected = self._read_selected_theme()
+            self._active_category = "All"
+            self._cards = {}
+            self._filter_buttons = {}
 
-        self.set_orientation(Gtk.Orientation.VERTICAL)
-        self.set_spacing(10)
-        self.set_hexpand(True)
+            self.set_orientation(Gtk.Orientation.VERTICAL)
+            self.set_spacing(10)
+            self.set_hexpand(True)
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        header.set_hexpand(True)
-        title = Gtk.Label(label="Illustrated Theme Previews")
-        title.set_halign(Gtk.Align.START)
-        title.set_xalign(0.0)
-        header.pack_start(title, True, True, 0)
+            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            header.set_hexpand(True)
+            title = Gtk.Label(label="Illustrated Theme Previews")
+            title.set_halign(Gtk.Align.START)
+            title.set_xalign(0.0)
+            header.pack_start(title, True, True, 0)
 
-        filters = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        filters.get_style_context().add_class("lp-gallery-toolbar")
-        for category in CATEGORY_FILTERS:
-            btn = Gtk.ToggleButton(label=category)
-            btn.get_style_context().add_class("lp-gallery-filter")
-            btn.set_active(category == "All")
-            btn.connect("toggled", self._on_filter_toggled, category)
-            filters.pack_start(btn, False, False, 0)
-            self._filter_buttons[category] = btn
-        header.pack_end(filters, False, False, 0)
-        self.pack_start(header, False, False, 0)
+            filters = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            filters.get_style_context().add_class("lp-gallery-toolbar")
+            for category in CATEGORY_FILTERS:
+                btn = Gtk.ToggleButton(label=category)
+                btn.get_style_context().add_class("lp-gallery-filter")
+                btn.set_active(category == "All")
+                btn.connect("toggled", self._on_filter_toggled, category)
+                filters.pack_start(btn, False, False, 0)
+                self._filter_buttons[category] = btn
+            header.pack_end(filters, False, False, 0)
+            self.pack_start(header, False, False, 0)
 
-        self.flow = Gtk.FlowBox()
-        self.flow.set_valign(Gtk.Align.START)
-        self.flow.set_min_children_per_line(2)
-        self.flow.set_max_children_per_line(3)
-        self.flow.set_row_spacing(10)
-        self.flow.set_column_spacing(10)
-        self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        self.flow.set_homogeneous(True)
-        self.flow.set_filter_func(self._filter_card)
+            self.flow = Gtk.FlowBox()
+            self.flow.set_valign(Gtk.Align.START)
+            self.flow.set_min_children_per_line(2)
+            self.flow.set_max_children_per_line(3)
+            self.flow.set_row_spacing(10)
+            self.flow.set_column_spacing(10)
+            self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
+            self.flow.set_homogeneous(True)
+            self.flow.set_filter_func(self._filter_card)
 
-        for tid, name, tagline, category in GALLERY_THEMES:
-            btn = Gtk.Button()
-            btn.set_relief(Gtk.ReliefStyle.NONE)
-            btn.set_can_focus(True)
-            btn.set_tooltip_text(f"{name} — {tagline}")
-            btn.get_style_context().add_class("lp-gallery-card")
-            btn.connect("clicked", self._on_card_clicked, tid)
+            for tid, name, tagline, category in GALLERY_THEMES:
+                btn = Gtk.Button()
+                btn.set_relief(Gtk.ReliefStyle.NONE)
+                btn.set_can_focus(True)
+                btn.set_tooltip_text(f"{name} — {tagline}")
+                btn.get_style_context().add_class("lp-gallery-card")
+                btn.connect("clicked", self._on_card_clicked, tid)
 
-            card_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            card_box.pack_start(_HiDpiPreview(tid), False, False, 0)
+                card_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                card_box.pack_start(_HiDpiPreview(tid), False, False, 0)
 
-            meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            name_lbl = Gtk.Label(label=name)
-            name_lbl.set_halign(Gtk.Align.START)
-            name_lbl.set_xalign(0.0)
-            name_lbl.get_style_context().add_class("lp-gallery-name")
-            meta_row.pack_start(name_lbl, True, True, 0)
+                meta_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                name_lbl = Gtk.Label(label=name)
+                name_lbl.set_halign(Gtk.Align.START)
+                name_lbl.set_xalign(0.0)
+                name_lbl.get_style_context().add_class("lp-gallery-name")
+                meta_row.pack_start(name_lbl, True, True, 0)
 
-            badge_lbl = Gtk.Label(label=category)
-            badge_lbl.set_halign(Gtk.Align.END)
-            badge_lbl.get_style_context().add_class("lp-gallery-badge")
-            meta_row.pack_end(badge_lbl, False, False, 0)
-            card_box.pack_start(meta_row, False, False, 0)
+                badge_lbl = Gtk.Label(label=category)
+                badge_lbl.set_halign(Gtk.Align.END)
+                badge_lbl.get_style_context().add_class("lp-gallery-badge")
+                meta_row.pack_end(badge_lbl, False, False, 0)
+                card_box.pack_start(meta_row, False, False, 0)
 
-            sub_lbl = Gtk.Label(label=tagline)
-            sub_lbl.set_halign(Gtk.Align.START)
-            sub_lbl.set_xalign(0.0)
-            sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            sub_lbl.get_style_context().add_class("lp-gallery-tagline")
-            card_box.pack_start(sub_lbl, False, False, 0)
+                sub_lbl = Gtk.Label(label=tagline)
+                sub_lbl.set_halign(Gtk.Align.START)
+                sub_lbl.set_xalign(0.0)
+                sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+                sub_lbl.get_style_context().add_class("lp-gallery-tagline")
+                card_box.pack_start(sub_lbl, False, False, 0)
 
-            btn.add(card_box)
-            self.flow.add(btn)
-            flow_child = btn.get_parent()
-            self._cards[tid] = {
-                "button": btn,
-                "badge": badge_lbl,
-                "category": category,
-                "flow_child": flow_child,
-            }
+                btn.add(card_box)
+                self.flow.add(btn)
+                flow_child = btn.get_parent()
+                self._cards[tid] = {
+                    "button": btn,
+                    "badge": badge_lbl,
+                    "category": category,
+                    "flow_child": flow_child,
+                }
 
-        self.pack_start(self.flow, True, True, 0)
-        self._sync_selection_ui()
-        if hasattr(self.settings, "listen"):
-            self.settings.listen("theme", self._on_setting_changed)
-        self.show_all()
-
-    def _read_selected_theme(self) -> str:
-        try:
-            val = self.settings.get_value("theme")
-            if isinstance(val, str) and any(tid == val for tid, *_ in GALLERY_THEMES):
-                return val
-        except Exception:
-            pass
-        return "dark"
-
-    def _on_setting_changed(self, _key, value):
-        if isinstance(value, str) and value in self._cards:
-            self._selected = value
+            self.pack_start(self.flow, True, True, 0)
             self._sync_selection_ui()
+            if hasattr(self.settings, "listen"):
+                self.settings.listen("theme", self._on_setting_changed)
+            self.show_all()
 
-    def _on_card_clicked(self, _button, theme_id: str):
-        self._selected = theme_id
-        self._sync_selection_ui()
-        if hasattr(self.settings, "set_value"):
-            self.settings.set_value("theme", theme_id)
+        def _read_selected_theme(self) -> str:
+            try:
+                val = self.settings.get_value("theme")
+                if isinstance(val, str) and any(tid == val for tid, *_ in GALLERY_THEMES):
+                    return val
+            except Exception:
+                pass
+            return "dark"
 
-    def _on_filter_toggled(self, button, category: str):
-        if not button.get_active():
-            if self._active_category == category:
-                button.set_active(True)
-            return
-        self._active_category = category
-        for cat, other in self._filter_buttons.items():
-            if cat != category and other.get_active():
-                other.set_active(False)
-        self.flow.invalidate_filter()
+        def _on_setting_changed(self, _key, value):
+            if isinstance(value, str) and value in self._cards:
+                self._selected = value
+                self._sync_selection_ui()
 
-    def _filter_card(self, flow_child):
-        if self._active_category == "All":
+        def _on_card_clicked(self, _button, theme_id: str):
+            self._selected = theme_id
+            self._sync_selection_ui()
+            if hasattr(self.settings, "set_value"):
+                self.settings.set_value("theme", theme_id)
+
+        def _on_filter_toggled(self, button, category: str):
+            if not button.get_active():
+                if self._active_category == category:
+                    button.set_active(True)
+                return
+            self._active_category = category
+            for cat, other in self._filter_buttons.items():
+                if cat != category and other.get_active():
+                    other.set_active(False)
+            self.flow.invalidate_filter()
+
+        def _filter_card(self, flow_child):
+            if self._active_category == "All":
+                return True
+            for info in self._cards.values():
+                if info["flow_child"] is flow_child:
+                    return info["category"] == self._active_category
             return True
-        for info in self._cards.values():
-            if info["flow_child"] is flow_child:
-                return info["category"] == self._active_category
-        return True
 
-    def _sync_selection_ui(self):
-        for tid, info in self._cards.items():
-            active = tid == self._selected
-            btn_ctx = info["button"].get_style_context()
-            badge_ctx = info["badge"].get_style_context()
-            if active:
-                btn_ctx.add_class("lp-gallery-card-active")
-                badge_ctx.add_class("lp-gallery-badge-active")
-                info["badge"].set_text("Active")
-            else:
-                btn_ctx.remove_class("lp-gallery-card-active")
-                badge_ctx.remove_class("lp-gallery-badge-active")
-                info["badge"].set_text(info["category"])
+        def _sync_selection_ui(self):
+            for tid, info in self._cards.items():
+                active = tid == self._selected
+                btn_ctx = info["button"].get_style_context()
+                badge_ctx = info["badge"].get_style_context()
+                if active:
+                    btn_ctx.add_class("lp-gallery-card-active")
+                    badge_ctx.add_class("lp-gallery-badge-active")
+                    info["badge"].set_text("Active")
+                else:
+                    btn_ctx.remove_class("lp-gallery-card-active")
+                    badge_ctx.remove_class("lp-gallery-badge-active")
+                    info["badge"].set_text(info["category"])

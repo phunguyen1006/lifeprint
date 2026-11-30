@@ -9,6 +9,8 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo  # noqa: E402
 
+from .config import LIGHT_THEMES, THEME_CUSTOM_PALETTES, VALID_THEMES, is_light_theme  # noqa: E402
+
 MONTH_SHORT = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 WEEKDAY_SHORT = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -27,54 +29,11 @@ def hex_to_rgb(value, fallback=(0.51, 0.73, 0.62)):
         return fallback
 
 
-VALID_THEMES = (
-    "dark",
-    "light",
-    "mono",
-    "bw_minimal",
-    "bw_noir",
-    "cartoon",
-    "sketch",
-    "angular",
-    "brutalist",
-    "retro_arcade",
-    "riso",
-    "clay",
-)
-
-LIGHT_THEMES = frozenset({
-    "light",
-    "bw_minimal",
-    "cartoon",
-    "sketch",
-    "brutalist",
-    "riso",
-    "clay",
-})
-
-
-def is_light_theme(theme_name="dark"):
-    return str(theme_name or "dark") in LIGHT_THEMES
-
-
-_THEME_CUSTOM = {
-    "bw_minimal": ((1.0, 1.0, 1.0), (1.0, 1.0, 1.0), (0.039, 0.039, 0.039), (0.039, 0.039, 0.039), (0.039, 0.039, 0.039)),
-    "bw_noir": ((0.039, 0.039, 0.039), (0.039, 0.039, 0.039), (0.980, 0.980, 0.980), (0.980, 0.980, 0.980), (0.980, 0.980, 0.980)),
-    "cartoon": ((1.0, 0.988, 0.941), (1.0, 0.965, 0.839), (0.102, 0.086, 0.208), (0.102, 0.086, 0.208), (1.0, 0.353, 0.373)),
-    "sketch": ((0.969, 0.945, 0.890), (0.937, 0.902, 0.824), (0.169, 0.149, 0.137), (0.137, 0.125, 0.118), (0.784, 0.353, 0.196)),
-    "angular": ((0.039, 0.055, 0.082), (0.067, 0.094, 0.141), (0.149, 0.263, 0.369), (0.886, 0.945, 1.0), (0.133, 0.827, 0.933)),
-    "brutalist": ((0.957, 0.945, 0.918), (1.0, 1.0, 1.0), (0.067, 0.067, 0.067), (0.067, 0.067, 0.067), (0.145, 0.388, 0.922)),
-    "retro_arcade": ((0.031, 0.039, 0.086), (0.067, 0.082, 0.180), (0.224, 0.267, 0.502), (0.949, 0.961, 1.0), (0.290, 0.871, 0.502)),
-    "riso": ((0.980, 0.961, 0.910), (0.953, 0.922, 0.855), (0.114, 0.208, 0.569), (0.114, 0.208, 0.569), (0.910, 0.247, 0.498)),
-    "clay": ((0.933, 0.949, 0.976), (0.973, 0.980, 0.992), (0.816, 0.855, 0.925), (0.145, 0.192, 0.298), (0.424, 0.478, 0.949)),
-}
-
-
 def theme_palette(theme_name="dark"):
     name = str(theme_name or "dark")
     light = is_light_theme(name)
-    if name in _THEME_CUSTOM:
-        bg, card, bdr, ink, accent = _THEME_CUSTOM[name]
+    if name in THEME_CUSTOM_PALETTES:
+        bg, card, bdr, ink, accent = THEME_CUSTOM_PALETTES[name]
         muted = ink if name in ("bw_minimal", "bw_noir") else tuple(ink[i] * 0.6 + bg[i] * 0.4 for i in range(3))
         return {
             "light": light,

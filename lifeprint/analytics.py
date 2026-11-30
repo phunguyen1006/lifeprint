@@ -7,8 +7,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 from .analytics_engine.sources import load_effective_events
-from .charts import VALID_THEMES, is_light_theme
-from .config import CORE, SOURCES, get_zone, now
+from .config import CORE, SOURCES, VALID_THEMES, get_zone, is_light_theme, now
 from .database import anki_days, effective, iso_time, productivity_days
 from .inputs import decode_json, read_input
 from .statistics import COMPUTER_TIME_CUTS, auto_cuts, intensity, snapshot

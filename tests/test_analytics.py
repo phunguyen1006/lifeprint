@@ -26,8 +26,6 @@ try:
         paint_radar_chart,
         paint_sync_icon,
         paint_weekday_chart,
-        VALID_THEMES,
-        is_light_theme,
         theme_palette,
     )
     HAS_CAIRO_GTK = True
@@ -36,6 +34,7 @@ except (ImportError, ValueError):
     HAS_CAIRO_GTK = False
 
 from lifeprint import config  # noqa: E402
+from lifeprint.config import VALID_THEMES, is_light_theme  # noqa: E402
 from lifeprint.analytics import (  # noqa: E402
     MIN_YEAR,
     clamp_year,
@@ -278,6 +277,8 @@ class AnalyticsTests(unittest.TestCase):
             self.assertEqual(len(pal["bg"]), 3)
             self.assertEqual(len(pal["accent"]), 3)
 
+    def test_dashboard_preferences_resolve_all_themes_without_cairo(self):
+        moment = datetime(2026, 11, 27, 10, 0, tzinfo=timezone.utc)
         spices = self.paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
         spices.parent.mkdir(parents=True, exist_ok=True)
         for tid in VALID_THEMES:

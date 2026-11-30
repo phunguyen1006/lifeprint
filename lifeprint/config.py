@@ -15,6 +15,51 @@ from .inputs import decode_json, read_input
 
 CORE = ("chess", "anki", "github", "journal", "readest", "super_productivity")
 SOURCES = (*CORE, "activitywatch", "local_git")
+VALID_THEMES = (
+    "dark",
+    "light",
+    "mono",
+    "bw_minimal",
+    "bw_noir",
+    "cartoon",
+    "sketch",
+    "angular",
+    "brutalist",
+    "retro_arcade",
+    "riso",
+    "clay",
+)
+LIGHT_THEMES = frozenset({
+    "light",
+    "bw_minimal",
+    "cartoon",
+    "sketch",
+    "brutalist",
+    "riso",
+    "clay",
+})
+THEME_CUSTOM_PALETTES = {
+    "bw_minimal": ((1.0, 1.0, 1.0), (1.0, 1.0, 1.0), (0.039, 0.039, 0.039), (0.039, 0.039, 0.039), (0.039, 0.039, 0.039)),
+    "bw_noir": ((0.039, 0.039, 0.039), (0.039, 0.039, 0.039), (0.980, 0.980, 0.980), (0.980, 0.980, 0.980), (0.980, 0.980, 0.980)),
+    "cartoon": ((1.0, 0.988, 0.941), (1.0, 0.965, 0.839), (0.102, 0.086, 0.208), (0.102, 0.086, 0.208), (1.0, 0.353, 0.373)),
+    "sketch": ((0.969, 0.945, 0.890), (0.937, 0.902, 0.824), (0.169, 0.149, 0.137), (0.137, 0.125, 0.118), (0.784, 0.353, 0.196)),
+    "angular": ((0.039, 0.055, 0.082), (0.067, 0.094, 0.141), (0.149, 0.263, 0.369), (0.886, 0.945, 1.0), (0.133, 0.827, 0.933)),
+    "brutalist": ((0.957, 0.945, 0.918), (1.0, 1.0, 1.0), (0.067, 0.067, 0.067), (0.067, 0.067, 0.067), (0.145, 0.388, 0.922)),
+    "retro_arcade": ((0.031, 0.039, 0.086), (0.067, 0.082, 0.180), (0.224, 0.267, 0.502), (0.949, 0.961, 1.0), (0.290, 0.871, 0.502)),
+    "riso": ((0.980, 0.961, 0.910), (0.953, 0.922, 0.855), (0.114, 0.208, 0.569), (0.114, 0.208, 0.569), (0.910, 0.247, 0.498)),
+    "clay": ((0.933, 0.949, 0.976), (0.973, 0.980, 0.992), (0.816, 0.855, 0.925), (0.145, 0.192, 0.298), (0.424, 0.478, 0.949)),
+}
+
+
+def is_light_theme(theme_name="dark"):
+    return str(theme_name or "dark") in LIGHT_THEMES
+
+
+def theme_bg_rgb(theme_name="dark"):
+    name = str(theme_name or "dark")
+    if name in THEME_CUSTOM_PALETTES:
+        return THEME_CUSTOM_PALETTES[name][0]
+    return (1.0, 1.0, 1.0) if is_light_theme(name) else (0.039, 0.039, 0.039)
 DEFAULTS = {
     "enabled": True, "auto-sync": True, "timezone": "", "chess-provider": "chess.com",
     "chesscom-user": "", "lichess-user": "", "anki-decks": "", "anki-rollover": 4,
