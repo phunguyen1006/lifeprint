@@ -8,11 +8,12 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .analytics import compute_analytics, compute_dashboard_analytics
+from .analytics import compute_analytics, compute_dashboard_analytics, read_desklet_prefs
 from .config import CORE, SOURCES, Paths, configure, file_lock, read_config
 from .database import backup, connect, detail, valid_day
 from .files import export_file, import_file
-from .service import daemon, enqueue, initialize, run_source
+from .service import daemon, enqueue, initialize, run_source, selector
+from .adapters.common import signature
 from .statistics import publish, snapshot
 
 
@@ -34,6 +35,7 @@ def parser():
     day = sub.add_parser("day")
     day.add_argument("source", choices=(*SOURCES, "combined"))
     day.add_argument("date", type=valid_day)
+    day.add_argument("--journal-note", action="store_true", help="Include the existing daily note path, if available")
     imp = sub.add_parser("import")
     imp.add_argument("path", type=Path)
     imp.add_argument("--source", choices=SOURCES)
@@ -43,6 +45,8 @@ def parser():
     exp.add_argument("path", type=Path)
     exp.add_argument("--source", choices=SOURCES)
     exp.add_argument("--year", type=int)
+    exp.add_argument("--all-history", action="store_true",
+                     help="Include events from previous accounts and filters in the JSON events list")
     an = sub.add_parser("analytics")
     an.add_argument("--year", type=int, default=0)
     an.add_argument("--preset", default="")
@@ -88,17 +92,17 @@ def main(argv=None):
     else:
         cfg = read_config(paths, recover=True)
     if args.cmd == "stats-ui":
-        with contextlib.closing(connect(paths.db)):
-            pass
         from .stats_ui import run_stats_ui
         run_stats_ui(paths, year=args.year, preset=args.preset, demo=args.demo, self_test=args.self_test)
         return
-    with contextlib.closing(connect(paths.db)) as db:
+    demo_analytics = args.cmd == "analytics" and (args.demo or read_desklet_prefs(paths)["demo"])
+    with (contextlib.nullcontext() if demo_analytics else contextlib.closing(connect(paths.db))) as db:
         if args.cmd == "serve":
             daemon(db, paths)
             return
         if args.cmd == "analytics":
-            db.execute("BEGIN")
+            if db is not None:
+                db.execute("BEGIN")
             if args.dashboard or args.preset or args.start or args.end or args.sources:
                 return compute_dashboard_analytics(
                     db,
@@ -109,9 +113,9 @@ def main(argv=None):
                     start_date=args.start,
                     end_date=args.end,
                     sources=args.sources,
-                    demo=args.demo,
+                    demo=demo_analytics,
                 )
-            return compute_analytics(db, paths, cfg, year=args.year, demo=args.demo)
+            return compute_analytics(db, paths, cfg, year=args.year, demo=demo_analytics)
         if args.cmd == "init":
             initialize(db, cfg)
             publish(db, paths, cfg)
@@ -127,7 +131,11 @@ def main(argv=None):
                 return {"queued": args.source}
         if args.cmd == "day":
             data = {s: detail(db, s, args.date) for s in (CORE if args.source == "combined" else (args.source,))}
-            return {"date": args.date, "source": args.source, "details": data}
+            result = {"date": args.date, "source": args.source, "details": data}
+            if args.journal_note:
+                from .adapters.journal import daily_note_path
+                result["journal_note"] = daily_note_path(db, cfg["journal-vault"], args.date)
+            return result
         if args.cmd == "status":
             try:
                 with file_lock(paths.cache / "daemon.lock", nonblock=True):
@@ -151,8 +159,13 @@ def main(argv=None):
                 enqueue(paths, "snapshot")
             return result
         if args.cmd == "export":
+            initialize(db, cfg)
             db.execute("BEGIN")
-            return export_file(db, args.path, args.format, args.source, args.year)
+            # Pin a read snapshot and verify that it still matches the requested settings.
+            for src, key in db.execute("SELECT source, selector FROM source_config"):
+                if src in SOURCES and (not args.source or src == args.source) and key != signature(*selector(cfg, src)):
+                    raise ValueError("Source settings changed during export. Try again.")
+            return export_file(db, args.path, args.format, args.source, args.year, all_history=args.all_history)
         if args.cmd == "backup":
             backup(db, args.path.expanduser())
             return {"backup": str(args.path)}

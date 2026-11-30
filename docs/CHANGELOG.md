@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.0 · 2026-11-30
+
+- **Security & Privacy Hardening**:
+  - **Demo mode & local dashboard isolation (`stats_ui.py`, `analytics.py`, `app.js`, `__main__.py`)**: Demo analytics never open the live SQLite database, fail closed if desklet preferences are unreadable or malformed, block `/api/sync` (`403`), tear down and replace the `WebView` and loopback server across Live/Demo mode switches, and enforce full `Content-Security-Policy` headers (`default-src 'self'`, `frame-ancestors 'none'`, `form-action 'none'`), strict `Host`/`Origin` verification, `Content-Length` bounds, `NEW_WINDOW_ACTION` policy guards, NUL-safe static path checks, and strict external link validation (`web_link`).
+  - **Export & sync scope isolation (`database.py`, `files.py`, `service.py`)**: Scoped default JSON event exports (`effective_event_rows`) to active accounts/decks/source paths (adding `--all-history` when older/superseded events are desired), pinned export transactions against mid-export config changes, tagged Anki cursors with selector hashes, and prevented mid-sync configuration changes from publishing stale streams.
+  - **Bounded inputs & symlink/TOCTOU defenses (`inputs.py`, `config.py`, `files.py`, `journal.py`, `readest.py`, `activitywatch.py`, `local_git.py`)**: Added `open_input` (`O_NONBLOCK`, `O_NOFOLLOW`, `S_ISREG`), `read_stream` (`ctime`/`mtime` stability), pre-parse JSON depth/token limits (`decode_json`), streaming CSV line/row/byte bounds, `0600` forced permissions on exports and SQLite backups, `PRAGMA trusted_schema=OFF` + `query_only=ON` on external/internal SQLite connections, `os.fwalk`/`dir_fd` traversal for Obsidian vaults, unified symlink/FIFO/rollback-journal verified snapshots for Readest and ActivityWatch, and `core.fsmonitor=false` + `--end-of-options` for Local Git.
+  - **Verified AnkiConnect credential delivery (`anki_auth.py`, `anki.py`)**: Binds credential delivery to `127.0.0.1` without proxies or redirects, verifies `/proc/net/tcp{,6}` socket ownership and installed Anki executables before looking up Secret Service keys, and validates ASCII/latin-1 header safety.
+  - **Installer & reproducible release pipeline (`deploy.py`, `package-release.sh`, `.github/workflows/`)**: Enforced `0700`/`0600` user-owned permissions across managed directories, binaries, backups, and runtime state; rebuilt `package-release.sh` to package only allowlisted regular Git blobs from a single commit/tag with SHA-256 verification; and pinned GitHub Actions to commit SHAs with split least-privilege `build` and `publish` jobs.
+- **Year, Month, and Week Desklet Views & Period Overview (`desklet/lifeprint@phu/`)**:
+  - Added toolbar switching between **Year**, **Month**, and **Week** calendars, dynamic **Period overview** summary metrics, linked cross-heatmap date outlines, floating pinned day popovers with **View this week** and on-demand **Open daily note** (`obsidian://open`), and expanded native CJS tests (15 groups).
+
 ## 1.3.0 · 2026-11-28
 
 - **ActivityWatch source (`lifeprint/adapters/activitywatch.py`)**:

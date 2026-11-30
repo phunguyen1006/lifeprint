@@ -6,8 +6,10 @@ import statistics as py_stats
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
+from .analytics_engine.sources import load_effective_events
 from .config import CORE, SOURCES, get_zone, now
 from .database import anki_days, effective, iso_time, productivity_days
+from .inputs import decode_json, read_input
 from .statistics import COMPUTER_TIME_CUTS, auto_cuts, intensity, snapshot
 from .analytics_engine import (
     DAILY_METRIC_DEFS,
@@ -97,11 +99,11 @@ def clamp_year(year, current_year):
     return max(MIN_YEAR, min(max_y, y)) if y > 0 else max_y
 
 
-def read_desklet_prefs(paths):
+def read_desklet_prefs(paths, *, default_demo=False):
     """Read visual preferences from Cinnamon spices JSON with schema-aligned defaults."""
     prefs = {
         "theme": "dark",
-        "demo": False,
+        "demo": default_demo,
         "display-year": 0,
         "colors": dict(DEFAULT_COLORS),
         "visible": {s: s != "local_git" and s != "combined" for s in (*SOURCES, "combined")},
@@ -109,10 +111,14 @@ def read_desklet_prefs(paths):
     }
     spices = paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
     try:
-        raw = json.loads(spices.read_text(encoding="utf-8"))
+        raw = decode_json(read_input(spices, 4 * 1024 * 1024))
+    except FileNotFoundError:
+        return prefs
     except (OSError, ValueError):
+        prefs["demo"] = True
         return prefs
     if not isinstance(raw, dict):
+        prefs["demo"] = True
         return prefs
 
     def val(key, default):
@@ -122,7 +128,8 @@ def read_desklet_prefs(paths):
     theme = val("theme", "dark")
     if theme in ("dark", "light", "mono"):
         prefs["theme"] = theme
-    prefs["demo"] = bool(val("demo", False))
+    if "demo" in raw:
+        prefs["demo"] = val("demo", None) is not False
     try:
         prefs["display-year"] = int(val("display-year", 0) or 0)
     except (TypeError, ValueError):
@@ -138,7 +145,7 @@ def read_desklet_prefs(paths):
         seen = set()
         for item in raw_order:
             src = item if isinstance(item, str) else (item.get("source") if isinstance(item, dict) else None)
-            if src in DEFAULT_COLORS and src not in seen:
+            if isinstance(src, str) and src in DEFAULT_COLORS and src not in seen:
                 seen.add(src)
                 ordered.append(src)
         for src in (*SOURCES, "combined"):
@@ -387,34 +394,6 @@ def _active_day_set(data, src):
     return {d for d, v in days.items() if int(v or 0) > 0}
 
 
-def _load_stream_events(db, src, min_day, max_day):
-    """Fetch effective activity_events rows for a source within [min_day, max_day]."""
-    conf = db.execute("SELECT stream FROM source_config WHERE source=?", (src,)).fetchone()
-    active_stream = conf[0] if conf else ""
-    streams = [s for s in ("import:" + src, active_stream) if s]
-    by_day_kind = defaultdict(lambda: {"event": [], "summary": []})
-    for stream in streams:
-        rows = db.execute(
-            """SELECT local_date, occurred_at_utc, activity_count, kind, title, url, metadata_json
-               FROM activity_events
-               WHERE stream=? AND local_date>=? AND local_date<=?
-               ORDER BY local_date, occurred_at_utc, id""",
-            (stream, min_day, max_day),
-        ).fetchall()
-        # Later stream (active_stream) replaces import stream per day
-        per_stream = defaultdict(lambda: {"event": [], "summary": []})
-        for r in rows:
-            per_stream[r["local_date"]][r["kind"]].append(dict(r))
-        for day, kinds in per_stream.items():
-            by_day_kind[day] = kinds
-    resolved = []
-    for day in sorted(by_day_kind):
-        kinds = by_day_kind[day]
-        chosen = kinds["event"] if kinds["event"] else kinds["summary"]
-        resolved.extend(chosen)
-    return resolved
-
-
 def _demo_sources_and_details(selected_year, today_date, zone):
     """Deterministic rich synthetic data across 2023..current_year for Demo mode."""
     current_year = max(MIN_YEAR, today_date.year)
@@ -655,7 +634,7 @@ def _extract_real_events_analytics(db, sources_data, selected_year, zone):
     type_names = {0: "Learning", 1: "Review", 2: "Relearning", 3: "Filtered", 4: "Manual"}
 
     for src in SOURCES:
-        events = _load_stream_events(db, src, min_day, max_day)
+        events = load_effective_events(db, src, min_day, max_day)
         repo_stats = {}
         pub_commits = 0
         priv_commits = 0
@@ -1245,14 +1224,6 @@ def compute_dashboard_analytics(
             "min_year": MIN_YEAR,
             "current_year": max(MIN_YEAR, today_date.year),
             "available_years": list(range(MIN_YEAR, max(MIN_YEAR, today_date.year) + 1)),
-            "preferences": {
-                "theme": "light" if prefs.get("theme") == "light" else "dark",
-                "raw_theme": prefs.get("theme", "dark"),
-                "demo": bool(prefs.get("demo", False)),
-                "display_year": prefs.get("display-year", 0),
-                "visible": prefs.get("visible", {}),
-                "order": prefs.get("order", []),
-            },
             "window": window.to_dict(),
             "selected_sources": selected_sources,
             "sources_catalog": all_source_meta,
@@ -1289,7 +1260,15 @@ def compute_dashboard_analytics(
             "xp": xp_analytics,
         }
 
-    return cached_call(cache_key, _compute)
+    payload = cached_call(cache_key, _compute)
+    return {**payload, "preferences": {
+        "theme": "light" if prefs["theme"] == "light" else "dark",
+        "raw_theme": prefs["theme"],
+        "demo": prefs["demo"],
+        "display_year": prefs["display-year"],
+        "visible": prefs["visible"],
+        "order": prefs["order"],
+    }}
 
 
 def inspect_day(db, paths, cfg, target_day: str, *, demo=False, moment=None) -> dict:

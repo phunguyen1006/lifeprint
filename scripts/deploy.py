@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,34 @@ def require_run(args, **kw):
 def dir_env(var, fallback):
     p = Path(os.environ.get(var) or Path.home() / fallback)
     return p if p.is_absolute() else Path.home() / fallback
+
+
+def private_mode(path, *, directory=False, executable=False):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    fd = os.open(path, flags | (os.O_DIRECTORY if directory else 0))
+    try:
+        info = os.fstat(fd)
+        if (info.st_uid != os.getuid() or
+                not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1)):
+            raise RuntimeError(f"Expected a user-owned private {'directory' if directory else 'file'} at {path}")
+        wanted = 0o700 if directory or executable else 0o600
+        if stat.S_IMODE(info.st_mode) != wanted:
+            os.fchmod(fd, wanted)
+    finally:
+        os.close(fd)
+
+
+def private_tree(root, *, executable=None, allow_links=False):
+    private_mode(root, directory=True)
+    for entry in root.iterdir():
+        if entry.is_symlink():
+            if allow_links:
+                continue
+            raise ValueError(f"Unexpected symbolic link in the installation: {entry.name}")
+        if entry.is_dir():
+            private_tree(entry, executable=executable, allow_links=allow_links)
+        else:
+            private_mode(entry, executable=entry == executable)
 
 
 class Install:
@@ -73,11 +102,14 @@ class Install:
                 raise PermissionError(f"This session has read-only access to {ancestor}. Run scripts/install.sh from a Cinnamon terminal.")
 
     def owned(self, target):
-        if target.is_symlink():
+        if target.is_symlink() or not target.exists() or target.stat().st_uid != os.getuid():
             return False
         if target.is_dir():
-            return (target / ".lifeprint-owned").is_file()
-        return target.is_file() and MARK in target.read_text(encoding="utf-8", errors="replace")
+            marker = target / ".lifeprint-owned"
+            return (not marker.is_symlink() and marker.is_file() and marker.stat().st_size == len(UUID) + 1 and
+                    marker.read_bytes() == (UUID + "\n").encode())
+        line = "# " + MARK if target == self.unit else MARK + "=true"
+        return target.is_file() and line in target.read_text(encoding="utf-8", errors="replace").splitlines()
 
     def guard(self, target):
         if (target.exists() or target.is_symlink()) and not self.owned(target):
@@ -88,12 +120,30 @@ class Install:
         dest = self.backup_dir / target.name
         if target.is_dir():
             shutil.copytree(target, dest, symlinks=True)
+            private_tree(dest, executable=dest / "lifeprintctl" if target == self.app else None, allow_links=True)
         else:
             shutil.copy2(target, dest)
+            private_mode(dest)
+
+    def prepare_storage(self):
+        cache = self.cache / "lifeprint"
+        config = self.conf / "lifeprint"
+        for directory in (self.data, config, cache, cache / "requests", self.data / "backups"):
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            private_mode(directory, directory=True)
+        for path in (self.data / "lifeprint.sqlite3", self.data / "lifeprint.sqlite3-wal",
+                     self.data / "lifeprint.sqlite3-shm", self.data / "lifeprint.migration.lock",
+                     config / "config.json", config / "last-valid.json", config / "config.lock",
+                     cache / "snapshot.json", cache / "service.json", cache / "diagnostics.json", cache / "daemon.lock"):
+            try:
+                private_mode(path)
+            except FileNotFoundError:
+                pass
 
     def install_files(self, journal_vault, readest_path=None):
         for dest in (self.app,self.desk,self.unit,self.auto):
             self.guard(dest)
+        self.prepare_storage()
         init_args = ["init"]
         try:
             previous = json.loads((self.desk / "metadata.json").read_text())
@@ -114,13 +164,11 @@ class Install:
                 fresh = tmpdir / dest.name
                 if dest == self.app:
                     fresh.mkdir()
-                    shutil.copytree(ROOT / "lifeprint", fresh / "lifeprint",
+                    shutil.copytree(ROOT / "lifeprint", fresh / "lifeprint", symlinks=True,
                                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-                    shutil.copy2(ROOT / "scripts/lifeprintctl", fresh / "lifeprintctl")
+                    shutil.copy2(ROOT / "scripts/lifeprintctl", fresh / "lifeprintctl", follow_symlinks=False)
                 elif dest == self.desk:
-                    shutil.copytree(ROOT / "desklet" / UUID, fresh)
-                    assert json.loads((fresh / "metadata.json").read_text())["uuid"] == UUID
-                    json.loads((fresh / "settings-schema.json").read_text())
+                    shutil.copytree(ROOT / "desklet" / UUID, fresh, symlinks=True)
                 else:
                     unit = (ROOT / "systemd" / UNIT).read_text()
                     unit = "# " + MARK + "\n" + unit
@@ -132,18 +180,25 @@ class Install:
                         for k in ("XDG_DATA_HOME","XDG_CONFIG_HOME","XDG_CACHE_HOME")))
                     fresh.write_text(unit)
                 if fresh.is_dir():
-                    (fresh / ".lifeprint-owned").write_text(UUID + "\n")
+                    private_tree(fresh, executable=fresh / "lifeprintctl" if dest == self.app else None)
+                    with (fresh / ".lifeprint-owned").open("x") as marker:
+                        marker.write(UUID + "\n")
+                    if dest == self.desk:
+                        if json.loads((fresh / "metadata.json").read_text())["uuid"] != UUID:
+                            raise ValueError("Invalid Lifeprint desklet metadata.")
+                        json.loads((fresh / "settings-schema.json").read_text())
+                else:
+                    private_mode(fresh)
                 if dest.exists():
                     self.copy_backup(dest)
                 files.append((dest, fresh, tmpdir / "previous"))
             previous_service = False
             if not self.stage and self.cli.exists():
-                previous_service = bool(json.loads(self.control("status"))["service_running"])
-                if previous_service:
-                    if self.bus() and run(["systemctl","--user","is-active","--quiet",UNIT]).returncode == 0:
-                        require_run(["systemctl","--user","stop",UNIT])
-                    else:
-                        self.stop_fallback()
+                if self.bus() and run(["systemctl","--user","is-active","--quiet",UNIT]).returncode == 0:
+                    require_run(["systemctl","--user","stop",UNIT])
+                    previous_service = True
+                else:
+                    previous_service = self.stop_fallback()
             applied = []
             try:
                 for dest, fresh, old in files:
@@ -166,9 +221,10 @@ class Install:
                 raise
         saved_settings = self.conf / "lifeprint/desklet-settings-backup" / (UUID + ".json")
         native_settings = self.conf / "cinnamon/spices" / UUID / (UUID + ".json")
-        if saved_settings.is_file() and not native_settings.exists():
+        if saved_settings.is_file() and not saved_settings.is_symlink() and not os.path.lexists(native_settings):
             native_settings.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(saved_settings, native_settings)
+            with native_settings.open("xb") as dest, saved_settings.open("rb") as src:
+                shutil.copyfileobj(src, dest)
         print("Desklet:", self.desk)
         print("Backend:", self.app)
         print("Unit:", self.unit)
@@ -199,8 +255,13 @@ class Install:
         else:
             self.auto.parent.mkdir(parents=True,exist_ok=True)
             quoted = str(self.cli).replace("\\","\\\\").replace('"','\\"').replace("$","\\$").replace(chr(96),"\\"+chr(96)).replace("%","%%")
-            self.auto.write_text("[Desktop Entry]\nType=Application\nName=Lifeprint\n" +
+            with tempfile.TemporaryDirectory(dir=self.auto.parent) as tmp:
+                entry = Path(tmp) / self.auto.name
+                entry.write_text("[Desktop Entry]\nType=Application\nName=Lifeprint\n" +
                                  f'Exec="{quoted}" serve\nTerminal=false\n{MARK}=true\n')
+                private_mode(entry)
+                self.guard(self.auto)
+                entry.replace(self.auto)
             if not json.loads(self.control("status"))["service_running"]:
                 subprocess.Popen([self.cli,"serve"],env=self.env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL,start_new_session=True)
@@ -272,7 +333,7 @@ class Install:
                 return
             os.kill(pid,signal.SIGTERM)
             for _ in range(200):
-                if not proc.exists() or not json.loads(state.read_text())["running"]: return
+                if not proc.exists() or not json.loads(state.read_text())["running"]: return True
                 time.sleep(0.5)
             raise RuntimeError("The service is finishing a sync. Try uninstalling after it stops.")
         except ProcessLookupError:
@@ -287,7 +348,26 @@ class Install:
         native = self.conf / "cinnamon/spices" / UUID
         if native.exists() and not self.stage:
             dst = self.conf / "lifeprint/desklet-settings-backup"
-            shutil.copytree(native,dst,dirs_exist_ok=True)
+            if dst.is_symlink():
+                raise RuntimeError("The settings backup must be a local directory.")
+            dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            private_mode(dst.parent, directory=True)
+            with tempfile.TemporaryDirectory(dir=dst.parent) as tmp:
+                fresh = Path(tmp) / "settings"
+                old = Path(tmp) / "previous"
+                if dst.exists():
+                    shutil.copytree(dst, fresh, symlinks=True)
+                    private_tree(fresh)
+                shutil.copytree(native, fresh, symlinks=True, dirs_exist_ok=True)
+                private_tree(fresh)
+                if dst.exists():
+                    dst.rename(old)
+                try:
+                    fresh.rename(dst)
+                except BaseException:
+                    if old.exists():
+                        old.rename(dst)
+                    raise
         if not self.stage:
             self.activation(False)
             if self.bus() and self.unit.exists():
@@ -308,9 +388,11 @@ class Install:
                   self.cli,self.app/"lifeprint/analytics.py",self.app/"lifeprint/charts.py",
                   self.app/"lifeprint/stats_ui.py",self.unit,self.data/"lifeprint.sqlite3",
                   self.conf/"lifeprint/config.json",self.cache/"lifeprint/snapshot.json"):
-            print(("OK   " if p.is_file() else "MISSING"),p)
-        if not self.cli.is_file(): raise RuntimeError("Lifeprint is not installed at this path.")
-        for mod in ("analytics.py", "charts.py", "stats_ui.py", "ui/index.html", "ui/vendor/echarts.bundle.min.js"):
+            if not p.is_file() or p.is_symlink():
+                raise RuntimeError("Missing installation file: " + str(p))
+            print("OK   ", p)
+        for mod in ("analytics.py", "charts.py", "stats_ui.py", "inputs.py", "adapters/anki_auth.py",
+                    "ui/index.html", "ui/vendor/echarts.bundle.min.js"):
             if not (self.app / "lifeprint" / mod).is_file():
                 raise RuntimeError("The backend is missing " + mod)
         metadata = json.loads((self.desk / "metadata.json").read_text())
@@ -319,19 +401,30 @@ class Install:
         for name in ("desklet.js","calendar.js","heatmap.js","demo.js","summary.js","settings-schema.json","stylesheet.css","stats-symbolic.svg"):
             if not self.desk.joinpath(name).is_file():
                 raise RuntimeError("The desklet is missing " + name)
-        print(self.control("status"))
+        for path in (self.app, self.cli, self.desk, self.desk / "desklet.js", self.unit, self.data,
+                     self.data / "lifeprint.sqlite3", self.conf / "lifeprint/config.json", self.cache / "lifeprint"):
+            if path.lstat().st_mode & 0o077:
+                raise RuntimeError("Reinstall to restore private permissions on " + str(path))
+        status = self.control("status")
+        print(status)
         if not self.stage:
+            if not json.loads(status)["service_running"]:
+                raise RuntimeError("The Lifeprint background service is stopped.")
             from gi.repository import Gio
             entries = Gio.Settings.new("org.cinnamon").get_strv("enabled-desklets")
             active = [e for e in entries if e.split(":",1)[0] == UUID]
             print("Cinnamon enabled-desklets:", active)
+            if not active:
+                raise RuntimeError("The Lifeprint desklet is disabled in Cinnamon.")
             if shutil.which("gdbus"):
                 result = run(["gdbus","call","--session","--dest","org.Cinnamon","--object-path","/org/Cinnamon",
                               "--method","org.Cinnamon.GetRunningXletUUIDs","desklet"])
-                print("Cinnamon reports the desklet as loaded", (UUID in result.stdout) if result.returncode == 0 else "unavailable")
+                if result.returncode or UUID not in result.stdout:
+                    raise RuntimeError("Cinnamon has not reported the Lifeprint desklet as loaded.")
+                print("Cinnamon reports the desklet as loaded.")
         if not self.stage and self.bus():
             for query in ("is-active","is-enabled"):
-                print(query,run(["systemctl","--user",query,UNIT]).stdout.strip())
+                print(query, require_run(["systemctl", "--user", query, UNIT]))
 
 
 def main():

@@ -31,6 +31,15 @@ class SuperProductivityTests(Store):
     def sync(self):
         return run_source(self.db, self.paths, self.cfg, SOURCE)
 
+    def test_oversized_backup_preserves_tracked_time_and_tasks(self):
+        content = backup([{"id": "work", "timeSpentOnDay": {FIRST: 120_000}}])
+        self.file.write_text(json.dumps(content))
+        self.assertTrue(self.sync())
+        self.file.write_text(json.dumps(backup([]), indent=2))
+        with patch("lifeprint.adapters.super_productivity.MAX_BACKUP_BYTES", 16):
+            self.assertFalse(self.sync())
+        self.assertEqual(productivity_days(self.db), {FIRST: (2, 1)})
+
     def test_minutes_and_distinct_logged_leaf_tasks_across_days_and_archives(self):
         repeated = {"id": "a", "timeSpentOnDay": {FIRST: 15_000, SECOND: 40_000}, "notes": "private note"}
         archived_copy = {"id": "a", "timeSpentOnDay": {SECOND: 600_000}}

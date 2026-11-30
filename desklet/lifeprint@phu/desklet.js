@@ -11,12 +11,16 @@ const ByteArray = imports.byteArray;
 const Calendar = require('./calendar');
 const {Heatmap} = require('./heatmap');
 const {example} = require('./demo');
-const {SummaryCard, SLOT_KEYS, selectedMetrics, metricValue, amount, computerTime} = require('./summary');
+const {SummaryCard, SLOT_KEYS, MONTH_SLOT_KEYS, WEEK_SLOT_KEYS, selectedMetrics, metricValue, weekRange,
+    weekMetricValue, monthMetricValue, rangeTotals, hasHistory, sourceToday, amount, computerTime} = require('./summary');
 
 const CORE = ['chess','anki','github','journal','readest','super_productivity'];
 const TRACKED = [...CORE,'activitywatch','local_git'];
 const SOURCES = [...TRACKED,'combined'];
 const MIN_YEAR = 2023;
+const FIRST_DAY = MIN_YEAR + '-01-01';
+const CALENDAR_MODES = {year:'Year',month:'Month',week:'Week'};
+const OVERVIEW_SLOTS = {year:SLOT_KEYS,month:MONTH_SLOT_KEYS,week:WEEK_SLOT_KEYS};
 const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',
     super_productivity:'Super Productivity',activitywatch:'ActivityWatch',local_git:'Local Git',combined:'Combined'};
 const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',
@@ -32,14 +36,14 @@ const TIMING = ['auto-sync',...TRACKED.map(s => 'interval-' + s),'retry-max'];
 const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
 const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','custom-width','custom-height','show-headings','show-stats',
-    'show-summary',...SLOT_KEYS,
-    'display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
+    'show-summary',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
+    'calendar-mode','display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
     'tooltips','tooltip-detail','animations','click-behavior','demo',
     ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
 const FLAT_STATS = {total:0,active:0,current:0,longest:0,average:0,week:0,month:0,best:null,cuts:[1,2,3]};
 const path = (...parts) => GLib.build_filenamev(parts);
 const file = name => Gio.File.new_for_path(name);
-const dateFormat = new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+const dateFormat = new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
 const prettyDate = day => dateFormat.format(new Date(day + 'T00:00:00Z'));
 const quantity = (n,unit) => amount(n) + ' ' + unit + (n === 1 ? '' : 's');
 
@@ -66,6 +70,29 @@ function dayQuantity(src, day, data, detail) {
         return quantity(count, 'minute') + ' · task count unavailable';
     const duration = count === 0 && tasks > 0 ? '<1 minute' : quantity(count, 'minute');
     return duration + ' · ' + quantity(tasks ?? 0, 'task');
+}
+
+function shortAmount(n) {
+    if (n >= 10000) return Math.round(n / 1000) + 'k';
+    if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    return amount(n);
+}
+
+function weekCellValue(src, data, day, today, known) {
+    const count = data.days?.[day] || 0;
+    if (day > today || !known || (src === 'activitywatch' && !Object.hasOwn(data.days || {},day)))
+        return {text:'—',compact:'—',short:'—',main:'—',unit:'',muted:true};
+    if (UNIT[src] === 'minute') {
+        const subMinute = src === 'super_productivity' && !count && data.task_counts?.[day] > 0;
+        const text = subMinute ? '<1m' : computerTime(count);
+        const compact = text.replace(' ','');
+        const muted = count === 0 && !subMinute && src !== 'activitywatch';
+        return {text,compact,short:compact,main:text,unit:'',muted};
+    }
+    if (count === 0) return {text:quantity(0,UNIT[src]),compact:'0',short:'0',main:'0',unit:'',muted:true};
+    const unit = count === 1 ? UNIT[src] : UNIT[src] + 's';
+    const num = amount(count);
+    return {text:quantity(count,UNIT[src]),compact:num,short:shortAmount(count),main:num,unit,muted:false};
 }
 
 function label(text, cls='', align=Clutter.ActorAlign.START) {
@@ -97,6 +124,17 @@ function dateAt(iso, zone, format) {
     if (!dt) return '';
     const tz = zone && zone !== 'localtime' ? GLib.TimeZone.new_identifier(zone) : null;
     return (tz ? dt.to_timezone(tz) : dt.to_local()).format(format);
+}
+
+function popupPosition(cell, width, height, frameWidth, frameHeight, gap) {
+    const clamp = (n, max) => Math.max(gap,Math.min(n,max-gap));
+    const [x,y,w,h] = cell;
+    const right = x+w+gap, left = x-width-gap;
+    if (right+width <= frameWidth-gap || left >= gap)
+        return [right+width <= frameWidth-gap ? right : left,clamp(y+h/2-height/2,frameHeight-height)];
+    const below = y+h+gap;
+    return [clamp(x+w/2-width/2,frameWidth-width),
+        clamp(below+height <= frameHeight-gap ? below : y-height-gap,frameHeight-height)];
 }
 
 function resolveOrder(raw) {
@@ -191,7 +229,7 @@ function cardGeometry(monitorWidth, uiScale, zoom, cellSize, gap, cols=1, sectio
         let singlePlot = Math.ceil(Calendar.preferredWidth(cellSize,gap,scale));
         if (maxChartHeight > 0) {
             const sample = Calendar.geometry(opts.year || 2024,singlePlot,cellSize,gap,scale,maxChartHeight,false);
-            singlePlot = Math.min(singlePlot,Math.ceil(sample.left + (sample.columns+0.35)*sample.pitch));
+            singlePlot = Math.min(singlePlot,Math.ceil(sample.left + (sample.columns+0.35)*sample.pitchX));
         }
         const desired = Math.max(Math.ceil(280*uiScale),columns*singlePlot+totalGaps+edges+scrollbar);
         width = Math.min(desired,boundMaxW);
@@ -239,11 +277,27 @@ class Lifeprint extends Desklet.Desklet {
     _orderedSources() { return resolveOrder(this.p('heatmap-order')); }
     _orderedCore() { return this._orderedSources().filter(src => CORE.includes(src)); }
 
-    _summaryMetrics() { return selectedMetrics(SLOT_KEYS.map(key => this.p(key))); }
+    _summaryMetrics(mode=this._calendarMode()) {
+        const keys = OVERVIEW_SLOTS[mode] || SLOT_KEYS;
+        return selectedMetrics(keys.map(key => this.p(key)),mode);
+    }
 
-    _gridItems(metrics=this._summaryMetrics()) {
+    _calendarMode() {
+        const mode = this.p('calendar-mode');
+        return Object.hasOwn(CALENDAR_MODES,mode) ? mode : 'year';
+    }
+
+    _overviewMode() {
+        return this._calendarMode();
+    }
+
+    _gridItems(metrics=this._summaryMetrics(this._overviewMode())) {
         const sources = this._orderedSources().filter(src => this.p('show-' + src));
         return this.p('show-summary') && metrics.length ? ['summary',...sources] : sources;
+    }
+
+    _viewWeek(day) {
+        if (day) this._setCalendarMode('week',day);
     }
 
     _ensureValidOrder() {
@@ -288,21 +342,33 @@ class Lifeprint extends Desklet.Desklet {
         this.actions = new St.BoxLayout({style_class:'lp-actions'});
         this.header.add(this.actions,{x_fill:false,x_align:St.Align.END});
 
-        const yearGroup = new St.BoxLayout({style_class:'lp-year-group'});
-        this.previousButton = button('Previous year',() => this._year(-1),'go-previous-symbolic','lp-button lp-year-arrow');
-        this.yearButton = button('Return to current year',() => this._setYear(0),null,'lp-button lp-year-number');
-        this.nextButton = button('Next year',() => this._year(1),'go-next-symbolic','lp-button lp-year-arrow');
-        yearGroup.add_actor(this.previousButton);
-        yearGroup.add_actor(this.yearButton);
-        yearGroup.add_actor(this.nextButton);
-        this.actions.add_actor(yearGroup);
+        const modes = new St.BoxLayout({style_class:'lp-segmented lp-calendar-modes'});
+        this.calendarButtons = {};
+        for (const [mode,title] of Object.entries(CALENDAR_MODES)) {
+            const control = button(title,() => this._setCalendarMode(mode),null,'lp-button lp-mode-button');
+            control.accessible_name = title + ' calendar';
+            this.calendarButtons[mode] = control;
+            modes.add_actor(control);
+        }
+        this.actions.add_actor(modes);
 
+        const periodGroup = new St.BoxLayout({style_class:'lp-year-group'});
+        this.previousButton = button('Previous year',() => this._moveCalendar(-1),'go-previous-symbolic','lp-button lp-year-arrow');
+        this.periodButton = button('Return to current year',() => this._setYear(0),null,'lp-button lp-year-number');
+        ellipsize(this.periodButton.get_child());
+        this.nextButton = button('Next year',() => this._moveCalendar(1),'go-next-symbolic','lp-button lp-year-arrow');
+        periodGroup.add_actor(this.previousButton);
+        periodGroup.add_actor(this.periodButton);
+        periodGroup.add_actor(this.nextButton);
+        this.actions.add_actor(periodGroup);
+
+        const tools = new St.BoxLayout({style_class:'lp-actions'});
         const iconFile = path(this.deskletDir,'stats-symbolic.svg');
         const statsIcon = GLib.file_test(iconFile,GLib.FileTest.IS_REGULAR)
             ? Gio.FileIcon.new(file(iconFile))
             : 'power-statistics-symbolic';
         this.statsButton = button('Statistics',() => this._openStats(),statsIcon,'lp-button lp-action');
-        this.actions.add_actor(this.statsButton);
+        tools.add_actor(this.statsButton);
 
         this.refreshButton = new St.Button({
             style_class:'lp-button lp-action',
@@ -316,8 +382,9 @@ class Lifeprint extends Desklet.Desklet {
             this._startSyncSpin();
             this.refreshAll();
         });
-        this.actions.add_actor(this.refreshButton);
-        this.actions.add_actor(button('Settings',() => this.configureDesklet(),'preferences-system-symbolic','lp-button lp-action'));
+        tools.add_actor(this.refreshButton);
+        tools.add_actor(button('Settings',() => this.configureDesklet(),'preferences-system-symbolic','lp-button lp-action'));
+        this.actions.add_actor(tools);
 
         this.scroll = new St.ScrollView({hscrollbar_policy:Gtk.PolicyType.NEVER,
             vscrollbar_policy:Gtk.PolicyType.AUTOMATIC,overlay_scrollbars:true});
@@ -351,9 +418,7 @@ class Lifeprint extends Desklet.Desklet {
             this.rows[src] = {box,line,identity,dot,total,chart};
         }
 
-        this.detailBox = new St.BoxLayout({vertical:true,style_class:'lp-panel'});
-        this.body.add_actor(this.detailBox);
-        this.detailBox.hide();
+        this._buildDayPopup();
 
         this.noticeLabel = label('','lp-notice');
         wrap(this.noticeLabel);
@@ -391,6 +456,107 @@ class Lifeprint extends Desklet.Desklet {
         if (this.frameHovered) classes.push(light ? 'lp-hovered-light' : 'lp-hovered-dark');
         if (this.resizing) classes.push(light ? 'lp-resizing-light' : 'lp-resizing-dark');
         this.frame.set_style_class_name(classes.join(' '));
+    }
+
+    _buildDayPopup() {
+        // The floating panel follows the desklet's stacking/visibility without contributing to its size.
+        this.dayLayer = new St.Widget({layout_manager:new Clutter.FixedLayout(),x_expand:true,y_expand:true,
+            min_width:0,natural_width:0,min_height:0,natural_height:0,clip_to_allocation:true});
+        this.frame.add_child(this.dayLayer);
+        this.detailBox = new St.BoxLayout({vertical:true,reactive:true,can_focus:true,
+            style_class:'lp-day-popup',visible:false});
+        this.dayLayer.add_child(this.detailBox);
+        this.detailBox.hide();
+        const header = new St.BoxLayout({style_class:'lp-section-head'});
+        this.detailTitle = label('','lp-heading');
+        header.add(this.detailTitle,{expand:true,x_fill:false,x_align:St.Align.START});
+        header.add_actor(button('Close day',() => this._closeDetails(),'window-close-symbolic','lp-button lp-action'));
+        this.detailBox.add_actor(header);
+        this.detailScroll = new St.ScrollView({hscrollbar_policy:Gtk.PolicyType.NEVER,
+            vscrollbar_policy:Gtk.PolicyType.AUTOMATIC,overlay_scrollbars:true});
+        this.detailContent = new St.BoxLayout({vertical:true,style_class:'lp-day-content'});
+        this.detailScroll.add_actor(this.detailContent);
+        this.detailBox.add(this.detailScroll,{expand:true,x_fill:true,y_fill:true});
+        this.detailActions = new St.BoxLayout({style_class:'lp-day-actions'});
+        this.noteButton = button('Open daily note',() => this._openDailyNote(),null,'lp-link');
+        this.weekButton = button('View this week',() => this._viewWeek(this.selected.day),null,'lp-link');
+        this.detailActions.add_actor(this.weekButton);
+        this.detailActions.add_actor(this.noteButton);
+        this.detailBox.add_actor(this.detailActions);
+        this.dayLayer.connect('notify::allocation',() => this._queueDayPosition());
+        this.dayScrollSignal = this.scroll.vscroll.adjustment.connect('notify::value',() => this._queueDayPosition());
+        this.frame.connect('key-press-event',(actor,event) => this._onDayKey(event));
+    }
+
+    _onDayKey(event) {
+        if (!this.selected || event.get_key_symbol() !== Clutter.KEY_Escape) return Clutter.EVENT_PROPAGATE;
+        this._closeDetails();
+        return Clutter.EVENT_STOP;
+    }
+
+    _focusDay(actor) {
+        actor.grab_key_focus();
+        if (Cinnamon?.StageInputMode && global.stage_input_mode === Cinnamon.StageInputMode.NORMAL) {
+            // Give the desktop keyboard focus for Escape without grabbing the pointer.
+            global.set_stage_input_mode(Cinnamon.StageInputMode.FOCUSED);
+            this.dayFocusMode = true;
+        }
+    }
+
+    _releaseDayFocus() {
+        if (!this.dayFocusMode) return;
+        this.dayFocusMode = false;
+        const focus = global.stage.get_key_focus();
+        if (global.stage_input_mode === Cinnamon.StageInputMode.FOCUSED && (!focus || this.frame.contains(focus)))
+            global.set_stage_input_mode(Cinnamon.StageInputMode.NORMAL);
+    }
+
+    _queueDayPosition() {
+        if (!this.dead && this.selected && this.detailBox.visible && !this.timers.has('day-position'))
+            this._timer('day-position',0,() => this._positionDayPopup());
+    }
+
+    _positionDayPopup() {
+        if (!this.selected || !this.detailBox.visible) return;
+        const chart = this.rows[this.selected.src].chart;
+        const rect = Calendar.dayBounds(chart.grid,this.selected.day);
+        if (!rect || !chart.actor.has_allocation() || !this.dayLayer.has_allocation()) return;
+        const [frameW,frameH] = this.dayLayer.get_size();
+        const ui = global.ui_scale || 1;
+        let left = 0, top = 0, right = frameW, bottom = frameH;
+        const monitor = Main.layoutManager.findMonitorForActor(chart.actor);
+        if (monitor) {
+            const bounds = this._workBounds(monitor,ui);
+            const [ok1,x1,y1] = this.dayLayer.transform_stage_point(bounds.workX,bounds.workY);
+            const [ok2,x2,y2] = this.dayLayer.transform_stage_point(bounds.workX+bounds.workW,bounds.workY+bounds.workH);
+            if (ok1 && ok2) {
+                left = Math.max(left,x1); top = Math.max(top,y1);
+                right = Math.min(right,x2); bottom = Math.min(bottom,y2);
+            }
+        }
+        // Keep the range controls reachable while a day is pinned.
+        if (this.header.has_allocation()) {
+            const [hx,hy] = this.header.get_transformed_position();
+            const [,hh] = this.header.get_transformed_size();
+            const [ok,,headerEnd] = this.dayLayer.transform_stage_point(hx,hy+hh);
+            if (ok && bottom-headerEnd >= 120*ui) top = Math.max(top,headerEnd);
+        }
+        const visibleW = right-left, visibleH = bottom-top;
+        if (visibleW <= 0 || visibleH <= 0) return;
+        const gap = Math.ceil(6*ui);
+        const width = Math.max(1,Math.min(Math.round(355*ui),visibleW-gap*2));
+        this.detailBox.set_width(width);
+        const maxScroll = Math.max(24,Math.min(245,Math.floor(visibleH/ui)-98));
+        this.detailScroll.set_style('max-height:' + maxScroll + 'px;');
+        const height = this.detailBox.get_preferred_height(width)[1];
+        const [ax,ay] = chart.actor.get_transformed_position();
+        const [aw,ah] = chart.actor.get_transformed_size();
+        const [x,y,w,h] = rect;
+        const sx = aw / chart.grid.width, sy = ah / chart.grid.height;
+        const [ok,lx,ly] = this.dayLayer.transform_stage_point(ax+x*sx,ay+y*sy);
+        if (!ok) return;
+        const [px,py] = popupPosition([lx-left,ly-top,w*sx,h*sy],width,height,visibleW,visibleH,gap);
+        this.detailBox.set_position(Math.round(left+px),Math.round(top+py));
     }
 
     _cursorFor(axis) {
@@ -693,11 +859,19 @@ class Lifeprint extends Desklet.Desklet {
         if (CHESS_KEYS.includes(key)) this._timer('chess-config',1100,() => this._saveChess());
         if (key === 'enabled') this._apply([key]);
         if (key === 'heatmap-order') this._timer('order-normalize',180,() => this._ensureValidOrder());
+        if (key === 'display-year') this.calendarDay = null;
         if (key === 'display-year' || key === 'demo' || key === 'click-behavior') this._closeDetails();
+        if (key === 'demo') {
+            this._notice('');
+            this._stopSyncSpin();
+            this._render();
+            return;
+        }
         this._timer('render',55,() => this._render());
     }
 
     _ctl(args, callback) {
+        const demo = this.p('demo');
         return new Promise(resolve => {
             let proc;
             try {
@@ -713,7 +887,7 @@ class Lifeprint extends Desklet.Desklet {
                 let ok = false;
                 try {
                     const [,out,err] = p.communicate_utf8_finish(res);
-                    if (this.dead) return;
+                    if (this.dead || this.p('demo') !== demo) return;
                     if (!p.get_successful()) {
                         this._notice((err || 'Command failed.').trim().slice(0,250));
                         return;
@@ -779,6 +953,7 @@ class Lifeprint extends Desklet.Desklet {
     applyLevels() { this._saveSection(LEVELS); }
     openDiagnostics() { this._open(path(this.cache,'diagnostics.json')); }
     _open(p) {
+        if (this.p('demo')) { this._notice('Turn off Demo to open your local files.'); return; }
         try { Gio.AppInfo.launch_default_for_uri(file(p).get_uri(),null); }
         catch (e) { this._notice('Could not open file or folder.'); }
     }
@@ -794,11 +969,12 @@ class Lifeprint extends Desklet.Desklet {
     applyImport() { this._import(false); }
     refreshAll() { return this._refresh('all'); }
     async _refresh(s) {
+        if (this.p('demo')) { this._notice('Turn off Demo to sync your sources.'); return false; }
         if (!this.p('enabled')) { this._notice('Enable Lifeprint to sync.'); return false; }
         this._startSyncSpin();
         const source = s === 'combined' ? 'all' : s;
         if ((source === 'all' || source === 'chess') && !await this._saveChess()) return false;
-        if (this.dead) return false;
+        if (this.dead || this.p('demo')) return false;
         return this._ctl(['refresh',source],() => {
             if (this.serviceOn === false) this._notice('Sync queued · Check lifeprint.service');
         });
@@ -824,7 +1000,7 @@ class Lifeprint extends Desklet.Desklet {
         const t = GLib.get_monotonic_time();
         const dt = Math.min(0.08, Math.max(0.008, (t - (this.spinLastTick || t)) / 1e6));
         this.spinLastTick = t;
-        const syncing = Boolean(this.snap && TRACKED.some(s => this.snap.sources?.[s]?.status === 'syncing'));
+        const syncing = !this.p('demo') && Boolean(this.snap && TRACKED.some(s => this.snap.sources?.[s]?.status === 'syncing'));
         const keepGoing = syncing || t < (this.spinUntil || 0);
         const next = (this.spinAngle || 0) + dt * 450;
         if (!keepGoing && next >= 360) {
@@ -883,6 +1059,7 @@ class Lifeprint extends Desklet.Desklet {
     _setYear(y) {
         const currentYear = Math.max(MIN_YEAR, Number((this.today || this._today()).slice(0,4)));
         const next = y === 0 ? 0 : this._clampYear(y, currentYear);
+        this.calendarDay = null;
         this._setSetting('display-year', next);
         this._closeDetails();
         this._render();
@@ -891,6 +1068,61 @@ class Lifeprint extends Desklet.Desklet {
         const currentYear = Math.max(MIN_YEAR, Number((this.today || this._today()).slice(0,4)));
         const y = this.year + delta;
         if (y >= MIN_YEAR && y <= currentYear) this._setYear(y);
+    }
+
+    _calendarAnchor(today) {
+        const current = Number(today.slice(0,4));
+        const year = this._clampYear(this.p('display-year'),current);
+        const day = this.calendarDay || (year === current ? today : year + '-12-31');
+        return day > today ? today : day < FIRST_DAY ? FIRST_DAY : day;
+    }
+
+    _canShowRange(range, today) {
+        return range.start <= today && range.end >= FIRST_DAY;
+    }
+
+    _setCalendarMode(mode, day=this.selected?.day) {
+        if (mode === this._calendarMode()) return;
+        const today = this.today || this._today();
+        if (!day || !this._canShowRange(Calendar.rangeFor(mode,day),today)) day = this._calendarAnchor(today);
+        const anchorYear = Number(day.slice(0,4));
+        const configuredYear = this._clampYear(this.p('display-year'),Number(today.slice(0,4)));
+        if (mode === 'year' && anchorYear !== configuredYear) this._setSetting('display-year',anchorYear);
+        this._setSetting('calendar-mode',mode);
+        this.calendarDay = day >= today && anchorYear === configuredYear ? null : day;
+        this._render();
+    }
+
+    _moveCalendar(delta) {
+        const mode = this._calendarMode();
+        if (mode === 'year') {
+            this._year(delta);
+            return;
+        }
+        const today = this.today || this._today();
+        const day = Calendar.moveDate(this._calendarAnchor(today),mode,delta);
+        if (!this._canShowRange(Calendar.rangeFor(mode,day),today)) return;
+        this.calendarDay = day;
+        this._closeDetails();
+        this._render();
+    }
+
+    _updateCalendarControls(range, anchor) {
+        const mode = range.mode;
+        const title = Calendar.rangeTitle(range);
+        this.periodButton.get_child().set_text(title);
+        this.periodButton.accessible_name = title + ' · Return to current ' + mode;
+        for (const [step,control] of [[-1,this.previousButton],[1,this.nextButton]]) {
+            const nearby = Calendar.rangeFor(mode,Calendar.moveDate(anchor,mode,step));
+            const enabled = this._canShowRange(nearby,this.today);
+            control.accessible_name = (step < 0 ? 'Previous ' : 'Next ') + mode;
+            control.reactive = control.can_focus = enabled;
+            control.set_opacity(enabled ? 255 : 80);
+            if (enabled) control.remove_style_class_name('lp-disabled');
+            else control.add_style_class_name('lp-disabled');
+        }
+        for (const [id,control] of Object.entries(this.calendarButtons))
+            control.set_style_class_name('lp-button lp-mode-button' + (mode === id ? ' lp-active' : ''));
     }
 
     _workBounds(monitor, ui) {
@@ -928,7 +1160,8 @@ class Lifeprint extends Desklet.Desklet {
         const availW = Math.max(Math.ceil(280*ui),bounds.workW - bounds.margin*2);
         const availH = Math.max(Math.ceil(220*ui),bounds.workH - bounds.margin*2);
 
-        const visibleCount = this._gridItems().length || 1;
+        const items = this._gridItems();
+        const visibleCount = items.length || 1;
         const {cols,totalRows,visibleRows} = resolveGrid(visibleCount,this.p('grid-columns'),this.p('grid-rows'));
         const rows = visibleRows > 0 ? visibleRows : Math.max(1,totalRows);
         const density = this.p('scale') / 100;
@@ -941,10 +1174,11 @@ class Lifeprint extends Desklet.Desklet {
         const rowGapPx = Math.ceil(Math.round(sectionGap*density)*ui);
         const totalGaps = (cols-1)*colGapPx;
         const fontCss = Math.max(9,Math.round(this.p('font-size')*density));
-        const headPx = (this.p('show-headings') || this.p('show-stats'))
+        const headPx = (this.p('show-headings') || this.p('show-stats') || items[0] === 'summary')
             ? Math.ceil((fontCss*1.55 + 4)*ui)
             : 0;
-        const headerPx = Math.ceil((this.header?.vertical ? 62 : 30)*scale);
+        const headerPx = Math.max(Math.ceil((this.header?.vertical ? 62 : 30)*scale),
+            this.header?.get_preferred_height?.(availW)?.[1] || 0);
         const chromePx = edges + headerPx + Math.ceil(16*ui);
 
         const maxPlotW = Math.max(60,Math.floor((availW - edges - scrollbar - totalGaps) / cols));
@@ -998,18 +1232,32 @@ class Lifeprint extends Desklet.Desklet {
         if (!this.root || this.dead) return;
         this.today = this._today();
         const currentYear = Math.max(MIN_YEAR, Number(this.today.slice(0,4)));
-        this.year = this._clampYear(this.p('display-year'), currentYear);
+        const anchor = this._calendarAnchor(this.today);
+        const range = Calendar.rangeFor(this._calendarMode(),anchor);
+        if (this.calendarRange?.mode !== range.mode || this.calendarRange?.start !== range.start) {
+            this.hoverDay = this.hoverSource = null;
+            this.tip.hide();
+        }
+        this.calendarRange = range;
+        this.year = range.year;
+        const dates = Calendar.rangeDates(range);
+        const dateYears = [...new Set([range.start.slice(0,4),range.end.slice(0,4)])];
         const demo = this.p('demo');
         const enabled = this.p('enabled');
-        this.dataSources = demo ? example(this.year,this.today) : this.snap?.sources || {};
+        const mode = this._overviewMode();
+        const preview = range.mode === 'year';
+        const week = mode === 'week' ? weekRange(anchor,this.today) : null;
+        this.dataSources = demo ? example(this.year,this.today,week ? [...week.dates,...week.previous] : []) : this.snap?.sources || {};
         this.title.set_text(!enabled ? 'Lifeprint · Paused' : demo ? 'Lifeprint · Demo' : 'Lifeprint');
         const light = this.p('theme') === 'light';
         const ui = global.ui_scale || 1;
         const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
         const bounds = this._workBounds(monitor,ui);
 
-        const metrics = this._summaryMetrics();
+        const metrics = this._summaryMetrics(mode);
         const items = enabled ? this._gridItems(metrics) : [];
+        if (this.selected && (!items.includes(this.selected.src) || this.selected.day < range.start || this.selected.day > range.end))
+            this._closeDetails();
         const {cols,totalRows,visibleRows} = resolveGrid(items.length,this.p('grid-columns'),this.p('grid-rows'));
         const rowsForFit = visibleRows > 0 ? visibleRows : totalRows;
         const sectionGap = this.p('section-gap');
@@ -1056,24 +1304,14 @@ class Lifeprint extends Desklet.Desklet {
         this.title.set_style(`font-size:${Math.max(13,Math.round((font+3)*density))}px;`);
         this.body.set_style(`spacing:${Math.round(sectionGap*density)}px; padding-right:${Math.ceil(4*ui)}px;`);
 
-        this.yearButton.get_child().set_text(String(this.year));
-        const canPrev = this.year > MIN_YEAR;
-        const canNext = this.year < currentYear;
-        this.previousButton.reactive = canPrev;
-        this.previousButton.can_focus = canPrev;
-        this.nextButton.reactive = canNext;
-        this.nextButton.can_focus = canNext;
-        this.previousButton.set_opacity(canPrev ? 255 : 80);
-        this.nextButton.set_opacity(canNext ? 255 : 80);
-        if (canPrev) this.previousButton.remove_style_class_name('lp-disabled');
-        else this.previousButton.add_style_class_name('lp-disabled');
-        if (canNext) this.nextButton.remove_style_class_name('lp-disabled');
-        else this.nextButton.add_style_class_name('lp-disabled');
+        this._updateCalendarControls(range,anchor);
         this._layoutHeader(content,ui);
 
         const arrangement = items.join(',') + ':' + cols;
         if (arrangement !== this.gridArrangement) {
             this.gridArrangement = arrangement;
+            this.hoverDay = this.hoverSource = null;
+            this.tip.hide();
             this.gridBox.remove_all_children();
             items.forEach((src,idx) => {
                 const box = src === 'summary' ? this.summaryCard.actor : this.rows[src].box;
@@ -1093,10 +1331,14 @@ class Lifeprint extends Desklet.Desklet {
             const row = this.rows[src];
             row.box.set_width(plot);
             const data = this.dataSources[src] || {};
+            const allDays = data.days || {};
             const stats = data.years?.[this.year] || FLAT_STATS;
+            const today = sourceToday(src,data,this.today,this.snap?.today);
+            const elapsed = dates.filter(day => day <= today);
             const days = {};
-            for (const [day,n] of Object.entries(data.days || {})) {
-                if (day.startsWith(String(this.year).padStart(4,'0') + '-')) {
+            for (const day of elapsed) {
+                if (Object.hasOwn(allDays,day)) {
+                    const n = allDays[day];
                     // A task with less than a minute of logged time still gets the lightest shade.
                     days[day] = n === 0 && (data.task_counts?.[day] > 0 || data.study_minutes?.[day] > 0) ? 1 : n;
                 }
@@ -1106,28 +1348,38 @@ class Lifeprint extends Desklet.Desklet {
             row.dot.set_style(`background-color:${colorCSS};`);
             row.identity.visible = this.p('show-headings');
             const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
-            const known = stats.active || data.last_success || data.status === 'demo' || src === 'combined';
+            const known = hasHistory(src,data) || Boolean(stats.active);
             const counts = this.p('show-stats') && known;
             const state = STATUS[data.status] || STATUS.pending;
             const needsAttention = src !== 'combined' && !['connected','cached','demo'].includes(data.status) && !cachedOffline;
-            const total = src === 'activitywatch' ? computerTime(stats.total) :
-                src === 'combined' ? quantity(stats.active,'active day') : quantity(stats.total,UNIT[src]);
+            const totals = preview ? stats : rangeTotals(data,elapsed);
+            const total = src === 'activitywatch' ? (!preview && !totals.recorded ? '—' : computerTime(totals.total)) :
+                src === 'combined' ? quantity(totals.active,'active day') : quantity(totals.total,UNIT[src]);
             row.total.set_text(counts ? total : needsAttention ? state : '');
             row.line.visible = row.identity.visible || Boolean(row.total.get_text());
             sampleHeadVisible = sampleHeadVisible || row.line.visible;
+            const values = range.mode !== 'year' ? Object.fromEntries(dates.map(day => [day,weekCellValue(src,data,day,today,known)])) : null;
+            const cutsByYear = dateYears.length > 1 ? Object.fromEntries(dateYears.map(year => [year,data.years?.[year]?.cuts])) : null;
             row.chart.update({
-                year:this.year,width:plot,size:this.p('cell-size'),gap:this.p('cell-gap'),scale,fontSize:font,
-                light,accent,cuts:stats.cuts,days,today:data.today || this.today,radius:this.p('radius'),
+                range,width:plot,size:this.p('cell-size'),gap:this.p('cell-gap'),scale,fontSize:font,
+                light,accent,cuts:stats.cuts,cutsByYear,days,values,today,radius:this.p('radius'),
                 darkerLevels:src === 'activitywatch',
                 maxHeight:maxChartHeight,stretch
-            }, this.selected?.src === src ? this.selected.day : null);
+            });
+            row.chart.highlight(this.hoverDay,this.selected?.day);
             sampleChartHeight = row.chart.grid?.height || sampleChartHeight;
         }
         if (items[0] === 'summary') {
-            if (!sampleChartHeight) sampleChartHeight = Calendar.geometry(this.year,plot,this.p('cell-size'),
-                this.p('cell-gap'),scale,maxChartHeight,stretch).height;
-            const values = metrics.map(id => metricValue(id,this.dataSources,this.year,this.today));
-            this.summaryCard.update(values,plot,sampleChartHeight,ui,fontCss,this.p('show-headings'));
+            const summaryBandHeight = Calendar.geometry(this.year,plot,this.p('cell-size'),
+                this.p('cell-gap'),scale,maxChartHeight,stretch,this.p('radius')).height;
+            if (!sampleChartHeight) sampleChartHeight = summaryBandHeight;
+            const values = metrics.map(id => {
+                if (week) return weekMetricValue(id,this.dataSources,week,this.snap?.today);
+                if (mode === 'month') return monthMetricValue(id,this.dataSources,dates,this.today,this.snap?.today);
+                return metricValue(id,this.dataSources,this.year,this.today);
+            });
+            this.summaryCard.update(values,plot,summaryBandHeight,ui,fontCss,{mode,showHeading:this.p('show-headings'),
+                tooltips:this.p('tooltips')});
             sampleHeadVisible = sampleHeadVisible || this.p('show-headings');
         }
 
@@ -1138,7 +1390,7 @@ class Lifeprint extends Desklet.Desklet {
             : (fitScreen ? bounds.maxHeight : Math.max(240,(monitor?.height || 760) - Math.ceil(28*ui)));
         const monitorCapCss = Math.max(96,Math.floor((availCardHeight - chromeActual) / ui));
         let maxHeightCss = monitorCapCss;
-        if (targetHeight === 0 && visibleRows > 0 && visibleRows < totalRows && sampleChartHeight > 0 && !this.selected) {
+        if (targetHeight === 0 && visibleRows > 0 && visibleRows < totalRows && sampleChartHeight > 0) {
             const headCss = sampleHeadVisible ? Math.round((font+10)*density) : 0;
             const rowCss = Math.ceil(sampleChartHeight/ui) + headCss;
             const gapCss = Math.round(sectionGap*density);
@@ -1151,22 +1403,25 @@ class Lifeprint extends Desklet.Desklet {
             ? targetHeight
             : (chromeActual + rowsForFit * ((sampleHeadVisible ? headPx : 0) + sampleChartHeight) + Math.max(0,rowsForFit-1)*rowGapPx);
 
-        if (this.selected && !items.includes(this.selected.src)) this._closeDetails();
+        if (this.selected && this.p('click-behavior') === 'detail') this._renderDayPopup();
         this._syncStateIndicator();
     }
 
     _layoutHeader(content,uiScale) {
+        this.actions.vertical = false;
         this.actions.remove_style_class_name('lp-actions-compact');
         if (this.actions.get_preferred_width(-1)[1] > content) {
             this.actions.add_style_class_name('lp-actions-compact');
         }
-        const toolbarWidth = this.brand.get_preferred_width(-1)[1] + this.actions.get_preferred_width(-1)[1];
+        const actionsWidth = this.actions.get_preferred_width(-1)[1];
+        this.actions.vertical = actionsWidth > content;
+        const toolbarWidth = this.brand.get_preferred_width(-1)[1] + actionsWidth;
         this.header.vertical = toolbarWidth + 12*uiScale > content;
     }
 
     _syncStateIndicator() {
         if (!this.refreshButton) return;
-        const syncing = TRACKED.some(s => this.snap?.sources?.[s]?.status === 'syncing');
+        const syncing = !this.p('demo') && TRACKED.some(s => this.snap?.sources?.[s]?.status === 'syncing');
         if (syncing) {
             this.refreshButton.add_style_class_name('lp-syncing');
             this._startSyncSpin(300);
@@ -1190,14 +1445,31 @@ class Lifeprint extends Desklet.Desklet {
         }
     }
 
-    _hover(src, day, x, y, actor) {
-        if (!day || !this.p('tooltips')) { this.tip.hide(); return; }
+    _syncDayMarks() {
+        for (const row of Object.values(this.rows || {}))
+            if (row.box.get_parent()) row.chart.highlight(this.hoverDay,this.selected?.day);
+    }
+
+    _dayInfo(src, day, detail) {
         const data = this.dataSources[src] || {};
-        const sourceDay = data.today || this.today;
-        const unknown = !data.last_success && !Object.hasOwn(data.days || {},day) && src !== 'combined' && !this.p('demo');
-        const info = day > sourceDay ? 'Future date' : unknown ? 'No data yet' : dayQuantity(src,day,data);
+        const today = sourceToday(src,data,this.today,this.snap?.today);
+        if (day > today) return 'Future date';
+        if (src !== 'activitywatch' && !hasHistory(src,data) && !detail?.count) return 'No data yet';
+        return dayQuantity(src,day,data,detail);
+    }
+
+    _hover(src, day, x, y, actor) {
+        if (!day && this.hoverSource && this.hoverSource !== src) return;
+        if (this.hoverDay !== day || this.hoverSource !== src) {
+            this.hoverDay = day;
+            this.hoverSource = day ? src : null;
+            this._syncDayMarks();
+        }
+        if (!day || !this.p('tooltips') || day === this.selected?.day) { this.tip.hide(); return; }
+        const data = this.dataSources[src] || {};
+        const info = this._dayInfo(src,day);
         const breakdown = src === 'combined' && this.p('tooltip-detail') === 'full' ? '\n' +
-            this._orderedCore().map(s => LABEL[s] + '   ' + dayQuantity(s,day,this.dataSources[s])).join('\n') : '';
+            this._orderedCore().map(s => LABEL[s] + '   ' + this._dayInfo(s,day)).join('\n') : '';
         const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
         const extra = this.p('tooltip-detail') === 'full' && data.status &&
             !['connected','cached','demo'].includes(data.status) && !cachedOffline
@@ -1213,87 +1485,135 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _closeDetails() {
+        this._releaseDayFocus();
+        const chart = this.rows?.[this.selected?.src]?.chart.actor;
+        const focus = global.stage?.get_key_focus?.();
+        if (focus && this.detailBox?.contains(focus)) chart?.grab_key_focus();
         this.selected = null;
+        this.hoverDay = this.hoverSource = this.detailResponse = null;
+        this.popupData = this.popupResponse = null;
         this.detailTicket = (this.detailTicket || 0) + 1;
         this.detailBox?.hide();
+        this.tip?.hide();
+        this._syncDayMarks();
     }
     _select(src,day) {
         if (this.p('click-behavior') === 'none') return;
         this.tip.hide();
-        if (this.selected?.src === src && this.selected.day === day) this._closeDetails();
-        else {
-            this.selected = {src,day};
-            if (this.p('click-behavior') === 'detail') this._dayDetails(true);
+        if (this.selected?.day === day) {
+            this._closeDetails();
+            return;
         }
-        this._render();
+        this.selected = {src,day};
+        this.detailResponse = null;
+        this.hoverDay = this.hoverSource = null;
+        this._syncDayMarks();
+        if (this.p('click-behavior') === 'detail') this._dayDetails(true);
+        else this._focusDay(this.rows[src].chart.actor);
     }
 
-    _dayDetails(animate=false) {
+    _dayDetails(opening=false) {
         const {src,day} = this.selected;
         const ticket = this.detailTicket = (this.detailTicket || 0) + 1;
-        const show = details => {
-            if (this.dead || this.detailTicket !== ticket) return;
-            this.detailBox.destroy_all_children();
-            const line = new St.BoxLayout();
-            const title = label(LABEL[src] + '   ·   ' + prettyDate(day),'lp-heading');
-            line.add(title,{expand:true,x_fill:false,x_align:St.Align.START});
-            line.add_actor(button('Close',() => { this._closeDetails(); this._render(); },'window-close-symbolic','lp-button lp-action'));
-            this.detailBox.add_actor(line);
-            const names = src === 'combined' ? this._orderedCore() : [src];
-            const events = [];
-            const counts = [];
-            let entries = 0;
-            for (const s of names) {
-                const d = details?.[s];
-                counts.push((src === 'combined' ? LABEL[s] + ' ' : '') + dayQuantity(s,day,this.dataSources[s],d));
-                entries += d?.entries || 0;
-                for (const e of (d?.events || [])) events.push({...e,source:s});
+        if (opening) {
+            this._renderDayPopup();
+            this.detailScroll.vscroll.adjustment.value = 0;
+            this._focusDay(this.detailBox);
+            if (this.p('animations')) {
+                this.detailBox.opacity = 180;
+                this.detailBox.ease({opacity:255,duration:100,mode:Clutter.AnimationMode.EASE_OUT_QUAD});
             }
-            const totals = label(counts.join('   ·   '),'lp-muted');
-            wrap(totals);
-            this.detailBox.add_actor(totals);
-            events.sort((a,b) => (b.at || '').localeCompare(a.at || ''));
-            for (const e of events.slice(0,8)) {
-                const suffix = (e.source === 'readest' || e.source === 'journal')
-                    ? '   ·   ' + quantity(e.count,UNIT[e.source])
-                    : (e.count > 1 ? '   ×' + e.count : '');
-                const text = (e.at && e.source === 'github' ? 'Repository total   ' : e.at ? dateAt(e.at,this.snap?.timezone,'%H:%M') + '   ' : '') +
-                    (e.title || LABEL[e.source]) + suffix;
-                const safe = /^https:\/\/(github\.com|(?:www\.)?chess\.com|lichess\.org)\//i.test(e.url);
-                if (safe) {
-                    const link = button(text,() => {
-                        try { Gio.AppInfo.launch_default_for_uri(e.url,null); }
-                        catch (err) { this._notice('Could not open the link.'); }
-                    },null,'lp-link');
-                    ellipsize(link.get_child());
-                    link.x_align = Clutter.ActorAlign.START;
-                    this.detailBox.add_actor(link);
-                } else {
-                    const eventLabel = label(text);
-                    wrap(eventLabel);
-                    this.detailBox.add_actor(eventLabel);
-                }
+        }
+        if (!this.p('demo') && day <= this.today) this._ctl(['day',src,day,'--journal-note'],response => {
+            if (this.dead || this.p('demo') || this.detailTicket !== ticket) return;
+            this.detailResponse = response;
+            this._renderDayPopup();
+        });
+    }
+
+    _openDailyNote() {
+        const pin = this.selected;
+        if (!pin || !this.detailResponse?.journal_note || this.p('demo')) return;
+        this._ctl(['day','journal',pin.day,'--journal-note'],response => {
+            if (this.selected !== pin || this.dead || this.p('demo')) return;
+            const note = response.journal_note;
+            if (!note || !GLib.path_is_absolute(note)) {
+                this.noteButton.hide();
+                this._notice('The daily note is no longer available.');
+                return;
             }
-            if (entries > 8) this.detailBox.add_actor(label('Latest 8 of ' + quantity(entries,'record'),'lp-muted'));
-            const state = this.dataSources[src];
-            const cachedOffline = state?.status === 'disconnected' && Boolean(state?.last_success);
-            if (state?.last_error && !cachedOffline) { const l = label(state.last_error,'lp-muted'); wrap(l); this.detailBox.add_actor(l); }
-            this.detailBox.show();
-            if (animate) this._timer('detail-scroll',90,() => {
-                const a = this.scroll.vscroll.adjustment;
-                a.value = Math.max(a.lower,a.upper - a.page_size);
-            });
-            if (animate && this.p('animations')) {
-                this.detailBox.opacity = 160;
-                this.detailBox.ease({opacity:255,duration:120,mode:Clutter.AnimationMode.EASE_OUT_QUAD});
+            try { Gio.AppInfo.launch_default_for_uri('obsidian://open?path=' + encodeURIComponent(note),null); }
+            catch (err) { this._notice('Could not open Obsidian.'); }
+        });
+    }
+
+    _renderDayPopup() {
+        const {src,day} = this.selected;
+        const light = this.p('theme') === 'light';
+        this.detailBox.set_style_class_name(light ? 'lp-day-popup lp-light' : 'lp-day-popup');
+        this.detailBox.set_style('font-size:' + Math.max(9,Math.round(this.p('font-size') * this.p('scale') / 100)) + 'px;');
+        this.detailTitle.set_text(prettyDate(day));
+        const sources = this._orderedSources().filter(s => s !== 'combined' &&
+            (this.p('show-' + s) || (src === 'combined' && CORE.includes(s))));
+        // Moving or resizing a pinned desklet should preserve its links, scroll position, and focus.
+        const key = [src,day,this.today,...sources].join('/');
+        if (this.popupData !== this.dataSources || this.popupKey !== key || this.popupResponse !== this.detailResponse) {
+            this.popupData = this.dataSources;
+            this.popupKey = key;
+            this.popupResponse = this.detailResponse;
+            this._fillDayContent(src,day,sources,this.detailResponse?.details || {});
+        }
+        this.noteButton.visible = !this.p('demo') && Boolean(this.detailResponse?.journal_note);
+        const mode = this._calendarMode();
+        this.weekButton.visible = day <= this.today && mode !== 'week';
+        this.detailActions.visible = this.noteButton.visible || this.weekButton.visible;
+        this.detailBox.show();
+        this._positionDayPopup();
+        this._queueDayPosition();
+    }
+
+    _fillDayContent(src, day, sources, details) {
+        this.detailContent.destroy_all_children();
+        for (const s of sources) {
+            const row = new St.BoxLayout({style_class:'lp-section-head'});
+            row.add(label(LABEL[s],s === src ? 'lp-heading' : 'lp-muted'),{expand:true,x_fill:false,x_align:St.Align.START});
+            const value = label(this._dayInfo(s,day,details[s]),'lp-stat-num',Clutter.ActorAlign.END);
+            ellipsize(value);
+            row.add_actor(value);
+            this.detailContent.add_actor(row);
+        }
+        const events = Object.entries(details).flatMap(([source,d]) => d.events.map(e => ({...e,source})));
+        const entries = Object.values(details).reduce((n,d) => n + d.entries,0);
+        if (events.length) this.detailContent.add_actor(label(LABEL[src] + ' records','lp-heading lp-records-title'));
+        events.sort((a,b) => (b.at || '').localeCompare(a.at || ''));
+        for (const e of events.slice(0,8)) {
+            const suffix = (e.source === 'readest' || e.source === 'journal') ? '   ·   ' + quantity(e.count,UNIT[e.source]) :
+                (e.count > 1 ? '   ×' + e.count : '');
+            const text = (e.at && e.source === 'github' ? 'Repository total   ' : e.at ? dateAt(e.at,this.snap?.timezone,'%H:%M') + '   ' : '') +
+                (e.title || LABEL[e.source]) + suffix;
+            if (/^https:\/\/(github\.com|(?:www\.)?chess\.com|lichess\.org)\//i.test(e.url)) {
+                const link = button(text,() => {
+                    try { Gio.AppInfo.launch_default_for_uri(e.url,null); }
+                    catch (err) { this._notice('Could not open the link.'); }
+                },null,'lp-link');
+                ellipsize(link.get_child());
+                this.detailContent.add_actor(link);
+            } else {
+                const eventLabel = label(text);
+                wrap(eventLabel);
+                this.detailContent.add_actor(eventLabel);
             }
-        };
-        show(null);
-        if (!this.p('demo')) this._ctl(['day',src,day],r => show(r.details));
+        }
+        if (entries > 8) this.detailContent.add_actor(label('Latest 8 of ' + quantity(entries,'record'),'lp-muted'));
+        const state = this.dataSources[src];
+        if (state?.last_error && !(state.status === 'disconnected' && state.last_success)) {
+            const error = label(state.last_error,'lp-muted'); wrap(error); this.detailContent.add_actor(error);
+        }
     }
 
     on_desklet_removed() {
         this._endResize(false);
+        this._releaseDayFocus();
         this.dead = true;
         for (const id of this.timers.values()) GLib.source_remove(id);
         this.timers.clear();
@@ -1305,10 +1625,12 @@ class Lifeprint extends Desklet.Desklet {
         if (this.dragSignal) this._draggable.disconnect(this.dragSignal);
         if (this.layoutSignal) Main.layoutManager.disconnect(this.layoutSignal);
         if (this.workareaSignal && global.display?.disconnect) global.display.disconnect(this.workareaSignal);
+        if (this.dayScrollSignal) this.scroll.vscroll.adjustment.disconnect(this.dayScrollSignal);
         this.cancellable.cancel();
         for (const proc of this.childrenProc) { try { proc.force_exit(); } catch (e) {} }
         this.childrenProc.clear();
         for (const row of Object.values(this.rows)) row.chart.dispose();
+        this.summaryCard?.actor.destroy();
         this.tip.destroy();
         // Guard against Cinnamon's 500ms DESKLET_DESTROY_TIME race: if a reloaded desklet
         // has already registered in Main.settingsManager under the same uuid/instanceId,

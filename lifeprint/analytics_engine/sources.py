@@ -7,7 +7,7 @@ import math
 import statistics as py_stats
 
 from ..config import CORE, SOURCES
-from ..database import detail as db_day_detail, iso_time
+from ..database import detail as db_day_detail, effective_event_rows, iso_time
 from .aggregations import _aggregate_buckets, cumulative_series
 from .comparisons import _bucket_sparkline, fmt_minutes
 from .selectors import DateWindow, iter_dates
@@ -83,29 +83,9 @@ def character_level_from_xp(xp: float) -> dict:
 
 def load_effective_events(db, src: str, min_day: str, max_day: str) -> list[dict]:
     """Load deduplicated effective rows for a source within [min_day, max_day], preferring live events over imports."""
-    conf = db.execute("SELECT stream FROM source_config WHERE source=?", (src,)).fetchone()
-    active_stream = conf[0] if conf else ""
-    streams = [s for s in ("import:" + src, active_stream) if s]
-    by_day_kind = defaultdict(lambda: {"event": [], "summary": []})
-    for stream in streams:
-        rows = db.execute(
-            """SELECT local_date, occurred_at_utc, activity_count, kind, title, url, metadata_json
-               FROM activity_events
-               WHERE stream=? AND local_date>=? AND local_date<=?
-               ORDER BY local_date, occurred_at_utc, id""",
-            (stream, min_day, max_day),
-        ).fetchall()
-        per_stream = defaultdict(lambda: {"event": [], "summary": []})
-        for r in rows:
-            per_stream[r["local_date"]][r["kind"]].append(dict(r))
-        for day, kinds in per_stream.items():
-            by_day_kind[day] = kinds
-    resolved = []
-    for day in sorted(by_day_kind):
-        kinds = by_day_kind[day]
-        chosen = kinds["event"] if kinds["event"] else kinds["summary"]
-        resolved.extend(chosen)
-    return resolved
+    fields = ("local_date", "occurred_at_utc", "activity_count", "kind", "title", "url", "metadata_json")
+    return [{field: row[field] for field in fields}
+            for row in effective_event_rows(db, src, min_day, max_day)]
 
 
 def extract_window_events_analytics(

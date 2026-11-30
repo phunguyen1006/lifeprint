@@ -81,6 +81,45 @@ group('Calendar coordinates across 400 Gregorian years',() => {
     assert(cal.geometry(2012,640,9,3,1).columns===54,'leap Sunday needs 54 columns');
     assert(cal.geometry(2100,640,9,3,1).length===365,'century rule');
 });
+group('Month and week grid dates, scaling, and hit testing',() => {
+    const month = cal.rangeFor('month','2024-02-29');
+    assert(month.start === '2024-02-01' && month.end === '2024-02-29','leap month boundaries');
+    assert(cal.rangeDates(cal.rangeFor('month','2100-02-20')).length === 28,'February in a common century year');
+    assert(cal.moveDate('2024-01-31','month',1) === '2024-02-29' &&
+        cal.moveDate('2024-02-29','year',1) === '2025-02-28','month and year moves clamp to valid days');
+    assert(cal.rangeTitle(month) === 'Feb 2024','English month title');
+    const week = cal.rangeFor('week','2025-01-01');
+    assert(week.start === '2024-12-30' && week.end === '2025-01-05','week spans both years');
+    assert(cal.rangeTitle(week).includes('2024') && cal.rangeTitle(week).includes('2025'),'both years visible in the week title');
+    assert(cal.moveDate('2024-03-10','week',1) === '2024-03-17','civil dates across DST');
+
+    for (const [mode,anchor,rows,cols] of [['month','2021-02-14',2,14],['month','2024-02-29',2,15],['month','2026-11-29',2,15],
+        ['month','2026-12-10',2,16],['week','2026-12-31',1,7],['week','2026-09-02',1,7]]) {
+        const range = cal.rangeFor(mode,anchor);
+        for (const [width,scale] of [[635,1],[117,0.7],[450,1.6],[930,2]]) {
+            const expectedRows = mode === 'month' && width < 300 * scale ? 4 : rows;
+            const expectedCols = mode === 'month' && width < 300 * scale ? Math.ceil(cal.rangeDates(range).length / 4) : cols;
+            const grid = cal.rangeGeometry(range,width,9,3,scale,104,true,2);
+            assert(grid.rows===expectedRows && grid.columns===expectedCols,'responsive multi-row month and 7-day week grid');
+            assert(grid.cellWidth>0 && grid.cellHeight>0 && (expectedCols-1)*grid.pitchX+grid.cellWidth<=width+0.01,'positive responsive cells fit cleanly');
+            const dates = cal.rangeDates(range);
+            assert(grid.length === dates.length,'geometry covers the requested dates');
+            for (const day of dates) {
+                const [x,y,w,h] = cal.dayBounds(grid,day);
+                assert(x+w<=width+0.01 && y+h<=grid.height+0.01,'every cell fits');
+                assert(cal.hit(grid,x+w/2,y+h/2)===day,'rectangular hit test');
+                assert(!cal.hit(grid,x+w+0.01,y+h/2),'horizontal gap');
+            }
+            if (grid.length % expectedCols)
+                assert(!cal.hit(grid,(expectedCols-1)*grid.pitchX+grid.cellWidth/2,(expectedRows-1)*grid.pitchY+grid.cellHeight/2),'trailing blanks');
+        }
+    }
+    const wk = cal.rangeGeometry(week,642,9,3,1.1,101,true,2);
+    const mo = cal.rangeGeometry(month,642,9,3,1.1,101,true,2);
+    assert(mo.rows===2 && mo.height<=101 && mo.cellWidth>=32 && mo.cellHeight>=36,'month fits 101px row budget with near-square tiles');
+    assert(wk.rows===1 && wk.height<=101 && wk.cellHeight>=56,'week fits 101px row budget with zero scroll');
+    assert(wk.cellRadius>mo.cellRadius && cal.rangeGeometry(week,635,9,3,1,105,true,0).cellRadius===0,'proportional cell corner radii respect zero');
+});
 group('Pinned year overview, statistic choices, and recording coverage',() => {
     const desk = Object.create(ui.Lifeprint.prototype);
     const options = Object.fromEntries(Object.entries(schema).map(([key,entry]) => [key,entry.default]));
@@ -100,7 +139,14 @@ group('Pinned year overview, statistic choices, and recording coverage',() => {
     for (const [i,id] of ['anki_reviews','none','anki_reviews'].entries()) options[summary.SLOT_KEYS[i]] = id;
     assert(desk._summaryMetrics().join() === 'anki_reviews','hidden and repeated statistics use no extra space');
     for (const key of summary.SLOT_KEYS) options[key] = 'none';
-    assert(!desk._gridItems().length,'no empty overview when all slots are off');
+    assert(!desk._gridItems().length,'no empty overview when all year slots are off');
+    options['calendar-mode'] = 'month';
+    assert(desk._gridItems().join() === 'summary' && desk._summaryMetrics(desk._overviewMode()).join() ===
+        'active_days,journal_words,computer_time','month has its own overview settings');
+    options['calendar-mode'] = 'week';
+    assert(desk._gridItems().join() === 'summary' && desk._summaryMetrics(desk._overviewMode()).join() ===
+        'anki_days,reading_time,task_time','week has its own overview settings');
+    assert(!('summary-mode' in schema),'summary-mode preview toggle removed from schema');
     assert(!summary.selectedMetrics(['unknown',null]).length,'unknown saved choices are ignored');
 
     const today = '2026-11-28';
@@ -127,6 +173,184 @@ group('Pinned year overview, statistic choices, and recording coverage',() => {
         assert(summary.selectedMetrics([id]).length === 1,'selectable metric ' + id);
         assert(summary.metricValue(id,demoSources,2026,today).value !== '—','demo metric ' + id);
     }
+});
+group('Monthly totals and readable weekly values',() => {
+    const dates = cal.rangeDates(cal.rangeFor('month','2026-11-05'));
+    const today = '2026-11-05';
+    const sources = {
+        combined:{days:{'2026-10-31':2,'2026-11-01':4,'2026-11-05':2,'2026-11-06':3}},
+        journal:{status:'connected',days:{'2026-11-01':225,'2026-11-05':375,'2026-11-06':450}},
+        activitywatch:{status:'connected',days:{'2026-11-01':0,'2026-11-04':378,'2026-11-08':900}},
+        anki:{status:'connected',today:'2026-11-04',days:{'2026-11-01':0,'2026-11-05':98},
+            study_minutes:{'2026-11-01':2,'2026-11-05':15}}
+    };
+    const read = id => summary.monthMetricValue(id,sources,dates,today).value;
+    assert(read('active_days') === '2' && read('journal_words') === '600','month totals exclude other months and future dates');
+    assert(read('computer_time') === '6h 18m' && read('anki_days') === '1 day','durations and Anki rollover');
+    assert(summary.monthMetricValue('computer_time',sources,dates,'2026-11-02').value === '0m','observed zero');
+    assert(summary.monthMetricValue('computer_time',sources,cal.rangeDates(cal.rangeFor('month','2026-10-01')),today).value === '—','no observation');
+    const cell = (src,day,data=sources[src]) => ui.weekCellValue(src,data,day,today,true);
+    assert(cell('activitywatch','2026-11-02').text === '—' && cell('activitywatch','2026-11-01').text === '0m','missing and idle computer days');
+    assert(cell('activitywatch','2026-11-04').text === '6h 18m' && cell('activitywatch','2026-11-08').text === '—','duration and future day');
+    assert(cell('anki','2026-11-05').text === '98 reviews' && cell('anki','2026-11-05').compact === '98','compact weekly count');
+    assert(cell('super_productivity','2026-11-05',{days:{'2026-11-05':0},task_counts:{'2026-11-05':2}}).text === '<1m','sub-minute use');
+    for (const key of summary.MONTH_SLOT_KEYS)
+        for (const id of Object.values(schema[key].options).filter(id => id !== 'none'))
+            assert(summary.selectedMetrics([id],'month').length === 1,'month setting ' + id);
+});
+group('Weekly overview, matched complete days, source coverage, and year boundaries',() => {
+    const today = '2025-01-02', week = summary.weekRange(today,today);
+    assert(week.dates[0] === '2024-12-30' && week.dates[6] === '2025-01-05' && week.previous[0] === '2024-12-23',
+        'weeks follow Monday–Sunday across New Year');
+    const sources = {
+        readest:{status:'connected',days:{'2024-12-23':25,'2024-12-24':15,'2024-12-25':5,'2024-12-26':220,
+            '2024-12-30':25,'2024-12-31':20,'2025-01-01':15,'2025-01-02':40,'2025-01-03':80}},
+        activitywatch:{status:'connected',days:{'2024-12-30':0,'2024-12-31':60}},
+        anki:{status:'connected',today:'2025-01-01',days:{'2024-12-30':35,'2025-01-01':0,'2025-01-02':8},
+            study_minutes:{'2024-12-30':10,'2025-01-01':1}}
+    };
+    const value = (id,range=week) => summary.weekMetricValue(id,sources,range);
+    const reading = value('reading_time');
+    assert(reading.value === '1h 40m' && reading.delta === '+15m vs last week','today contributes only to the headline');
+    assert(reading.note.includes('2024') && reading.note.includes('2025') && reading.note.includes(' vs '),'both comparison ranges');
+    assert(value('anki_days').value === '2 days' && value('anki_days').delta === '+1 day vs last week','Anki rollover and study days');
+    assert(value('computer_time').value === '1h' && value('computer_time').delta === '—' &&
+        value('computer_time').note.includes('2 of 4 days'),'partial recordings give a total without a misleading delta');
+    const monday = summary.weekRange('2024-12-30','2024-12-30');
+    assert(value('computer_time',monday).value === '0m' && value('computer_time',monday).note.includes('No complete days'),'Monday and recorded idle day');
+    assert(value('task_time').value === '—','source never synced');
+    const old = summary.weekRange('2024-12-23',today);
+    assert(value('computer_time',old).value === '—' && value('reading_time',old).value === '4h 25m','whole historical week');
+    assert(summary.weekRange('2024-03-10',today).dates[6] === '2024-03-10','DST Sunday');
+    const sample = demo.example(2025,today,[...week.dates,...week.previous]);
+    const dec = demo.example(2024,today);
+    for (const day of week.previous) assert(sample.anki.days[day] === dec.anki.days[day],'demo previous year');
+    for (const key of summary.WEEK_SLOT_KEYS) {
+        for (const id of Object.values(schema[key].options).filter(id => id !== 'none'))
+            assert(summary.selectedMetrics([id],'week').length && summary.weekMetricValue(id,sample,week).value !== '—','weekly option '+id);
+    }
+});
+group('Linked day outlines, pin actions, and popover placement',() => {
+    const state = Object.create(ui.Lifeprint.prototype);
+    const opts = {'tooltips':false,'click-behavior':'detail','display-year':2024,'calendar-mode':'year'};
+    state.p = key => opts[key];
+    const marker = () => ({set_size(w,h){this.size=[w,h];}});
+    state.rows = {};
+    for (const src of ['chess','journal','anki','readest','super_productivity','github','activitywatch']) {
+        const chart = Object.assign(Object.create(heat.Heatmap.prototype),{
+            hoverMark:marker(),pinMark:marker(),grid:cal.geometry(2024,600,9,3,1),actor:{grab_key_focus(){}}
+        });
+        state.rows[src] = {chart,box:{get_parent:()=>true}};
+    }
+    state.tip = {hide(){}};
+    const all = Object.values(state.rows).map(row => row.chart);
+    state.today = '2024-03-10';
+    state._hover('anki','2024-02-29',1,1,null);
+    assert(all.every(c=>c.hoverMark.visible && c.hover === '2024-02-29'),'one hover outlines all visible sources with tooltips off');
+    const [mx,my,size] = cal.dayBounds(all[0].grid,'2024-02-29');
+    assert(all.every(c=>c.hoverMark.translation_x===Math.round(mx) && c.hoverMark.translation_y===Math.round(my) &&
+        c.hoverMark.size[0]===Math.round(size)), 'overlays match the painted leap-day cell');
+    state._hover('chess','2024-03-01',1,1,null);
+    state._hover('anki',null);
+    assert(all.every(c=>c.hover === '2024-03-01'),'a late leave from another chart preserves the new hover');
+    const responses = [], renders = [];
+    state._renderDayPopup = () => renders.push(state.selected.day);
+    state.detailBox = {grab_key_focus(){},hide(){}};
+    state.detailScroll = {vscroll:{adjustment:{value:0}}};
+    state._ctl = (args,callback) => responses.push(callback);
+    state._select('anki','2024-02-29');
+    state._hover('anki',null);
+    assert(all.every(c=>c.pinMark.visible && c.selected === '2024-02-29'),'pin persists after leaving');
+    state._select('chess','2024-03-01');
+    responses[0]({journal_note:'/old'});
+    assert(!state.detailResponse,'stale day response ignored');
+    responses[1]({journal_note:'/current'});
+    assert(state.detailResponse.journal_note === '/current','current response accepted');
+    state._select('readest','2024-03-01');
+    assert(!state.selected && all.every(c=>!c.pinMark.visible),'same day from any heatmap unpins');
+    opts['click-behavior']='select';
+    state._select('readest','2024-02-29');
+    assert(state.selected && responses.length === 2,'select-only mode pins without loading details');
+    assert(state._onDayKey({get_key_symbol:()=>Clutter.KEY_Escape})===Clutter.EVENT_STOP && !state.selected,'Escape unpins');
+    state._select('readest','2024-02-29');
+    let switchedTo = null;
+    state._setCalendarMode = (mode,day) => { switchedTo = [mode,day]; };
+    state._viewWeek('2024-02-29');
+    assert(switchedTo && switchedTo[0]==='week' && switchedTo[1]==='2024-02-29','View this week switches to week calendar for the pinned day');
+    state._closeDetails();
+    opts['click-behavior']='none';
+    state._select('readest','2024-02-29');
+    assert(!state.selected && responses.length===2,'disabled clicks leave no selection or request');
+    for (const [w,h] of [[1300,599],[280,190],[650,400]]) {
+        const pw = Math.min(355,w-12), ph = Math.min(255,h-12);
+        for (const cell of [[5,8,8,8],[w-16,h-16,8,8],[w/2,h/2,8,8]]) {
+            const [x,y] = ui.popupPosition(cell,pw,ph,w,h,6);
+            assert(x>=0 && x+pw<=w && y>=0 && y+ph<=h,'popover stays within the desklet');
+        }
+    }
+});
+group('Calendar mode changes through the desklet render path',() => {
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const options = Object.fromEntries(Object.entries(schema).map(([key,entry]) => [key,entry.default]));
+    Object.assign(options,{'grid-columns':2,'custom-width':1328,'custom-height':620,'click-behavior':'select'});
+    const actor = () => ({
+        show(){ this.visible=true; },hide(){ this.visible=false; },
+        set_style(){},set_style_class_name(){},remove_style_class_name(){},add_style_class_name(){},
+        set_width(w){ this.width=w; },set_height(h){ this.height=h; },set_size(w,h){ this.width=w; this.height=h; },
+        set_text(text){ this.text=text; },get_text(){ return this.text; },get_child(){ return this; },
+        get_parent(){ return this.parent; },set_opacity(){},get_preferred_height(){ return [26,26]; }
+    });
+    for (const field of ['root','title','tip','body','scroll','header','periodButton','previousButton','nextButton'])
+        desk[field] = actor();
+    desk.calendarButtons = {year:actor(),month:actor(),week:actor()};
+    desk.gridBox = {remove_all_children(){}};
+    desk.gridLayout = {attach(child){ child.parent=desk.gridBox; },set_column_spacing(){},set_row_spacing(){}};
+    desk.summaryCard = {actor:actor(),update(values,w,h,uiScale,font,view){ this.values=values; this.width=w; this.height=h; this.view=view; }};
+    desk.rows = Object.fromEntries(ui.resolveOrder(null).map(src => [src,{
+        box:actor(),line:actor(),identity:actor(),dot:actor(),total:actor(),
+        chart:Object.assign(Object.create(heat.Heatmap.prototype),{actor:actor(),hoverMark:actor(),pinMark:actor(),canvas:{queue_repaint(){}}})
+    }]));
+    desk._layoutHeader = () => {};
+    desk.p = key => options[key];
+    desk._setSetting = (key,value) => { options[key]=value; };
+    desk._today = () => '2025-01-03';
+    Main.layoutManager = {primaryMonitor:{width:1366,height:768}};
+    desk.snap = {today:'2025-01-03',sources:{
+        combined:{days:{'2024-12-31':1,'2025-01-03':3},years:{2025:{active:1,total:3,cuts:[1,2,3]}}},
+        activitywatch:{status:'connected',days:{'2024-12-31':150,'2025-01-01':0,'2025-01-03':120},
+            years:{2024:{total:150,cuts:[60,120,180]},2025:{total:120,active:1,cuts:[120,240,360]}}},
+        journal:{status:'connected',days:{'2024-12-31':400,'2025-01-03':600},years:{2025:{total:600,cuts:[99,299,699]}}}
+    }};
+    desk._render();
+    const watch = desk.rows.activitywatch;
+    const width = desk.root.width, plot = watch.chart.grid.width;
+    const summaryW = desk.summaryCard.width, summaryH = desk.summaryCard.height;
+    assert(desk.periodButton.text==='2025' && !desk.nextButton.reactive && desk.summaryCard.view.mode==='year','year overview on launch');
+    desk.selected = {src:'activitywatch',day:'2025-01-01'};
+    desk._setCalendarMode('month');
+    assert(desk.periodButton.text==='Jan 2025' && desk.summaryCard.view.mode==='month',
+        'month title drives its overview');
+    assert(desk.summaryCard.width===summaryW && desk.summaryCard.height===summaryH,'summary frame stays locked in month mode');
+    assert(watch.total.text==='2h' && watch.chart.view.values['2025-01-03'].text==='2h' &&
+        desk.summaryCard.values.map(v=>v.value).join()==='1,600,2h','January excludes December and passes cell values');
+    assert(watch.chart.pinMark.visible && desk.selected.day==='2025-01-01','month keeps the pin');
+    const monthCell = watch.chart.pinMark.height;
+    desk._setCalendarMode('week');
+    assert(desk.summaryCard.width===summaryW && desk.summaryCard.height===summaryH,'summary frame stays locked in week mode');
+    assert(watch.chart.grid.rows===1 && watch.chart.pinMark.height>monthCell && desk.selected?.day==='2025-01-01','week redraws the same pin');
+    assert(watch.total.text==='4h 30m' && watch.chart.view.values['2025-01-01'].text==='0m' &&
+        watch.chart.view.values['2025-01-02'].text==='—' && watch.chart.view.cutsByYear['2024'][0]===60,'week includes December and its own thresholds');
+    assert(desk.root.width===width && watch.chart.grid.width===plot && desk._gridItems().length===8,'same two-column layout');
+    desk._moveCalendar(-1);
+    assert(!desk.selected && desk.calendarRange.start==='2024-12-23' && watch.total.text==='—','previous week clears out-of-range pin');
+    desk._setCalendarMode('year');
+    assert(desk.periodButton.text==='2024' && desk.p('display-year')===2024,'year follows the browsed date');
+    desk._setCalendarMode('month');
+    desk._setYear(0);
+    assert(desk.periodButton.text==='Jan 2025' && desk.p('calendar-mode')==='month','return to present in the selected mode');
+    desk.calendarDay = '2023-01-01';
+    desk._setCalendarMode('week');
+    assert(desk.calendarRange.start==='2022-12-26' && !desk.previousButton.reactive,'first supported week displays all seven dates');
 });
 group('English month labels, Cairo rendering, and scaling',() => {
     const pic=new Cairo.ImageSurface(Cairo.Format.ARGB32,680,800);
@@ -165,6 +389,22 @@ group('English month labels, Cairo rendering, and scaling',() => {
         }
     }
     pic.writeToPNG(GLib.build_filenamev([dataDir,'native-render.png']));
+    // Verify Month & Week Cairo painting across dark, light, narrow, and ActivityWatch modes
+    for (const mode of ['month','week']) {
+        const range = cal.rangeFor(mode,'2024-11-26');
+        const dates = cal.rangeDates(range);
+        for (const [w,light,aw] of [[640,false,false],[640,true,true],[320,false,false]]) {
+            const g = cal.rangeGeometry(range,w,9,3,1,103,true,2);
+            const srf = new Cairo.ImageSurface(Cairo.Format.ARGB32,w,g.height);
+            const ctx = new Cairo.Context(srf);
+            const src = aw ? 'activitywatch' : 'anki';
+            const values = ui.weekCellValue ? Object.fromEntries(dates.map(d => [d,ui.weekCellValue(src,data[src],d,'2024-11-26',true)])) : null;
+            cal.paint(ctx,g,cal.calendarCells(g),{scale:1,accent:colors[aw ? 6 : 1],light,
+                cuts:data[src].years[2024].cuts,days:data[src].days,darkerLevels:aw,isDuration:aw,
+                radius:2,today:'2024-11-26',selected:'2024-11-25',fontSize:12,values});
+            ctx.$dispose();
+        }
+    }
     cr.$dispose();
     for(const w of [310,620,740,1360]) for(const s of [.6,1,1.5,2]) {
         const g=cal.geometry(2012,w,9,3,s);
@@ -223,6 +463,27 @@ group('Hover, date selection, and cleanup',() => {
     state.rows={a:{chart:{dispose:()=>state.chartGone=true}}};state.on_desklet_removed();
     assert(!GLib.MainContext.default().find_source_by_id(timer) && state.cancellable.is_cancelled(),'timer/cancel');
     assert(state.monitorGone && state.settingsGone && state.chartGone && state.tipGone,'cleanup');
+});
+group('Demo clears live details and discards pending day requests',() => {
+    const state = Object.create(ui.Lifeprint.prototype);
+    state.ready = true;
+    state.today = '2024-02-29';
+    state.selected = {src:'readest',day:state.today};
+    state.detailResponse = {journal_note:'fixture'};
+    state.timers = new Map();
+    let pending, rendered = false;
+    state._render = () => { rendered = true; };
+    state._renderDayPopup = () => { throw new Error('Displayed stale details'); };
+    state._ctl = (args, callback) => { pending = callback; };
+    state._dayDetails();
+    assert(typeof pending === 'function','started live day request');
+    state.option_demo = true;
+    state._changed('demo');
+    pending({journal_note:'old fixture'});
+    assert(rendered && state.selected === null && state.detailResponse === null,'cleared private details immediately');
+    state._ctl = () => { throw new Error('Requested live details in Demo'); };
+    state.selected = {src:'readest',day:state.today};
+    state._dayDetails();
 });
 group('Save chess settings from Cinnamon before syncing',() => {
     const state=Object.create(ui.Lifeprint.prototype);
@@ -400,7 +661,7 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
         maxWidth: 1600, maxHeight: 900, customWidth: 1100, customHeight: 0, fitScreen: true, rows: 2, headPx: 22, chromePx: 74
     });
     const gs = cal.geometry(2026, stretched.plot, 9, 3, stretched.scale, stretched.maxChartHeight, stretched.stretch);
-    assert(stretched.width === 1100 && gs.pitch > 15, 'dragging wider stretches cells proportionally');
+    assert(stretched.width === 1100 && gs.pitchX > 15, 'dragging wider stretches cells proportionally');
 
     const desk = Object.create(ui.Lifeprint.prototype);
     for (const key of ['fit-screen','custom-width','custom-height','grid-columns','grid-rows','scale','show-summary',...summary.SLOT_KEYS,
@@ -444,7 +705,7 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
         'resetOrder restores default sequence');
     newSettings.finalize();
 });
-print('9 CJS groups passed');
+print('15 CJS groups passed');
 if (GLib.getenv('LIFEPRINT_BENCHMARK') === '1') {
     const surface=new Cairo.ImageSurface(Cairo.Format.ARGB32,675,110);
     const cr=new Cairo.Context(surface);

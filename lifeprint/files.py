@@ -1,6 +1,5 @@
 import csv
 import hashlib
-import io
 import json
 import os
 import tempfile
@@ -8,7 +7,12 @@ from pathlib import Path
 
 from .adapters.common import name, sequence, web_link
 from .config import SOURCES, get_zone, now
-from .database import COLUMNS, Event, anki_days, effective, integer, productivity_days, stamp, transaction, valid_day
+from .database import COLUMNS, Event, anki_days, effective, effective_event_rows, integer, productivity_days, stamp, transaction, valid_day
+from .inputs import check_size, decode_json, open_input, read_input
+
+MAX_IMPORT_BYTES = 64 * 1024 * 1024
+MAX_CSV_LINE_BYTES = 1024 * 1024
+MAX_IMPORT_ROWS = 250_000
 
 
 def source_name(value):
@@ -23,21 +27,52 @@ def import_count(value):
     return integer(value)
 
 
+def csv_lines(stream, digest):
+    size = 0
+    while True:
+        raw = stream.readline(min(MAX_CSV_LINE_BYTES, MAX_IMPORT_BYTES - size) + 1)
+        if not raw:
+            return
+        if len(raw) > MAX_CSV_LINE_BYTES:
+            raise ValueError("A CSV line exceeds the 1 MiB limit.")
+        encoding = "utf-8-sig" if size == 0 else "utf-8"
+        size += len(raw)
+        check_size(size, MAX_IMPORT_BYTES)
+        digest.update(raw)
+        yield raw.decode(encoding)
+
+
+def bounded_rows(rows):
+    for index, row in enumerate(rows, 1):
+        if index > MAX_IMPORT_ROWS:
+            raise ValueError(f"An import may contain up to {MAX_IMPORT_ROWS:,} records.")
+        yield row
+
+
 def parse_file(path, selected):
     path = path.expanduser().resolve(strict=True)
-    if not path.is_file() or path.suffix.lower() not in (".csv", ".json"):
-        raise ValueError("Choose a regular CSV or JSON file.")
-    raw = path.read_bytes()
-    data = raw.decode("utf-8-sig")
-    events = {}
     if path.suffix.lower() == ".csv":
-        rows = list(csv.DictReader(io.StringIO(data)))
-    else:
-        obj = json.loads(data)
+        digest = hashlib.sha256()
+        with open_input(path) as stream:
+            before = os.fstat(stream.fileno())
+            check_size(before.st_size, MAX_IMPORT_BYTES)
+            try:
+                events = daily_records(csv.DictReader(csv_lines(stream, digest)), selected)
+            except csv.Error as exc:
+                raise ValueError("Invalid CSV input: " + str(exc)) from None
+            if os.fstat(stream.fileno()).st_ctime_ns != before.st_ctime_ns:
+                raise ValueError("The CSV file changed during import. Try again.")
+        return digest.hexdigest(), events
+    if path.suffix.lower() == ".json":
+        raw = read_input(path, MAX_IMPORT_BYTES)
+        obj = decode_json(raw)
         if isinstance(obj, dict) and "games" in obj:
             if selected not in (None, "chess"):
                 raise ValueError("Import the chess snapshot into the Chess source.")
-            for game in sequence(obj["games"]):
+            events = {}
+            for game in bounded_rows(sequence(obj["games"])):
+                if not isinstance(game, dict):
+                    raise ValueError("Each game must describe one chess match.")
                 provider = game.get("platform") or "chesscom"
                 if provider not in ("chesscom", "lichess"):
                     raise ValueError("Unknown chess provider.")
@@ -58,7 +93,13 @@ def parse_file(path, selected):
         if selected and selected_default and selected != selected_default:
             raise ValueError("The JSON file names a different source.")
         selected = selected or selected_default
-    for row in rows:
+        return hashlib.sha256(raw).hexdigest(), daily_records(rows, selected)
+    raise ValueError("Choose a regular CSV or JSON file.")
+
+
+def daily_records(rows, selected):
+    events = {}
+    for row in bounded_rows(rows):
         if not isinstance(row, dict):
             raise ValueError("Each row must describe one activity.")
         src = source_name(row.get("source") or selected)
@@ -77,7 +118,7 @@ def parse_file(path, selected):
         if (src, ev.uid) in events and events[src, ev.uid] != ev:
             raise ValueError("The file lists two different totals for the same day.")
         events[src, ev.uid] = ev
-    return hashlib.sha256(raw).hexdigest(), events
+    return events
 
 
 def import_file(db, cfg, path, selected=None, preview=False):
@@ -111,7 +152,9 @@ def import_file(db, cfg, path, selected=None, preview=False):
             "days": len(days), "sources": sorted(sources), "preview": preview}
 
 
-def export_file(db, dest, fmt, source=None, year=None):
+def export_file(db, dest, fmt, source=None, year=None, *, all_history=False):
+    if all_history and fmt != "json":
+        raise ValueError("Full event history is available with JSON export.")
     dest = dest.expanduser().absolute()
     selected = [source_name(source)] if source else SOURCES
     activities = []
@@ -148,11 +191,9 @@ def export_file(db, dest, fmt, source=None, year=None):
                 json.dump(activities, fh, ensure_ascii=False)
                 fh.write(',"events":[')
                 first = True
-                for r in db.execute("SELECT * FROM activity_events ORDER BY stream,local_date,id"):
-                    stream = r["stream"]
-                    src = stream.split(":")[1 if stream.startswith("import:") else 0]
-                    if src not in selected or year and int(r["local_date"][:4]) != year:
-                        continue
+                start = f"{year:04d}-01-01" if year else "0001-01-01"
+                end = f"{year:04d}-12-31" if year else "9999-12-31"
+                for r in export_events(db, selected, start, end, all_history):
                     obj = dict(r)
                     obj["metadata"] = json.loads(obj.pop("metadata_json"))
                     if not first:
@@ -162,7 +203,20 @@ def export_file(db, dest, fmt, source=None, year=None):
                 fh.write("]}\n")
             fh.flush()
             os.fsync(fh.fileno())
+            os.fchmod(fh.fileno(), 0o600)
             os.link(tmp, dest)  # Publish exclusively; never truncate an existing export.
         finally:
             tmp.unlink(missing_ok=True)
     return {"path": str(dest), "days": len(activities)}
+
+
+def export_events(db, selected, start, end, all_history):
+    for src in selected:
+        if all_history:
+            yield from db.execute(
+                """SELECT * FROM activity_events WHERE (stream=? OR stream GLOB ?)
+                   AND local_date BETWEEN ? AND ? ORDER BY stream,local_date,id""",
+                ("import:" + src, src + ":*", start, end),
+            )
+        else:
+            yield from effective_event_rows(db, src, start, end)

@@ -1,10 +1,10 @@
 import json
 import shutil
-import subprocess
 
 from ..config import now
 from ..database import Event, integer, stamp, valid_day
 from .common import SyncError, name, sequence, signature
+from .anki_auth import AnkiCredentials
 
 ACTIONS = ("version", "deckNames", "getNumCardsReviewedToday", "getNumCardsReviewedByDay",
            "cardReviews", "getLatestReviewID", "getActiveProfile")
@@ -14,7 +14,7 @@ class Unsupported(Exception):
     pass
 
 
-def rpc_reviews(net, url, key, deck, after, all_types, add):
+def rpc_reviews(request, url, deck, after, all_types, add):
     # Recent AnkiConnect exposes a paginated, read-only protocol. An absent
     # selector reads all reviews, including history outside currently named decks.
     endpoint = url + "/api/v1"
@@ -27,7 +27,7 @@ def rpc_reviews(net, url, key, deck, after, all_types, add):
     while True:
         payload = {"jsonrpc": "2.0", "method": "reviews.list", "id": 1, "params": params}
         try:
-            reply = net.json(endpoint, data=payload, timeout=45, local_key=key)
+            reply = request(endpoint, payload, 45)
         except SyncError as exc:
             if exc.http_status in (400, 404, 405, 415) and not seen:
                 raise Unsupported("JSON-RPC") from None
@@ -67,13 +67,25 @@ def anki(cfg, net, history, add):
     url = f"http://127.0.0.1:{cfg['anki-port']}"
     key = None
 
-    def action(method, **params):
+    def require_key():
         nonlocal key
+        if key is not None or not shutil.which("secret-tool"):
+            raise SyncError("authentication_required", "Check the AnkiConnect key stored in Secret Service.")
+        key = AnkiCredentials()
+
+    def request(endpoint, payload, timeout):
+        try:
+            return net.json(endpoint, data=payload, timeout=timeout, local_key=key)
+        except SyncError as exc:
+            if exc.status != "authentication_required" or key is not None:
+                raise
+        require_key()
+        return net.json(endpoint, data=payload, timeout=timeout, local_key=key)
+
+    def action(method, **params):
         req = {"action": method, "version": 6, "params": params}
-        for attempt in range(2):
-            if key:
-                req["key"] = key
-            response = net.json(url, data=req, timeout=45 if method == "cardReviews" else 10)
+        for _ in range(2):
+            response = request(url, req, 45 if method == "cardReviews" else 10)
             if "error" not in response or "result" not in response:
                 raise ValueError("The AnkiConnect response is missing a field.")
             err = response["error"]
@@ -83,13 +95,8 @@ def anki(cfg, net, history, add):
             if "unsupported" in msg or "unknown action" in msg:
                 raise Unsupported(method)
             if any(word in msg for word in ("key", "permission", "unauthorized", "authentication")):
-                if not attempt and not key and shutil.which("secret-tool"):
-                    proc = subprocess.run(["secret-tool", "lookup", "service", "lifeprint", "account", "ankiconnect"],
-                                          capture_output=True, timeout=5, text=True)
-                    key = proc.stdout.strip() if proc.returncode == 0 else None
-                    if key:
-                        continue
-                raise SyncError("authentication_required", "AnkiConnect requires a key stored in Secret Service.")
+                require_key()
+                continue
             raise SyncError("error", "AnkiConnect could not run " + method + ".")
         raise SyncError("authentication_required", "Check the AnkiConnect key.")
 
@@ -132,7 +139,7 @@ def anki(cfg, net, history, add):
         cursors = dict(old.get("rpc-cursors", {}))
         try:
             for deck in (chosen if wanted else [""]):
-                cursors[deck] = rpc_reviews(net, url, key, deck, cursors.get(deck, 0), cfg["anki-all-types"], add)
+                cursors[deck] = rpc_reviews(request, url, deck, cursors.get(deck, 0), cfg["anki-all-types"], add)
             return finish({"mode": "rpc", "rpc-cursors": cursors}, f"Review log · {len(chosen)} decks")
         except Unsupported:
             pass  # Older endpoints advertise only the legacy read actions.

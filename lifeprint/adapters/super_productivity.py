@@ -1,17 +1,18 @@
 """Read daily tracked minutes and task counts from Super Productivity desktop backups."""
 
 import hashlib
-import json
 import re
 from collections import Counter, deque
 from pathlib import Path
 
 from ..database import Event, integer, valid_day
+from ..inputs import decode_json, read_input
 from .common import SyncError, name, signature
 
 
 BACKUP_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}\.json")
 NOTE = "Super Productivity · daily tracked minutes and tasks"
+MAX_BACKUP_BYTES = 128 * 1024 * 1024
 
 
 def stream_for(configured):
@@ -88,7 +89,7 @@ def sync(cfg, history, add, checkpoint, *, paths, stage):
         stage.unchanged = True
         return stream, previous, NOTE
 
-    raw = backup.read_bytes()
+    raw = read_input(backup, MAX_BACKUP_BYTES)
     if file_stamp(backup) != stamp:
         raise SyncError("disconnected", "Super Productivity is writing a backup. Lifeprint will retry.")
     digest = hashlib.sha256(raw).hexdigest()
@@ -96,7 +97,7 @@ def sync(cfg, history, add, checkpoint, *, paths, stage):
         stage.unchanged = True
         return stream, {**previous, "stamp": stamp}, NOTE
 
-    totals = daily_totals(json.loads(raw), checkpoint)
+    totals = daily_totals(decode_json(raw), checkpoint)
     for day, (minutes, task_count) in totals.items():
         add(Event("day:" + day, day=day, count=minutes, kind="summary", title="Tracked work",
                   meta={"task_count": task_count}))

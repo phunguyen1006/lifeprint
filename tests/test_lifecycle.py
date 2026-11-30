@@ -71,6 +71,30 @@ class DeployTests(unittest.TestCase):
         self.assertTrue((self.desk/"desklet.js").is_file())
         self.assertNotEqual(self.shell("uninstall.sh",check=False).returncode,0)
 
+    def test_upgrade_normalizes_only_the_managed_installation(self):
+        database = self.stage / "share/lifeprint/lifeprint.sqlite3"
+        unit = self.stage / "config/systemd/user/lifeprint.service"
+        program = self.cli.parent / "lifeprint/__main__.py"
+        desklet = self.desk / "desklet.js"
+        external = self.stage / "personal-file"
+        external.write_text("keep")
+        external.chmod(0o644)
+        (self.desk / "legacy-link").symlink_to(external)
+        for directory in (self.desk, database.parent, self.cfg.parent, self.cache):
+            directory.chmod(0o775)
+        for path in (program, desklet, database, self.cfg, unit):
+            path.chmod(0o664)
+        self.install()
+        for path in (self.desk, self.cli, program.parent, database.parent, self.cfg.parent, self.cache):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700, str(path))
+        for path in (program, desklet, database, self.cfg, unit):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600, str(path))
+        saved = next((database.parent / "backups").glob("*/lifeprint@phu/desklet.js"))
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(saved.with_name("legacy-link").is_symlink())
+        self.assertEqual(external.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(external.read_text(), "keep")
+
     def test_upgrade_recovers_chess_from_cinnamon_only_once(self):
         meta = self.desk / "metadata.json"
         meta.write_text(json.dumps({**json.loads(meta.read_text()), "version": "1.0.0"}))

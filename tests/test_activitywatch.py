@@ -1,6 +1,8 @@
 import json
+import os
 import sqlite3
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -129,3 +131,43 @@ class ActivityWatchTests(Store):
         day = inspect_day(self.db, self.paths, self.cfg, "2024-02-28", moment=moment)
         self.assertEqual(day["tracked_minutes"], 20)
         self.assertEqual(next(s for s in day["sources"] if s["source"] == "activitywatch")["value_display"], "1h 40m")
+
+    def test_rejects_active_journal_fifo_symlink_and_copies_readonly_safely(self):
+        self.insert(1, "2024-02-28 16:30:00+00:00", 5400)
+        self.aw.commit()
+        self.assertTrue(self.sync())
+        self.insert(1, "2024-02-29 01:00:00+00:00", 1800)
+        self.aw.commit()
+
+        journal = Path(str(self.path) + "-journal")
+        journal.write_bytes(b"nonempty")
+        self.assertFalse(self.sync())
+        self.assertEqual(effective(self.db, "activitywatch"), {"2024-02-28": 30, "2024-02-29": 60})
+        journal.unlink()
+
+        os.mkfifo(journal)
+        self.assertFalse(self.sync())
+        journal.unlink()
+
+        read_minutes = activitywatch.read_minutes
+
+        def readonly_live_fails(p, host, zone, checkpoint):
+            if p == self.path:
+                raise sqlite3.OperationalError("attempt to write a readonly database")
+            return read_minutes(p, host, zone, checkpoint)
+
+        with patch.object(activitywatch, "read_minutes", side_effect=readonly_live_fails), \
+                patch("lifeprint.adapters.activitywatch.os.access", return_value=False):
+            self.assertTrue(self.sync())
+        self.assertEqual(effective(self.db, "activitywatch"), {"2024-02-28": 30, "2024-02-29": 90})
+
+        self.aw.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.aw.close()
+        wal = Path(str(self.path) + "-wal")
+        target = self.paths.data / "other-wal"
+        target.write_bytes(b"stub")
+        wal.unlink(missing_ok=True)
+        wal.symlink_to(target)
+        self.assertFalse(self.sync())
+        wal.unlink()
+        self.assertEqual(effective(self.db, "activitywatch"), {"2024-02-28": 30, "2024-02-29": 90})

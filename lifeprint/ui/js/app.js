@@ -21,6 +21,8 @@
     payload: null,
     expandChartInstance: null
   };
+  let dashboardRequest = 0;
+  let dayRequest = 0;
 
   /* Parse optional initial query string (?preset=year&year=2026) */
   (function initFromQuery() {
@@ -66,6 +68,7 @@
       const titleEl = document.getElementById('drawer-date-title');
       const bodyEl = document.getElementById('drawer-body-content');
       if (!drawer || !bodyEl) return;
+      const request = ++dayRequest;
 
       if (titleEl) titleEl.textContent = dateStr;
       bodyEl.innerHTML = '<p style="color:var(--text-secondary)">Loading daily records…</p>';
@@ -75,8 +78,10 @@
 
       try {
         const det = await fetchJson('/api/day?date=' + encodeURIComponent(dateStr));
+        if (request !== dayRequest || det.demo !== appState.payload?.demo) return;
         renderDayDrawerBody(bodyEl, det);
       } catch (err) {
+        if (request !== dayRequest) return;
         bodyEl.innerHTML = global.LP_UI.emptyStateHtml('Could not load daily details.', String(err.message || err));
       }
     }
@@ -138,6 +143,7 @@
   }
 
   function closeDayDrawer() {
+    dayRequest++;
     const backdrop = document.getElementById('day-drawer-backdrop');
     const drawer = document.getElementById('day-detail-drawer');
     if (backdrop) backdrop.classList.remove('is-open');
@@ -239,10 +245,14 @@
 
     const syncBtn = document.getElementById('btn-sync-now');
     const isSyncing = Object.values(payload.sync_states || {}).some((s) => s && s.status === 'syncing');
-    if (syncBtn) syncBtn.classList.toggle('is-syncing', isSyncing);
+    if (syncBtn) {
+      syncBtn.disabled = payload.demo;
+      syncBtn.classList.toggle('is-syncing', isSyncing);
+    }
   }
 
   async function loadDashboard() {
+    const request = ++dashboardRequest;
     const params = new URLSearchParams();
     params.set('preset', appState.preset);
     if (appState.preset === 'year' && appState.year > 0) {
@@ -257,6 +267,14 @@
     }
 
     const payload = await fetchJson('/api/dashboard?' + params.toString());
+    if (request !== dashboardRequest) return;
+    if (appState.payload && appState.payload.demo !== payload.demo) {
+      closeDayDrawer();
+      closeExpandModal();
+      document.documentElement.style.visibility = 'hidden';
+      window.location.reload();
+      return;
+    }
     appState.payload = payload;
 
     applyTheme((payload.preferences || {}).theme || 'dark');

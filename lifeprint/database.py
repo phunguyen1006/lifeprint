@@ -1,5 +1,6 @@
 import contextlib
 import json
+import os
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -60,6 +61,7 @@ UPSERT = """ ON CONFLICT(stream,external_id) DO UPDATE SET
 def connect(path):
     db = sqlite3.connect(path, timeout=15, isolation_level=None)
     db.row_factory = sqlite3.Row
+    db.execute("PRAGMA trusted_schema=OFF")
     try:
         with file_lock(Path(path).with_suffix(".migration.lock")):
             version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -87,8 +89,8 @@ def connect(path):
 
 
 def backup(db, path):
-    with path.open("xb"):
-        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(fd)
     try:
         with contextlib.closing(sqlite3.connect(path)) as other:
             db.backup(other)
@@ -216,6 +218,22 @@ class Stage:
             return
         self.db.execute("DELETE FROM activity_events WHERE stream=? AND external_id NOT IN "
                         "(SELECT external_id FROM incoming)", (stream,))
+
+
+def effective_event_rows(db, source, start, end):
+    """Select the same stream and record kind that supply each displayed daily count."""
+    scope = db.execute("SELECT stream FROM source_config WHERE source=?", (source,)).fetchone()
+    active = scope[0] if scope else ""
+    return db.execute(
+        """SELECT e.* FROM activity_events e
+           WHERE e.stream IN (?, ?) AND e.local_date BETWEEN ? AND ?
+             AND (e.stream=? OR NOT EXISTS (
+                 SELECT 1 FROM daily_counts WHERE stream=? AND date=e.local_date))
+             AND (e.kind='event' OR NOT EXISTS (
+                 SELECT 1 FROM daily_counts WHERE stream=e.stream AND date=e.local_date AND kind='event'))
+           ORDER BY e.local_date,e.occurred_at_utc,e.id""",
+        (active, "import:" + source, start, end, active, active),
+    )
 
 
 def effective(db, source):

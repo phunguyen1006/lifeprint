@@ -1,9 +1,9 @@
 """Read the local computer's ActivityWatch AFK intervals from a SQLite snapshot."""
 
 import os
-import shutil
 import socket
 import sqlite3
+import stat
 import tempfile
 from collections import defaultdict
 from contextlib import closing
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..config import now
 from ..database import Event
-from .common import SyncError, signature
+from .common import SyncError, copy_sqlite_part, signature, sqlite_source_stamp
 
 
 NOTE = "ActivityWatch · active computer time"
@@ -117,7 +117,11 @@ def daily_minutes(records, zone, until, checkpoint):
 
 
 def read_minutes(path, host, zone, checkpoint):
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise SyncError("disconnected", "ActivityWatch requires a regular database file.")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         return daily_minutes(intervals(db, host), zone, now(), checkpoint)
 
@@ -127,7 +131,7 @@ def sync(cfg, history, add, checkpoint, *, paths, stage):
     path = resolve_database(configured, paths).resolve()
     host = local_host()
     stream = stream_for(configured, host)
-    files = database_stamp(path)
+    files = sqlite_source_stamp(path, "ActivityWatch")
     stamp = [signature(str(path), str(stage.zone)), files]
     previous = history(stream)
     if previous.get("stamp") == stamp and previous.get("days") == stage.count_existing(stream):
@@ -139,16 +143,22 @@ def sync(cfg, history, add, checkpoint, *, paths, stage):
     except sqlite3.OperationalError as exc:
         # A checkpointed WAL database may still need a -shm file to open. On a read-only
         # volume SQLite cannot create it. Read a stable private copy in that case.
-        if os.access(path.parent, os.W_OK) or Path(str(path) + "-journal").exists():
+        if os.access(path.parent, os.W_OK) or files[2] is not None:
             raise SyncError("disconnected", "Could not read the ActivityWatch database. Lifeprint will retry.") from exc
         with tempfile.TemporaryDirectory(prefix="lifeprint-activitywatch-") as tmp:
             copied = Path(tmp) / "activitywatch.db"
-            shutil.copyfile(path, copied)
-            if files[1] is not None:
-                shutil.copyfile(str(path) + "-wal", str(copied) + "-wal")
-            if database_stamp(path) != files or Path(str(path) + "-journal").exists():
-                raise SyncError("disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry.")
-            totals, complete = read_minutes(copied, host, stage.zone, checkpoint)
+            try:
+                if not copy_sqlite_part(path, copied, files[0], checkpoint):
+                    raise SyncError("disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry.") from exc
+                if files[1] is not None and not copy_sqlite_part(
+                    Path(str(path) + "-wal"), Path(str(copied) + "-wal"), files[1], checkpoint
+                ):
+                    raise SyncError("disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry.") from exc
+                if sqlite_source_stamp(path, "ActivityWatch") != files:
+                    raise SyncError("disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry.") from exc
+                totals, complete = read_minutes(copied, host, stage.zone, checkpoint)
+            except (sqlite3.DatabaseError, FileNotFoundError) as copy_exc:
+                raise SyncError("disconnected", "Could not read the ActivityWatch database. Lifeprint will retry.") from copy_exc
     for day, minutes in totals.items():
         add(Event("day:" + day, day=day, count=minutes, kind="summary", title="Active computer time"))
     return stream, {"stamp": stamp if complete else None, "days": len(totals)}, NOTE

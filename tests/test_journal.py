@@ -1,7 +1,9 @@
 import json
 from unittest.mock import patch
 
+from lifeprint.__main__ import main
 from lifeprint.adapters.journal import count_words, note_day
+from lifeprint.config import configure
 from lifeprint.database import cursor_for, effective
 from lifeprint.service import initialize, run_source
 from lifeprint.statistics import snapshot
@@ -79,3 +81,29 @@ BUTTON[open-today]
         self.daily.rename(self.vault / "Moved")
         self.assertFalse(run_source(self.db,self.paths,self.cfg,"journal"))
         self.assertEqual(effective(self.db,"journal"), {"2024-02-29":2})
+        settings = self.vault / ".obsidian/plugins/journal-insights/data.json"
+        settings.unlink()
+        settings.symlink_to(self.vault / "Moved/2024-02-29.md")
+        self.assertFalse(run_source(self.db, self.paths, self.cfg, "journal"))
+        self.assertEqual(self.db.execute("SELECT status FROM sync_state WHERE source='journal'").fetchone()[0],
+                         "needs_configuration")
+
+    def test_day_command_resolves_only_existing_daily_note_on_request(self):
+        sub = self.daily / "Nested"
+        sub.mkdir()
+        short = self.daily / "2024-02-29.md"
+        short.write_text("one")
+        longer = sub / "A special # & entry.md"
+        longer.write_text("---\njournal-date: 2024-02-29\n---\none two three")
+        self.assertTrue(run_source(self.db, self.paths, self.cfg, "journal"))
+        configure(self.paths, {"journal-vault": str(self.vault)})
+        with patch("lifeprint.__main__.Paths.current", return_value=self.paths):
+            args = ["day", "anki", "2024-02-29"]
+            self.assertNotIn("journal_note", main(args))
+            self.assertEqual(main([*args, "--journal-note"])["journal_note"], str(longer))
+            longer.write_text("---\njournal-date: 2024-03-01\n---\nchanged date")
+            self.assertEqual(main([*args, "--journal-note"])["journal_note"], str(short))
+            short.unlink()
+            short.symlink_to(longer)
+            self.assertIsNone(main([*args, "--journal-note"])["journal_note"])
+            self.assertIsNone(main(["day", "combined", "2023-01-01", "--journal-note"])["journal_note"])

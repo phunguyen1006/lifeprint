@@ -1,14 +1,16 @@
 """Read Journal Insights' Daily folder and keep only writing activity counts."""
 
-import json
+import errno
 import os
 import re
 import stat
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
 from ..config import get_zone, now
-from ..database import Event
+from ..database import Event, cursor_for
+from ..inputs import decode_json, open_input, read_stream
 from .common import SyncError, signature
 
 
@@ -38,6 +40,7 @@ CLEANUP = tuple(re.compile(pattern, flags) for pattern, flags in (
 ))
 PERIOD_FOLDERS = {"weeklyFolder": "02 Weekly", "monthlyFolder": "03 Monthly",
                   "quarterlyFolder": "04 Quarterly", "yearlyFolder": "05 Yearly"}
+MAX_NOTE_BYTES = 16 * 1024 * 1024
 
 
 def count_words(raw):
@@ -85,16 +88,41 @@ def stream_for(value):
     return "journal:" + signature(value)
 
 
+@contextmanager
+def vault_directory(vault, directory):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    relative = directory.relative_to(vault)
+    fd = os.open(vault, flags)
+    try:
+        for part in relative.parts:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def daily_scope(vault):
     preferences = vault / ".obsidian/plugins/journal-insights/data.json"
-    if preferences.is_symlink() or not preferences.parent.resolve().is_relative_to(vault):
+    parent = preferences.parent.resolve()
+    if not parent.is_relative_to(vault):
         raise SyncError("needs_configuration", "Journal Insights settings must be inside the vault.")
     try:
-        settings = json.loads(preferences.read_text(encoding="utf-8-sig"))
+        with vault_directory(vault, parent) as fd:
+            try:
+                with open_input(preferences.name, nofollow=True, dir_fd=fd) as source:
+                    settings = decode_json(read_stream(source, 1024 * 1024))
+            except FileNotFoundError:
+                if not stat.S_ISREG(os.stat("manifest.json", dir_fd=fd, follow_symlinks=False).st_mode):
+                    raise FileNotFoundError
+                settings = {}
     except FileNotFoundError:
-        if not preferences.with_name("manifest.json").is_file():
-            raise SyncError("needs_configuration", "Select an Obsidian vault with Journal Insights installed.") from None
-        settings = {}
+        raise SyncError("needs_configuration", "Select an Obsidian vault with Journal Insights installed.") from None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise SyncError("needs_configuration", "Journal Insights settings must be inside the vault without symbolic links.") from None
+        raise
     if not isinstance(settings, dict):
         raise SyncError("needs_configuration", "Journal Insights settings must be a local JSON file.")
     setting = settings.get("dailyFolder", "01 Daily")
@@ -113,6 +141,65 @@ def daily_scope(vault):
     return daily, excluded
 
 
+def daily_notes(vault, daily, excluded, checkpoint=None):
+    def directory_error(error):
+        raise error
+
+    with vault_directory(vault, daily) as daily_fd:
+        for parent, folders, names, fd in os.fwalk(".", dir_fd=daily_fd, onerror=directory_error):
+            root = daily / parent
+            folders[:] = [d for d in folders if not d.startswith(".") and root / d not in excluded]
+            for leaf in names:
+                if checkpoint:
+                    checkpoint()
+                note = root / leaf
+                if note.suffix.lower() != ".md" or leaf.startswith("."):
+                    continue
+                info = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    yield note, fd, info
+
+
+def note_stamp(info):
+    return [info.st_mtime_ns, info.st_ctime_ns, info.st_size]
+
+
+def read_note(note, fd, expected):
+    with open_input(note.name, nofollow=True, dir_fd=fd) as source:
+        opened = os.fstat(source.fileno())
+        if not os.path.samestat(expected, opened) or note_stamp(expected) != note_stamp(opened):
+            raise ValueError("The daily note changed during sync.")
+        return read_stream(source, MAX_NOTE_BYTES).decode("utf-8")
+
+
+def daily_note_path(db, configured, day):
+    """Resolve a synced note on demand without storing its name or contents."""
+    if not configured:
+        return None
+    cached = cursor_for(db, stream_for(configured)).get("files", {})
+    candidates = {key: value for key, value in cached.items() if value[1] == day}
+    if not candidates:
+        return None
+    try:
+        vault = Path(configured).resolve()
+        daily, excluded = daily_scope(vault)
+        matches = []
+        for note, fd, info in daily_notes(vault, daily, excluded):
+            saved = candidates.get(signature(note.relative_to(vault).as_posix()))
+            if not saved or note.resolve() != note:
+                continue
+            words = saved[2]
+            if note_stamp(info) != saved[0]:
+                raw = read_note(note, fd, info)
+                if note_day(note.stem, raw) != day:
+                    continue
+                words = count_words(raw)
+            matches.append((-words, str(note)))
+        return min(matches)[1] if matches else None
+    except (OSError, ValueError, SyncError, RuntimeError):
+        return None
+
+
 def sync(cfg, history, add, checkpoint):
     configured = cfg["journal-vault"]
     if not configured:
@@ -126,33 +213,18 @@ def sync(cfg, history, add, checkpoint):
     cached = previous.get("files", {}) if previous.get("word_rules") == 1 else {}
     files, days = {}, {}
     today = now().astimezone(get_zone(cfg["timezone"])).date().isoformat()
-
-    def directory_error(error):
-        raise error
-
-    for parent, folders, names in os.walk(daily, onerror=directory_error):
-        root = Path(parent)
-        folders[:] = [d for d in folders if not d.startswith(".")
-                      and (root / d) not in excluded and not (root / d).is_symlink()]
-        for leaf in names:
-            checkpoint()
-            note = root / leaf
-            if note.suffix.lower() != ".md" or leaf.startswith(".") or note.is_symlink():
-                continue
-            status = note.stat()
-            if not stat.S_ISREG(status.st_mode):
-                continue
-            stamp = [status.st_mtime_ns, status.st_ctime_ns, status.st_size]
-            key = signature(note.relative_to(vault).as_posix())
-            saved = cached.get(key)
-            if saved and saved[0] == stamp:
-                _, day, words = saved
-            else:
-                raw = note.read_bytes().decode("utf-8")
-                day, words = note_day(note.stem, raw), count_words(raw)
-            files[key] = [stamp, day, words]
-            if day and day <= today:
-                days[day] = max(days.get(day, 0), words)
+    for note, fd, info in daily_notes(vault, daily, excluded, checkpoint):
+        stamp = note_stamp(info)
+        key = signature(note.relative_to(vault).as_posix())
+        saved = cached.get(key)
+        if saved and saved[0] == stamp:
+            _, day, words = saved
+        else:
+            raw = read_note(note, fd, info)
+            day, words = note_day(note.stem, raw), count_words(raw)
+        files[key] = [stamp, day, words]
+        if day and day <= today:
+            days[day] = max(days.get(day, 0), words)
     if not daily.is_dir():
         raise SyncError("disconnected", "The Daily folder changed during sync. Lifeprint will retry.")
     for day, words in days.items():

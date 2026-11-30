@@ -1,7 +1,7 @@
 'use strict';
 
 // Synthetic rendering data lives only in the desklet process.
-function example(year, today) {
+function example(year, today, weekDates=[]) {
     const sources = {}, dayMs = 86400000;
     const start = Date.UTC(year, 0, 1), end = Math.min(Date.UTC(year + 1, 0, 1) - dayMs, Date.parse(today));
     const core = ['chess','anki','github','journal','readest','super_productivity'];
@@ -41,6 +41,17 @@ function example(year, today) {
                 Object.entries(days).map(([day, minutes]) => [day, Math.ceil(minutes / 30)]));
         }
     });
+    // A Monday–Sunday comparison can include dates on either side of New Year.
+    const adjacent = weekDates.filter(day => day <= today && Number(day.slice(0,4)) !== year);
+    for (const y of new Set(adjacent.map(day => Number(day.slice(0,4))))) {
+        const other = example(y,today);
+        for (const [src,data] of Object.entries(sources)) {
+            data.years[y] = other[src].years[y];
+            for (const field of ['days','study_minutes','task_counts'])
+                for (const day of adjacent)
+                    if (Object.hasOwn(other[src][field] || {},day)) data[field][day] = other[src][field][day];
+        }
+    }
     return sources;
 }
 module.exports = {example};

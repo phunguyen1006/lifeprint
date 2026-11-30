@@ -50,7 +50,8 @@ def initialize(db, cfg):
                 stream = "chess:" + ":".join(values)
             elif src == "anki" and not values[0] and values[1]:
                 prev = db.execute("SELECT stream FROM history WHERE stream LIKE 'anki:%' "
-                                  "ORDER BY last_success DESC LIMIT 1").fetchone()
+                                  "AND json_extract(cursor, '$.selector')=? ORDER BY last_success DESC LIMIT 1",
+                                  (key,)).fetchone()
                 stream = prev[0] if prev else ""
             elif src == "github" and values[0]:
                 stream = "github:" + values[0]
@@ -74,6 +75,11 @@ class StopSync(Exception):
 
 
 def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
+    key = signature(*selector(cfg, src))
+    selected_at_start = db.execute("SELECT selector FROM source_config WHERE source=?", (src,)).fetchone()[0]
+    if (selected_at_start != key and paths.settings.exists()
+            and signature(*selector(read_config(paths, recover=True), src)) != key):
+        return False
     row = db.execute("SELECT * FROM sync_state WHERE source=?", (src,)).fetchone()
     if row["status"] == "rate_limited" and row["retry_at"] > time.time():
         return False
@@ -116,19 +122,25 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
             result = local_git.local_git(cfg, history, add)
         checkpoint()
         stream, cursor, note = result
+        if src == "anki":
+            cursor = {**cursor, "selector": key}
         complete = now().isoformat()
         with transaction(db):
+            current = db.execute("SELECT selector FROM source_config WHERE source=?", (src,)).fetchone()
+            if current[0] != selected_at_start:
+                return False  # A configuration change already installed a different scope and sync state.
             stage.publish(stream)
             if src in ("journal", "readest", "super_productivity", "activitywatch"):
                 stage.remove_missing(stream)
-            db.execute("UPDATE source_config SET stream=? WHERE source=?", (stream, src))
+            db.execute("UPDATE source_config SET selector=?,stream=? WHERE source=?", (key, stream, src))
             db.execute("INSERT OR REPLACE INTO history VALUES (?,?,?)", (stream, json.dumps(cursor), complete))
             db.execute("""UPDATE sync_state SET status='connected',consecutive_failures=0,
               last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
                        (complete, note, time.time() + cfg["interval-" + src], src))
         ok = True
     except StopSync:
-        db.execute("UPDATE sync_state SET status='cached',retry_at=0 WHERE source=?", (src,))
+        db.execute("UPDATE sync_state SET status='cached',retry_at=0 WHERE source=? AND EXISTS "
+                   "(SELECT 1 FROM source_config WHERE source=? AND selector=?)", (src, src, selected_at_start))
         ok = False
     except (SyncError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError,
             OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
@@ -148,8 +160,10 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
             if status in ("needs_configuration", "authentication_required"):
                 delay = max(delay, 900)
         db.execute("""UPDATE sync_state SET status=?,last_error=?,consecutive_failures=?,
-            last_sync_completed=?,retry_at=? WHERE source=?""",
-                   (status, message, failures, now().isoformat(), time.time() + max(wait, delay), src))
+            last_sync_completed=?,retry_at=? WHERE source=? AND EXISTS
+            (SELECT 1 FROM source_config WHERE source=? AND selector=?)""",
+                   (status, message, failures, now().isoformat(), time.time() + max(wait, delay),
+                    src, src, selected_at_start))
         logging.info("%s · %s · %s", src, status, message)
         ok = False
     finally:

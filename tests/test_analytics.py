@@ -424,8 +424,16 @@ class AnalyticsTests(unittest.TestCase):
         self.assertGreater(pearson_r(xs, ys), 0.9)
 
     def test_local_http_server_security_and_endpoints(self):
+        import socket
         import urllib.error
         import urllib.request
+
+        # Some build sandboxes deny all IPv4 sockets. Only skip a denied platform operation.
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("127.0.0.1", 0))
+        except PermissionError:
+            self.skipTest("This environment denies loopback sockets.")
 
         srv = StatsLocalServer(self.paths, forced_demo=True).start()
         self.addCleanup(srv.stop)

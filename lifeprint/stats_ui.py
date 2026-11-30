@@ -37,19 +37,26 @@ except ImportError:
     Gtk = None
     WebKit2 = None
 
+from .adapters.common import web_link  # noqa: E402
 from .analytics import (  # noqa: E402
     MIN_YEAR,
     clamp_year,
     compute_analytics,
     compute_dashboard_analytics,
     inspect_day,
+    read_desklet_prefs,
 )
 from .config import read_config  # noqa: E402
 from .database import connect, valid_day  # noqa: E402
+from .inputs import decode_json  # noqa: E402
 from .service import enqueue  # noqa: E402
 
 UI_ROOT = Path(__file__).resolve().parent / "ui"
-SAFE_EXTERNAL_URL = re.compile(r"^https://(github\.com|(?:www\.)?chess\.com|lichess\.org)/", re.I)
+SAFE_LINK_DOMAINS = frozenset({"github.com", "chess.com", "www.chess.com", "lichess.org"})
+
+
+def safe_external_url(url):
+    return bool(web_link(url, SAFE_LINK_DOMAINS, require_path=True))
 
 MIME_OVERRIDES = {
     ".html": "text/html; charset=utf-8",
@@ -61,6 +68,16 @@ MIME_OVERRIDES = {
 }
 
 
+@contextlib.contextmanager
+def stats_database(paths, demo):
+    if demo:
+        yield None
+        return
+    with contextlib.closing(connect(paths.db)) as db:
+        db.execute("BEGIN")
+        yield db
+
+
 class StatsLocalServer:
     """
     Private 127.0.0.1 ephemeral loopback server scoped by a random 256-bit session path token.
@@ -70,7 +87,7 @@ class StatsLocalServer:
     def __init__(self, paths, *, forced_demo=False, fixed_token=None, port=0):
         self.paths = paths
         self.forced_demo = bool(forced_demo)
-        self.token = fixed_token or secrets.token_urlsafe(24)
+        self.token = fixed_token or secrets.token_urlsafe(32)
         self._lock = threading.Lock()
         self._httpd = ThreadingHTTPServer(("127.0.0.1", port), self._make_handler())
         self._httpd.daemon_threads = True
@@ -92,15 +109,28 @@ class StatsLocalServer:
                 self._httpd.server_close()
                 self._httpd = None
 
-    def _effective_demo(self, cfg_demo: bool) -> bool:
-        return True if self.forced_demo else bool(cfg_demo)
+    def _effective_demo(self):
+        return self.forced_demo or read_desklet_prefs(self.paths)["demo"]
 
     def _make_handler(self):
         parent = self
 
         class Handler(BaseHTTPRequestHandler):
+            timeout = 10
+
             def log_message(self, fmt, *args):
                 return
+
+            def end_headers(self):
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
+                    "img-src 'self' data:; script-src 'self'; connect-src 'self'; "
+                    "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
+                )
+                super().end_headers()
 
             def _send_json(self, obj, status=HTTPStatus.OK):
                 body = json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -112,14 +142,25 @@ class StatsLocalServer:
                 self.wfile.write(body)
 
             def _check_prefix(self):
-                parsed = urlsplit(self.path)
+                host = f"127.0.0.1:{parent.port}"
+                origin = self.headers.get("Origin")
+                if (self.headers.get_all("Host") != [host]
+                        or origin is not None and self.headers.get_all("Origin") != ["http://" + host]):
+                    self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
+                    return None, None
+                try:
+                    parsed = urlsplit(self.path)
+                    query = parse_qs(parsed.query, max_num_fields=16)
+                except ValueError:
+                    self._send_json({"error": "Invalid request."}, HTTPStatus.BAD_REQUEST)
+                    return None, None
                 prefix = "/" + parent.token
                 if parsed.path == prefix:
-                    return "/", parse_qs(parsed.query)
+                    return "/", query
                 if not parsed.path.startswith(prefix + "/"):
                     self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                     return None, None
-                return parsed.path[len(prefix) :], parse_qs(parsed.query)
+                return parsed.path[len(prefix) :], query
 
             def do_GET(self):
                 subpath, query = self._check_prefix()
@@ -134,65 +175,44 @@ class StatsLocalServer:
                         end_d = query.get("end", [None])[0]
                         sources = query.get("sources", [None])[0]
                         cfg = read_config(parent.paths, recover=True)
-                        with contextlib.closing(connect(parent.paths.db)) as db:
-                            db.execute("BEGIN")
-                            try:
-                                payload = compute_dashboard_analytics(
-                                    db,
-                                    parent.paths,
-                                    cfg,
-                                    preset=preset,
-                                    year=year,
-                                    start_date=start_d,
-                                    end_date=end_d,
-                                    sources=sources,
-                                    demo=parent.forced_demo,
-                                )
-                                if not parent.forced_demo and payload["preferences"].get("demo"):
-                                    payload = compute_dashboard_analytics(
-                                        db,
-                                        parent.paths,
-                                        cfg,
-                                        preset=preset,
-                                        year=year,
-                                        start_date=start_d,
-                                        end_date=end_d,
-                                        sources=sources,
-                                        demo=True,
-                                    )
-                            finally:
-                                db.rollback()
+                        demo = parent._effective_demo()
+                        with stats_database(parent.paths, demo) as db:
+                            payload = compute_dashboard_analytics(
+                                db, parent.paths, cfg, preset=preset, year=year, start_date=start_d,
+                                end_date=end_d, sources=sources, demo=demo,
+                            )
+                        if demo != parent._effective_demo():
+                            self._send_json({"error": "Display mode changed."}, HTTPStatus.CONFLICT)
+                            return
                         self._send_json(payload)
-                    except Exception as exc:
-                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    except Exception:
+                        self._send_json({"error": "Could not load the dashboard."}, HTTPStatus.BAD_REQUEST)
                     return
 
                 if subpath == "/api/day":
                     try:
                         day_str = valid_day(query.get("date", [""])[0])
                         cfg = read_config(parent.paths, recover=True)
-                        with contextlib.closing(connect(parent.paths.db)) as db:
-                            db.execute("BEGIN")
-                            try:
-                                use_demo = parent.forced_demo
-                                if not use_demo:
-                                    spices = parent.paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
-                                    if spices.is_file():
-                                        try:
-                                            raw = json.loads(spices.read_text(encoding="utf-8"))
-                                            use_demo = bool((raw.get("demo") or {}).get("value", False))
-                                        except (OSError, ValueError):
-                                            pass
-                                out = inspect_day(db, parent.paths, cfg, day_str, demo=use_demo)
-                            finally:
-                                db.rollback()
+                        demo = parent._effective_demo()
+                        with stats_database(parent.paths, demo) as db:
+                            out = inspect_day(db, parent.paths, cfg, day_str, demo=demo)
+                        if demo != parent._effective_demo():
+                            self._send_json({"error": "Display mode changed."}, HTTPStatus.CONFLICT)
+                            return
+                        out["demo"] = demo
                         self._send_json(out)
-                    except Exception as exc:
-                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    except Exception:
+                        self._send_json({"error": "Could not load daily records."}, HTTPStatus.BAD_REQUEST)
                     return
 
                 rel = "index.html" if subpath in ("", "/") else subpath.lstrip("/")
-                candidate = (UI_ROOT / rel).resolve()
+                try:
+                    if "\0" in rel:
+                        raise ValueError("Invalid path.")
+                    candidate = (UI_ROOT / rel).resolve()
+                except (OSError, ValueError):
+                    self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+                    return
                 if not candidate.is_relative_to(UI_ROOT) or not candidate.is_file():
                     self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
                     return
@@ -213,26 +233,47 @@ class StatsLocalServer:
                 subpath, _ = self._check_prefix()
                 if subpath is None:
                     return
-                length = int(self.headers.get("Content-Length", "0") or 0)
-                raw_body = self.rfile.read(min(length, 8192)) if length > 0 else b"{}"
+                lengths = self.headers.get_all("Content-Length", ["0"])
+                if self.headers.get("Transfer-Encoding") or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0]):
+                    self._send_json({"error": "Invalid request length."}, HTTPStatus.BAD_REQUEST)
+                    return
+                length = int(lengths[0])
+                if length > 8192:
+                    self._send_json({"error": "Request too large."}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                    return
+                raw_body = self.rfile.read(length)
+                if len(raw_body) != length:
+                    self._send_json({"error": "Incomplete request."}, HTTPStatus.BAD_REQUEST)
+                    return
 
                 if subpath == "/api/sync":
+                    if parent._effective_demo():
+                        self._send_json({"error": "Sync is unavailable in Demo mode."}, HTTPStatus.FORBIDDEN)
+                        return
                     enqueue(parent.paths, "all")
                     self._send_json({"queued": "all"})
                     return
 
                 if subpath == "/api/open-url":
                     try:
-                        payload = json.loads(raw_body.decode("utf-8"))
-                        url = str(payload.get("url") or "")
-                        if SAFE_EXTERNAL_URL.match(url):
+                        payload = decode_json(raw_body)
+                        if not isinstance(payload, dict) or not isinstance(payload.get("url"), str):
+                            raise ValueError("Invalid URL request.")
+                        url = payload["url"]
+                        if safe_external_url(url):
                             if GLib is not None and Gio is not None:
-                                GLib.idle_add(lambda: (Gio.AppInfo.launch_default_for_uri(url, None), False)[1])
+                                def _launch_external(target=url):
+                                    try:
+                                        Gio.AppInfo.launch_default_for_uri(target, None)
+                                    except GLib.Error:
+                                        pass
+                                    return False
+                                GLib.idle_add(_launch_external)
                             self._send_json({"opened": True})
                         else:
                             self._send_json({"opened": False, "error": "Blocked URL"}, HTTPStatus.BAD_REQUEST)
-                    except Exception as exc:
-                        self._send_json({"opened": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    except (ValueError, AttributeError, RecursionError):
+                        self._send_json({"opened": False, "error": "Invalid URL request."}, HTTPStatus.BAD_REQUEST)
                     return
 
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -336,7 +377,7 @@ class StatsWindow:
             self.gtk_win.add(lbl)
             return
 
-        self.server = StatsLocalServer(self.paths, forced_demo=self.forced_demo).start()
+        self.server = StatsLocalServer(self.paths, forced_demo=self.data["demo"]).start()
         settings = WebKit2.Settings()
         for prop, val in (
             ("enable-javascript", True),
@@ -361,12 +402,15 @@ class StatsWindow:
         self.gtk_win.add(self.webview)
 
     def _on_decide_policy(self, webview, decision, decision_type):
-        if WebKit2 is not None and decision_type == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+        if WebKit2 is not None and decision_type in (
+            WebKit2.PolicyDecisionType.NAVIGATION_ACTION,
+            WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION,
+        ):
             nav = decision.get_navigation_action()
             req = nav.get_request() if nav else None
             uri = req.get_uri() if req else ""
             if uri and self.server and not uri.startswith(self.server.base_url):
-                if SAFE_EXTERNAL_URL.match(uri):
+                if safe_external_url(uri):
                     try:
                         Gio.AppInfo.launch_default_for_uri(uri, None)
                     except GLib.Error:
@@ -383,22 +427,27 @@ class StatsWindow:
         return False
 
     def refresh_data(self):
+        demo = self.forced_demo or read_desklet_prefs(self.paths, default_demo=bool(self.data and self.data["demo"]))["demo"]
+        replace_view = self.webview is not None and demo != self.data["demo"]
+        if replace_view:
+            # Destroy the old document, its detail panels and outstanding callbacks together.
+            self.webview.destroy()
+            self.webview = None
+            self.server.stop()
+            self.server = None
         cfg = read_config(self.paths, recover=True)
-        with contextlib.closing(connect(self.paths.db)) as db:
-            db.execute("BEGIN")
-            try:
-                self.data = compute_analytics(db, self.paths, cfg, year=self.requested_year, demo=self.forced_demo)
-                if not self.forced_demo and self.data["preferences"].get("demo"):
-                    self.data = compute_analytics(db, self.paths, cfg, year=self.requested_year, demo=True)
-            finally:
-                db.rollback()
+        with stats_database(self.paths, demo) as db:
+            self.data = compute_analytics(db, self.paths, cfg, year=self.requested_year, demo=demo)
         sel_y = self.data["selected_year"]
         cur_y = self.data["current_year"]
         self.year_btn.set_label(str(sel_y))
         self.prev_btn.set_sensitive(sel_y > MIN_YEAR)
         self.next_btn.set_sensitive(sel_y < cur_y)
         self._apply_gtk_dark_pref()
-        if self.webview is not None:
+        if replace_view:
+            self._mount_webview()
+            self.webview.show()
+        elif self.webview is not None:
             self.webview.run_javascript("window.LP_APP && window.LP_APP.reloadFromBackend();", None, None, None)
 
     def _step_year(self, delta):
@@ -450,6 +499,12 @@ class StatsWindow:
             if (a and a.get_basename() == target_name) or (b and b.get_basename() == target_name):
                 if self.reload_timer:
                     GLib.source_remove(self.reload_timer)
+                    self.reload_timer = 0
+                if target_name == "lifeprint@phu.json" and (
+                    self.forced_demo or read_desklet_prefs(self.paths, default_demo=self.data["demo"])["demo"]
+                ) != self.data["demo"]:
+                    self.refresh_data()
+                    return
                 self.reload_timer = GLib.timeout_add(180, self._debounced_reload)
         return handler
 
@@ -510,8 +565,6 @@ class LifeprintStatsApp(_AppBase):
                 self.win.requested_year = self.year
                 self.win.requested_preset = self.preset or ("year" if self.year else "30d")
                 self.win.forced_demo = self.demo
-                if self.win.server:
-                    self.win.server.forced_demo = self.demo
                 self.win.refresh_data()
         self.activate()
         return 0

@@ -35,12 +35,18 @@
     },
     "summary": {
       "type": "section",
-      "title": "Year overview",
+      "title": "Overview",
       "keys": [
         "show-summary",
         "summary-metric-1",
         "summary-metric-2",
-        "summary-metric-3"
+        "summary-metric-3",
+        "month-metric-1",
+        "month-metric-2",
+        "month-metric-3",
+        "week-metric-1",
+        "week-metric-2",
+        "week-metric-3"
       ]
     },
     "order": {
@@ -73,6 +79,7 @@
       "type": "section",
       "title": "Calendar",
       "keys": [
+        "calendar-mode",
         "display-year",
         "demo"
       ]
@@ -305,12 +312,12 @@
   },
   "show-summary": {
     "type": "switch",
-    "description": "Show year overview in the first grid cell",
+    "description": "Show overview in the first grid cell",
     "default": true
   },
   "summary-metric-1": {
     "type": "combobox",
-    "description": "First statistic",
+    "description": "Year · First statistic",
     "dependency": "show-summary",
     "default": "active_days",
     "options": {
@@ -330,7 +337,7 @@
   },
   "summary-metric-2": {
     "type": "combobox",
-    "description": "Second statistic",
+    "description": "Year · Second statistic",
     "dependency": "show-summary",
     "default": "current_streak",
     "options": {
@@ -350,13 +357,127 @@
   },
   "summary-metric-3": {
     "type": "combobox",
-    "description": "Third statistic",
+    "description": "Year · Third statistic",
     "dependency": "show-summary",
     "default": "computer_time",
     "options": {
       "Active days": "active_days",
       "Current streak": "current_streak",
       "Longest streak": "longest_streak",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "month-metric-1": {
+    "type": "combobox",
+    "description": "Month · First statistic",
+    "dependency": "show-summary",
+    "default": "active_days",
+    "options": {
+      "Anki study days": "anki_days",
+      "Active days": "active_days",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "month-metric-2": {
+    "type": "combobox",
+    "description": "Month · Second statistic",
+    "dependency": "show-summary",
+    "default": "journal_words",
+    "options": {
+      "Anki study days": "anki_days",
+      "Active days": "active_days",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "month-metric-3": {
+    "type": "combobox",
+    "description": "Month · Third statistic",
+    "dependency": "show-summary",
+    "default": "computer_time",
+    "options": {
+      "Anki study days": "anki_days",
+      "Active days": "active_days",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "week-metric-1": {
+    "type": "combobox",
+    "description": "Week · First statistic",
+    "dependency": "show-summary",
+    "default": "anki_days",
+    "options": {
+      "Anki study days": "anki_days",
+      "Active days": "active_days",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "week-metric-2": {
+    "type": "combobox",
+    "description": "Week · Second statistic",
+    "dependency": "show-summary",
+    "default": "reading_time",
+    "options": {
+      "Anki study days": "anki_days",
+      "Active days": "active_days",
+      "Computer time (ActivityWatch)": "computer_time",
+      "Chess games": "chess_games",
+      "Anki reviews": "anki_reviews",
+      "Journal words": "journal_words",
+      "Reading time (Readest)": "reading_time",
+      "Task time (Super Productivity)": "task_time",
+      "GitHub commits": "github_commits",
+      "Local Git commits": "local_commits",
+      "None": "none"
+    }
+  },
+  "week-metric-3": {
+    "type": "combobox",
+    "description": "Week · Third statistic",
+    "dependency": "show-summary",
+    "default": "task_time",
+    "options": {
+      "Anki study days": "anki_days",
+      "Active days": "active_days",
       "Computer time (ActivityWatch)": "computer_time",
       "Chess games": "chess_games",
       "Anki reviews": "anki_reviews",
@@ -392,6 +513,16 @@
     "type": "switch",
     "description": "Include all review types",
     "default": true
+  },
+  "calendar-mode": {
+    "type": "combobox",
+    "description": "Calendar view",
+    "default": "year",
+    "options": {
+      "Year": "year",
+      "Month": "month",
+      "Week": "week"
+    }
   },
   "display-year": {
     "type": "spinbutton",

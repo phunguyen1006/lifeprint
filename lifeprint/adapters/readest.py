@@ -1,18 +1,18 @@
 """Read Readest's local statistics.db (including active WAL frames) and fold reading minutes by local day."""
 
-import json
 import os
-import shutil
 import sqlite3
 import stat
 import tempfile
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ..config import Paths, get_zone
 from ..database import Event
-from .common import SyncError, signature
+from ..inputs import decode_json, read_input
+from .common import SyncError, copy_sqlite_part, signature, sqlite_source_stamp
 
 
 def stream_for(configured=""):
@@ -32,7 +32,7 @@ def _candidate_paths(paths):
     settings_path = paths.config.parent / "com.bilingify.readest/settings.json"
     if _regular_file(settings_path):
         try:
-            settings = json.loads(settings_path.read_text(encoding="utf-8-sig"))
+            settings = decode_json(read_input(settings_path, 4 * 1024 * 1024))
         except (OSError, ValueError):
             settings = None
         if isinstance(settings, dict):
@@ -74,9 +74,12 @@ def resolve_database(cfg, paths=None):
     raise SyncError("needs_configuration", "Open Readest or set the statistics.db path in Settings.")
 
 
-def _stat_stamp(path):
-    info = _regular_file(path)
-    return [info.st_mtime_ns, info.st_ctime_ns, info.st_size] if info else None
+def _source_stamp(path):
+    return sqlite_source_stamp(path, "Readest")
+
+
+def _copy_part(source, dest, expected, checkpoint):
+    return copy_sqlite_part(source, dest, expected, checkpoint)
 
 
 def _read_quarters(db_path, checkpoint):
@@ -84,13 +87,19 @@ def _read_quarters(db_path, checkpoint):
         checkpoint()
         with tempfile.TemporaryDirectory(prefix="lifeprint-readest-") as tmp:
             copied = Path(tmp) / "statistics.db"
-            shutil.copyfile(db_path, copied)
-            wal = Path(str(db_path) + "-wal")
-            if _regular_file(wal):
-                shutil.copyfile(wal, Path(str(copied) + "-wal"))
-            checkpoint()
             try:
-                with sqlite3.connect(copied) as db:
+                before = _source_stamp(db_path)
+                if not _copy_part(db_path, copied, before[0], checkpoint):
+                    continue
+                if before[1] and not _copy_part(str(db_path) + "-wal", Path(str(copied) + "-wal"),
+                                                before[1], checkpoint):
+                    continue
+                checkpoint()
+                if before != _source_stamp(db_path):
+                    continue
+                with closing(sqlite3.connect(copied)) as db:
+                    db.execute("PRAGMA trusted_schema=OFF")
+                    db.execute("PRAGMA query_only=ON")
                     tables = {
                         row[0]
                         for row in db.execute(
@@ -139,15 +148,11 @@ def _read_quarters(db_path, checkpoint):
                         "WHERE typeof(start_time) = 'integer' AND start_time > 0 "
                         "AND typeof(duration) = 'integer' AND duration > 0"
                     ).fetchone()[0]
-                    return rows, int(books or 0)
-            except sqlite3.DatabaseError:
+                    return rows, int(books or 0), before
+            except (sqlite3.DatabaseError, FileNotFoundError):
                 if attempt == 0:
                     time.sleep(0.05)
-                    continue
-                raise SyncError(
-                    "disconnected",
-                    "Readest is updating statistics.db. Lifeprint will retry.",
-                ) from None
+    raise SyncError("disconnected", "Readest is updating statistics.db. Lifeprint will retry.")
 
 
 def fold_reading_days(rows, zone):
@@ -204,11 +209,11 @@ def sync(cfg, history, add, checkpoint, *, paths=None, stage=None):
     zone = get_zone(cfg["timezone"])
     stream = stream_for(cfg["readest-path"].strip())
     previous = history(stream)
-    wal_path = Path(str(db_path) + "-wal")
-    stamp = [signature(str(db_path)), _stat_stamp(db_path), _stat_stamp(wal_path), str(zone)]
+    location = signature(str(db_path), str(zone))
+    stamp = [location, _source_stamp(db_path)]
     if (
         stage is not None
-        and previous.get("rules") == 1
+        and previous.get("rules") == 2
         and previous.get("stamp") == stamp
         and stage.count_existing(stream) == previous.get("events", -1)
     ):
@@ -216,11 +221,11 @@ def sync(cfg, history, add, checkpoint, *, paths=None, stage=None):
         note = previous.get("note") or "Readest · daily reading minutes"
         return stream, previous, note
 
-    rows, books = _read_quarters(db_path, checkpoint)
+    rows, books, copied_stamp = _read_quarters(db_path, checkpoint)
     events = fold_reading_days(rows, zone)
     for event in events:
         add(event)
     noun = "book" if books == 1 else "books"
     note = f"Readest · {books} {noun} · daily reading minutes"
-    cursor = {"rules": 1, "stamp": stamp, "events": len(events), "note": note}
+    cursor = {"rules": 2, "stamp": [location, copied_stamp], "events": len(events), "note": note}
     return stream, cursor, note

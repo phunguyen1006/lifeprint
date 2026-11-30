@@ -2,15 +2,27 @@ import contextlib
 import hashlib
 import http.client
 import json
+import os
 import socket
+import stat
 import urllib.error
 import urllib.request
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..config import now
+from ..inputs import check_size, decode_json, open_input
 
 USER_AGENT = "Lifeprint/1.0 (personal Cinnamon activity desklet)"
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+MAX_RECORD_BYTES = 4 * 1024 * 1024
+
+
+def response_json(response):
+    raw = response.read(MAX_RESPONSE_BYTES + 1)
+    check_size(len(raw), MAX_RESPONSE_BYTES)
+    return decode_json(raw)
 
 
 class SyncError(Exception):
@@ -37,13 +49,66 @@ def name(value):
     return value
 
 
-def web_link(value, domains):
-    if not isinstance(value, str):
+def web_link(value, domains, *, require_path=False):
+    if (not isinstance(value, str) or len(value) > 2048
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)):
         return ""
     url = urlsplit(value)
-    if url.scheme == "https" and url.netloc.lower() in domains:
+    if (url.scheme.lower() == "https" and url.netloc.lower() in domains
+            and (not require_path or url.path.startswith("/"))):
         return value
     return ""
+
+
+def file_stamp(info):
+    """Return a strict identity, timestamp, and byte-size signature for an opened or stat'd regular file."""
+    return [info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size]
+
+
+def sqlite_part_stamp(path, label):
+    """Verify a SQLite database, WAL, or rollback journal path is a regular file (not a link or FIFO)."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise SyncError("disconnected", f"{label} requires regular database and journal files.")
+    return file_stamp(info)
+
+
+def sqlite_source_stamp(path, label):
+    """Snapshot file metadata for a SQLite DB + WAL and fail if an active rollback journal exists."""
+    journal = Path(str(path) + "-journal")
+    journal_stamp = sqlite_part_stamp(journal, label)
+    if journal_stamp:
+        try:
+            with open_input(journal, nofollow=True) as handle:
+                if any(handle.read(8)):
+                    raise SyncError("disconnected", f"{label} has an active rollback journal. Lifeprint will retry.")
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, SyncError):
+                raise
+            raise SyncError("disconnected", f"{label} requires regular database and journal files.") from exc
+    return [sqlite_part_stamp(path, label), sqlite_part_stamp(Path(str(path) + "-wal"), label), journal_stamp]
+
+
+def copy_sqlite_part(source, dest, expected, checkpoint=None):
+    """Copy a SQLite component without following symlinks and verify its exact byte length and metadata."""
+    if expected is None:
+        return False
+    with open_input(source, nofollow=True) as src, dest.open("xb") as out:
+        if file_stamp(os.fstat(src.fileno())) != expected:
+            return False
+        remaining = expected[-1]
+        while remaining:
+            if checkpoint:
+                checkpoint()
+            chunk = src.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                return False
+            out.write(chunk)
+            remaining -= len(chunk)
+        return file_stamp(os.fstat(src.fileno())) == expected
 
 
 def retry_seconds(value):
@@ -82,11 +147,11 @@ class Transport:
             value = (validators or {}).get(field)
             if isinstance(value, str) and value and len(value) <= 512 and "\r" not in value and "\n" not in value:
                 req.add_header(header, value)
-        if local_key:
-            if not local:
-                raise ValueError("The AnkiConnect key can only be used on loopback.")
-            req.add_header("Authorization", "Bearer " + local_key)
         try:
+            if local_key is not None:
+                with local_key.open(url, data, timeout) as response:
+                    yield response
+                return
             with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as response:
                 yield response
         except urllib.error.HTTPError as exc:
@@ -107,7 +172,7 @@ class Transport:
 
     def json(self, url, **kw):
         with self.open(url, **kw) as response:
-            return json.load(response)
+            return response_json(response)
 
     def conditional_json(self, url, validators):
         with self.open(url, validators=validators) as response:
@@ -115,15 +180,16 @@ class Transport:
                 return None, validators
             headers = {field: response.headers[header] for header, field in
                        (("ETag", "etag"), ("Last-Modified", "modified")) if response.headers.get(header)}
-            result = json.load(response)
+            result = response_json(response)
             if not isinstance(result, dict):
                 raise ValueError("The API response is missing a JSON object.")
             return result, headers
 
     def ndjson(self, url):
         with self.open(url, accept="application/x-ndjson", timeout=90) as response:
-            for line in response:
+            while line := response.readline(MAX_RECORD_BYTES + 1):
+                check_size(len(line), MAX_RECORD_BYTES)
                 if self.checkpoint:
                     self.checkpoint()
                 if line.strip():
-                    yield json.loads(line)
+                    yield decode_json(line)

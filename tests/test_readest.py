@@ -1,7 +1,9 @@
 import json
+import os
 import sqlite3
 from unittest.mock import patch
 
+from lifeprint.adapters import readest
 from lifeprint.database import cursor_for, detail, effective
 from lifeprint.service import initialize, run_source
 from lifeprint.statistics import snapshot
@@ -35,6 +37,39 @@ class ReadestTests(Store):
         with sqlite3.connect(self.stats_db) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+
+    def test_changing_database_or_active_journal_preserves_last_complete_sync(self):
+        with sqlite3.connect(self.stats_db) as writer:
+            writer.execute("INSERT INTO page_stat_data VALUES (1, 1, 1709164800, 120, 100)")
+            writer.commit()
+            self.assertTrue(run_source(self.db, self.paths, self.cfg, "readest"))
+            stream = readest.stream_for()
+            original = cursor_for(self.db, stream)
+            writer.execute("UPDATE page_stat_data SET duration=360")
+            writer.commit()
+            copy_part = readest._copy_part
+
+            def copy_while_changing(source, dest, expected, checkpoint):
+                result = copy_part(source, dest, expected, checkpoint)
+                if source == self.stats_db:
+                    writer.execute("UPDATE page_stat_data SET duration=duration+60")
+                    writer.commit()
+                return result
+
+            with patch.object(readest, "_copy_part", side_effect=copy_while_changing):
+                self.assertFalse(run_source(self.db, self.paths, self.cfg, "readest"))
+            self.assertEqual(effective(self.db, "readest"), {"2024-02-29": 2})
+            self.assertEqual(cursor_for(self.db, stream), original)
+            journal = self.stats_db.with_name("statistics.db-journal")
+            journal.write_bytes(b"nonempty")
+            self.assertFalse(run_source(self.db, self.paths, self.cfg, "readest"))
+            self.assertEqual(cursor_for(self.db, stream), original)
+            journal.unlink()
+            os.mkfifo(journal)
+            self.assertFalse(run_source(self.db, self.paths, self.cfg, "readest"))
+            journal.unlink()
+            self.assertTrue(run_source(self.db, self.paths, self.cfg, "readest"))
+            self.assertEqual(effective(self.db, "readest"), {"2024-02-29": 8})
 
     def test_auto_discovers_wal_database_folds_quarters_and_ranks_books(self):
         # 2024-02-29 in Asia/Ho_Chi_Minh (+07:00): 1709164800 UTC is 2024-02-29 07:00 ICT.

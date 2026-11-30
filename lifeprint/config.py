@@ -11,6 +11,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .inputs import decode_json, read_input
+
 CORE = ("chess", "anki", "github", "journal", "readest", "super_productivity")
 SOURCES = (*CORE, "activitywatch", "local_git")
 DEFAULTS = {
@@ -121,6 +123,11 @@ def validate(cfg):
             cfg[path_key] = str(expanded)
         else:
             cfg[path_key] = ""
+    for repo_line in cfg["local-repos"].splitlines():
+        raw_repo = repo_line.strip()
+        if raw_repo:
+            if "\0" in raw_repo or not Path(raw_repo).expanduser().is_absolute():
+                raise ValueError("Use the full path to each local Git repository.")
     for key in ("chesscom-user", "lichess-user", "github-user"):
         cfg[key] = cfg[key].strip().lower()
         if cfg[key] and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", cfg[key]):
@@ -140,18 +147,19 @@ def validate(cfg):
 
 
 def read_config(paths, recover=False):
-    if not paths.settings.exists():
-        return dict(DEFAULTS)
     try:
-        return validate(json.loads(paths.settings.read_text(encoding="utf-8")))
-    except ValueError:
+        return validate(decode_json(read_input(paths.settings, 1024 * 1024)))
+    except FileNotFoundError:
+        return dict(DEFAULTS)
+    except (OSError, ValueError):
         if not recover:
             raise
         logging.warning("Invalid JSON configuration. Using the last valid settings.")
         saved = paths.config / "last-valid.json"
-        if saved.is_file():
-            return validate(json.loads(saved.read_text(encoding="utf-8")))
-        return {**DEFAULTS, "auto-sync": False}
+        try:
+            return validate(decode_json(read_input(saved, 1024 * 1024)))
+        except (FileNotFoundError, OSError, ValueError):
+            return {**DEFAULTS, "auto-sync": False}
 
 
 @contextlib.contextmanager
@@ -188,7 +196,9 @@ def restore_cinnamon_chess(paths, cfg):
     try:
         if paths.settings.is_file() and desktop.stat().st_mtime_ns <= paths.settings.stat().st_mtime_ns:
             return cfg
-        saved = json.loads(desktop.read_text(encoding="utf-8"))
+        saved = decode_json(read_input(desktop, 4 * 1024 * 1024))
+        if not isinstance(saved, dict):
+            return cfg
         return validate({**cfg, **{key: saved.get(key, {}).get("value", cfg[key]) for key in keys}})
     except (OSError, ValueError, AttributeError):
         return cfg

@@ -127,6 +127,23 @@ class AnkiTests(Store):
         self.assertEqual(sum(effective(self.db,"anki").values()),2)
         self.assertEqual([p["startID"] for a,p in net.calls if a=="cardReviews"][-1],1709164800000)
 
+    def test_rpc_only_authentication_reuses_the_verified_transport(self):
+        net = self.net()
+        original = net.json
+        marker = object()
+        rpc_keys = []
+        def request(url, **kwargs):
+            if url.endswith("/api/v1"):
+                rpc_keys.append(kwargs["local_key"])
+                if kwargs["local_key"] is None:
+                    raise SyncError("authentication_required", "Authentication required.")
+                return {"jsonrpc": "2.0", "result": {"items": [], "nextCursor": None}}
+            return original(url, **kwargs)
+        with patch.object(net, "json", side_effect=request), patch("shutil.which", return_value="secret-tool"), \
+                patch.object(anki, "AnkiCredentials", return_value=marker):
+            self.assertTrue(run_source(self.db, self.paths, self.cfg, "anki", net=net))
+        self.assertEqual(rpc_keys, [None, marker])
+
     def test_profile_switch_rolls_back(self):
         net=self.net()
         profiles=iter(["before","after"])
@@ -224,6 +241,17 @@ class AnkiTests(Store):
         self.assertEqual(sum(effective(self.db,"anki").values()),1)
         retry_at=self.db.execute("SELECT retry_at FROM sync_state WHERE source='anki'").fetchone()[0]
         self.assertLessEqual(retry_at - time.time(), self.cfg["interval-anki"] + 5)
+
+    def test_changing_filters_does_not_recover_an_unrelated_cached_deck(self):
+        from lifeprint.service import initialize
+        cfg = {**self.cfg, "anki-decks": "A"}
+        net = self.net()
+        net.values["deckNames"] = {"result": ["A"], "error": None}
+        initialize(self.db, cfg)
+        self.assertTrue(run_source(self.db, self.paths, cfg, "anki", net=net))
+        self.assertTrue(effective(self.db, "anki"))
+        initialize(self.db, self.cfg)
+        self.assertEqual(effective(self.db, "anki"), {})
 
     def test_study_minutes_from_legacy_rpc_summary_and_legacy_backfill(self):
         # Legacy cardReviews records elapsed_ms (row[7]) and aggregates whole minutes per study day.

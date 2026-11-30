@@ -16,20 +16,17 @@ def db_fingerprint(db, paths, cfg, demo: bool) -> tuple:
         db_stat = paths.db.stat()
         wal_path = paths.db.with_name(paths.db.name + "-wal")
         wal_stat = wal_path.stat() if wal_path.exists() else None
-        file_sig = (
-            db_stat.st_mtime_ns,
-            db_stat.st_size,
-            wal_stat.st_mtime_ns if wal_stat else 0,
-            wal_stat.st_size if wal_stat else 0,
-        )
+        file_sig = tuple((s.st_dev, s.st_ino, s.st_ctime_ns, s.st_mtime_ns, s.st_size) if s else None
+                         for s in (db_stat, wal_stat))
     except OSError:
-        file_sig = (0, 0, 0, 0)
+        file_sig = ()
     rows = db.execute(
         "SELECT source, stream FROM source_config ORDER BY source"
     ).fetchall()
     data_ver = db.execute("PRAGMA data_version").fetchone()[0]
     return (
         "live",
+        str(paths.db),
         file_sig,
         data_ver,
         tuple((r[0], r[1]) for r in rows),
