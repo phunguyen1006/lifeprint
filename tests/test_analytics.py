@@ -34,7 +34,7 @@ except (ImportError, ValueError):
     HAS_CAIRO_GTK = False
 
 from lifeprint import config  # noqa: E402
-from lifeprint.config import VALID_THEMES, is_light_theme  # noqa: E402
+from lifeprint.config import VALID_THEMES, is_light_theme, theme_bg_rgb  # noqa: E402
 from lifeprint.analytics import (  # noqa: E402
     MIN_YEAR,
     clamp_year,
@@ -276,6 +276,8 @@ class AnalyticsTests(unittest.TestCase):
             self.assertEqual(pal["light"], is_light_theme(theme))
             self.assertEqual(len(pal["bg"]), 3)
             self.assertEqual(len(pal["accent"]), 3)
+        self.assertEqual(theme_palette("seamless_dark")["bg"], (0.0, 0.0, 0.0))
+        self.assertEqual(theme_palette("seamless_light")["bg"], (1.0, 1.0, 1.0))
 
     def test_dashboard_preferences_resolve_all_themes_without_cairo(self):
         moment = datetime(2026, 11, 27, 10, 0, tzinfo=timezone.utc)
@@ -286,8 +288,8 @@ class AnalyticsTests(unittest.TestCase):
             dash = compute_dashboard_analytics(self.db, self.paths, self.cfg, year=2026, demo=True, moment=moment)
             self.assertEqual(dash["preferences"]["raw_theme"], tid)
             self.assertEqual(dash["preferences"]["theme"], "light" if is_light_theme(tid) else "dark")
-        self.assertEqual(theme_palette("seamless_dark")["bg"], (0.0, 0.0, 0.0))
-        self.assertEqual(theme_palette("seamless_light")["bg"], (1.0, 1.0, 1.0))
+        self.assertEqual(theme_bg_rgb("seamless_dark"), (0.0, 0.0, 0.0))
+        self.assertEqual(theme_bg_rgb("seamless_light"), (1.0, 1.0, 1.0))
 
     def test_stats_window_year_floor_controls(self):
         win = StatsWindow(None, self.paths, year=2020, demo=True)
