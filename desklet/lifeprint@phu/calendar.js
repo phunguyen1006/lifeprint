@@ -51,7 +51,7 @@ function preferredWidth(cellSize, gap, scale) {
     return (AXIS_GUTTER + 54 * (cellSize + gap)) * scale;
 }
 
-function geometry(year, width, cellSize, gap, scale, maxHeight=0, stretch=false, radius=2) {
+function geometry(year, width, cellSize, gap, scale, maxHeight=0, stretch=false, radius=2, showAxes=true) {
     const first = new Date(0);
     first.setUTCFullYear(year, 0, 1);
     const start = first.getTime();
@@ -60,18 +60,18 @@ function geometry(year, width, cellSize, gap, scale, maxHeight=0, stretch=false,
     next.setUTCFullYear(year + 1);
     const length = Math.round((next.getTime() - start) / DAY);
     const columns = Math.ceil((offset + length) / 7);
-    const left = Math.min(AXIS_GUTTER * scale, width * 0.14);
+    const left = showAxes ? Math.min(AXIS_GUTTER * scale, width * 0.14) : 0;
     const cellRadius = Math.max(0, radius * scale);
     if (!stretch && !(maxHeight > 0)) {
-        const top = 20 * scale;
+        const top = showAxes ? 20 * scale : 0;
         const pitch = Math.min((cellSize + gap) * scale, (width - left) / columns);
         const cell = Math.max(pitch * 0.48, pitch - gap * scale);
-        return {mode:'year',start,offset,length,columns,rows:7,width,left,top,
+        return {mode:'year',start,offset,length,columns,rows:7,width,left,top,showAxes:Boolean(showAxes),
             pitchX:pitch,pitchY:pitch,cellWidth:cell,cellHeight:cell,cellRadius,height:Math.ceil(top+7*pitch)};
     }
-    const top = maxHeight > 0
-        ? Math.min(20 * scale, Math.max(11 * scale, Math.floor(maxHeight * 0.2)))
-        : 20 * scale;
+    const top = showAxes
+        ? (maxHeight > 0 ? Math.min(20 * scale, Math.max(11 * scale, Math.floor(maxHeight * 0.2))) : 20 * scale)
+        : 0;
     const widthPitch = Math.max(2.5, (width - left) / columns);
     let pitch = stretch ? widthPitch : Math.min((cellSize + gap) * scale, widthPitch);
     if (maxHeight > 0) {
@@ -81,12 +81,12 @@ function geometry(year, width, cellSize, gap, scale, maxHeight=0, stretch=false,
     const gapRatio = gap / Math.max(1, cellSize + gap);
     const effGap = Math.max(0.8 * scale, Math.min(gap * scale * 2.2, pitch * gapRatio));
     const cell = Math.max(pitch * 0.48, pitch - effGap);
-    return {mode:'year',start,offset,length,columns,rows:7,width,left,top,
+    return {mode:'year',start,offset,length,columns,rows:7,width,left,top,showAxes:Boolean(showAxes),
         pitchX:pitch,pitchY:pitch,cellWidth:cell,cellHeight:cell,cellRadius,height:Math.ceil(top+7*pitch)};
 }
 
-function rangeGeometry(range, width, cellSize, gap, scale, maxHeight=0, stretch=false, radius=2) {
-    if (range.mode === 'year') return geometry(range.year,width,cellSize,gap,scale,maxHeight,stretch,radius);
+function rangeGeometry(range, width, cellSize, gap, scale, maxHeight=0, stretch=false, radius=2, showAxes=true) {
+    if (range.mode === 'year') return geometry(range.year,width,cellSize,gap,scale,maxHeight,stretch,radius,showAxes);
     const startDate = asDate(range.start), start = startDate.getTime();
     const length = Math.round((asDate(range.end).getTime()-start)/DAY)+1;
 
@@ -622,13 +622,15 @@ function paintYear(cr, g, cells, view) {
             ? [0, 0.34, 0.55, 0.76, 1].map(k => baseMix.map((v, i) => v * (1 - k) + active[i] * k))
             : pal.fills);
 
-    cr.selectFontFace(theme.cairoFont || 'Noto Sans', 0, 0);
-    const font = Math.max(8, Math.min(11, view.fontSize - 2)) * scale;
-    cr.setSourceRGB(...tc.muted);
-    cr.setFontSize(Math.min(font, Math.max(6, g.pitchX * 1.2)));
-    for (const {text, x, y} of axisLabels(cr, g, cells, scale)) {
-        cr.moveTo(x, y);
-        cr.showText(text);
+    if (view.showAxes !== false) {
+        cr.selectFontFace(theme.cairoFont || 'Noto Sans', 0, 0);
+        const font = Math.max(8, Math.min(11, view.fontSize - 2)) * scale;
+        cr.setSourceRGB(...tc.muted);
+        cr.setFontSize(Math.min(font, Math.max(6, g.pitchX * 1.2)));
+        for (const {text, x, y} of axisLabels(cr, g, cells, scale)) {
+            cr.moveTo(x, y);
+            cr.showText(text);
+        }
     }
 
     const effR = radius * scale;

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0 · 2026-12-02
+
+- **Seamless Wallpaper Themes & Host Chrome Isolation (`themes.js`, `desklet.js`, `stylesheet.css`, `previews/seamless_*.png`)**:
+  - Added two borderless transparent themes — **Seamless Black** (`seamless_dark`) and **Seamless White** (`seamless_light`) — with whisper-translucent empty/future Cairo cells, invisible container borders, and automatic suppression of Cinnamon's `.desklet:highlight` crimson box (`highlight()` override + `_clearHostDecoration()`).
+- **Header Ergonomics, Multi-Heatmap Tooltips & Minimal Controls (`desklet.js`, `calendar.js`, `heatmap.js`, `settings-schema.json`)**:
+  - Pinned the `[Year | Month | Week]` switcher stably inside the left header container (`this.brand`) and added individual visibility toggles (`show-view-year`, `show-view-month`, `show-view-week`).
+  - Expanded hover tooltips so hovering any cell shows values for all visible heatmaps on that date simultaneously, alongside synchronized cell outlines.
+  - Added **Auto-hide top bar** (`auto-hide-header`, off by default) to fade the top controls in smoothly on hover or when a day is pinned, **Show month & weekday labels** (`show-calendar-axes`, on by default) to hide axis labels and gutters when disabled, and helpful `"tooltip"` hints across Display settings.
+- **Persistent Fit-to-Screen, Performance & St Font Fix (`desklet.js`, `themes.js`, `theme_gallery.py`)**:
+  - Enforced persistent **Fit to screen** across startup and monitor changes (`_fitToScreenIfNeeded`), added guarded **Allow dragging desktop edges to resize** (`allow-desktop-resize`, off by default), eliminated GTK/Cinnamon stutter via lazy PNG gallery decoding + cached Cairo surfaces + batched settings sync (`_setSettings`) + grip-only hover styling + deduplicated file-monitor reloads, and replaced comma-separated `fontFamily` chains with single St-compatible families (`St-WARNING` clean).
+- **Verification**:
+  - Expanded `tests/native.js` to 17 CJS groups covering all 14 themes, seamless alpha rendering, axis-free geometry/hit-testing, auto-hide header chrome, guarded resize, fit-to-screen monitor adaptation, hover class isolation, and St single-family fonts; full Python unittest suite (`105` tests) passing.
+
 ## 1.5.0 · 2026-11-30
 
 - **12-Theme Visual System (`desklet/lifeprint@phu/themes.js`, `calendar.js`, `desklet.js`, `stylesheet.css`)**:

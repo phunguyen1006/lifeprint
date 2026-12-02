@@ -85,11 +85,12 @@ class Heatmap {
         this.cellShape = nextShape;
         const maxH = Math.max(0, Math.floor(view.maxHeight || 0));
         const stretch = Boolean(view.stretch);
+        const showAxes = view.showAxes !== false;
         const range = view.range;
-        const layout = [range.mode,range.start,range.end,range.year,view.width,view.size,view.gap,view.scale,maxH,stretch,view.radius].join('/');
+        const layout = [range.mode,range.start,range.end,range.year,view.width,view.size,view.gap,view.scale,maxH,stretch,view.radius,showAxes].join('/');
         if (layout !== this.layoutKey) {
             this.layoutKey = layout;
-            this.grid = Cal.rangeGeometry(range,view.width,view.size,view.gap,view.scale,maxH,stretch,view.radius);
+            this.grid = Cal.rangeGeometry(range,view.width,view.size,view.gap,view.scale,maxH,stretch,view.radius,showAxes);
             this.cells = Cal.calendarCells(this.grid);
             this.actor.set_size(view.width, this.grid.height);
             this._place(this.hoverMark,this.hover);

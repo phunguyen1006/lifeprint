@@ -38,14 +38,14 @@ const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
 const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','allow-desktop-resize','custom-width','custom-height','show-headings','show-stats',
     'show-summary',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
-    'calendar-mode','show-view-year','show-view-month','show-view-week','display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
+    'calendar-mode','show-view-year','show-view-month','show-view-week','auto-hide-header','show-calendar-axes','display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
     'tooltips','tooltip-detail','animations','click-behavior','demo',
     ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
 const VIEW_MODE_KEYS = new Set(['show-view-year','show-view-month','show-view-week']);
-const NON_VISUAL_SETTINGS = new Set(['allow-desktop-resize','tooltip-detail','animations','click-behavior']);
+const NON_VISUAL_SETTINGS = new Set(['allow-desktop-resize','auto-hide-header','tooltip-detail','animations','click-behavior']);
 const RENDER_KEYS = new Set(['enabled',...VISUAL.filter(k => !NON_VISUAL_SETTINGS.has(k))]);
 const FIT_LAYOUT_KEYS = new Set(['grid-columns','grid-rows','show-summary',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
-    ...SOURCES.map(s => 'show-' + s),'show-headings','show-stats','scale','font-size','section-gap']);
+    ...SOURCES.map(s => 'show-' + s),'show-headings','show-stats','show-calendar-axes','scale','font-size','section-gap']);
 const FLAT_STATS = {total:0,active:0,current:0,longest:0,average:0,week:0,month:0,best:null,cuts:[1,2,3]};
 const path = (...parts) => GLib.build_filenamev(parts);
 const file = name => Gio.File.new_for_path(name);
@@ -219,6 +219,7 @@ function cardGeometry(monitorWidth, uiScale, zoom, cellSize, gap, cols=1, sectio
     let stretch = false;
     let maxChartHeight = 0;
 
+    const showAxes = opts.showAxes !== false;
     if (customW > 0) {
         const hardMaxW = fitScreen ? boundMaxW : Math.max(boundMaxW,Math.floor(monitorWidth-12*uiScale));
         width = Math.max(minWidth,Math.min(customW,hardMaxW));
@@ -226,25 +227,25 @@ function cardGeometry(monitorWidth, uiScale, zoom, cellSize, gap, cols=1, sectio
         if (rowMaxChartH > 0 && targetHeight > 0) {
             const tempContent = Math.max(columns,width-edges);
             const tempPlot = Math.max(1,Math.floor((Math.max(columns,tempContent-scrollbar)-totalGaps)/columns));
-            const left = Math.min(32*scale,tempPlot*0.14);
+            const left = showAxes ? Math.min(32*scale,tempPlot*0.14) : 0;
             const widthPitch = (tempPlot-left)/53;
-            const top = Math.min(20*scale,Math.max(11*scale,Math.floor(rowMaxChartH*0.2)));
+            const top = showAxes ? Math.min(20*scale,Math.max(11*scale,Math.floor(rowMaxChartH*0.2))) : 0;
             const heightPitch = (rowMaxChartH-top)/7;
             if (heightPitch >= widthPitch*0.82) maxChartHeight = rowMaxChartH;
         }
     } else if (targetHeight > 0 && rowMaxChartH > 0) {
         stretch = true;
         maxChartHeight = rowMaxChartH;
-        const top = Math.min(20*scale,Math.max(11*scale,Math.floor(rowMaxChartH*0.2)));
+        const top = showAxes ? Math.min(20*scale,Math.max(11*scale,Math.floor(rowMaxChartH*0.2))) : 0;
         const heightPitch = Math.max(3.2*scale,(rowMaxChartH-top)/7);
-        const singlePlot = Math.ceil(32*scale + 54*heightPitch);
+        const singlePlot = Math.ceil((showAxes ? 32*scale : 0) + 54*heightPitch);
         const desired = Math.max(minWidth,columns*singlePlot+totalGaps+edges+scrollbar);
         width = Math.min(desired,boundMaxW);
     } else {
         maxChartHeight = rowMaxChartH;
-        let singlePlot = Math.ceil(Calendar.preferredWidth(cellSize,gap,scale));
+        let singlePlot = Math.ceil(Calendar.preferredWidth(cellSize,gap,scale) - (showAxes ? 0 : 32*scale));
         if (maxChartHeight > 0) {
-            const sample = Calendar.geometry(opts.year || 2024,singlePlot,cellSize,gap,scale,maxChartHeight,false);
+            const sample = Calendar.geometry(opts.year || 2024,singlePlot,cellSize,gap,scale,maxChartHeight,false,2,showAxes);
             singlePlot = Math.min(singlePlot,Math.ceil(sample.left + (sample.columns+0.35)*sample.pitchX));
         }
         const desired = Math.max(Math.ceil(280*uiScale),columns*singlePlot+totalGaps+edges+scrollbar);
@@ -528,9 +529,17 @@ class Lifeprint extends Desklet.Desklet {
         this._clearHostDecoration();
     }
 
+    _updateHeaderVisibility() {
+        if (!this.header) return;
+        const show = !this.p('auto-hide-header') || Boolean(this.frameHovered || this.selected);
+        if (typeof this.header.set_opacity === 'function') this.header.set_opacity(show ? 255 : 0);
+        this.header.reactive = show;
+    }
+
     _updateFrameClasses() {
         if (!this.frame) return;
         this._clearHostDecoration();
+        this._updateHeaderVisibility();
         const theme = Themes.getTheme(this.p('theme'));
         const light = Boolean(theme.light);
         const resizeEnabled = Boolean(this.p('allow-desktop-resize'));
@@ -1032,6 +1041,10 @@ class Lifeprint extends Desklet.Desklet {
             this._updateFrameClasses();
             return;
         }
+        if (key === 'auto-hide-header') {
+            this._updateHeaderVisibility();
+            return;
+        }
         if (VIEW_MODE_KEYS.has(key)) {
             const enabledModes = this._enabledCalendarModes();
             if (enabledModes.length && !enabledModes.includes(this.p('calendar-mode'))) {
@@ -1383,10 +1396,11 @@ class Lifeprint extends Desklet.Desklet {
         const chromePx = edges + headerPx + Math.ceil(16*ui);
 
         const maxPlotW = Math.max(60,Math.floor((availW - edges - scrollbar - totalGaps) / cols));
-        const left = Math.min(32*scale,maxPlotW*0.14);
+        const showAxes = this.p('show-calendar-axes') !== false;
+        const left = showAxes ? Math.min(32*scale,maxPlotW*0.14) : 0;
         const maxWPitch = (maxPlotW - left) / 54;
         const maxChartH = Math.max(Math.ceil(36*scale),Math.floor((availH - chromePx - (rows-1)*rowGapPx) / rows) - headPx);
-        const top = Math.min(20*scale,Math.max(11*scale,Math.floor(maxChartH*0.2)));
+        const top = showAxes ? Math.min(20*scale,Math.max(11*scale,Math.floor(maxChartH*0.2))) : 0;
         const maxHPitch = (maxChartH - top) / 7;
         const bestPitch = Math.max(3.5*scale,Math.min(maxWPitch,maxHPitch));
 
@@ -1508,6 +1522,7 @@ class Lifeprint extends Desklet.Desklet {
         const chromePx = edgesEst + headerPxEst + Math.ceil(16*ui);
 
         const fitScreen = Boolean(this.p('fit-screen'));
+        const showAxes = this.p('show-calendar-axes') !== false;
         const liveW = this.liveResize ? this.liveResize.width : (this.p('custom-width') || 0);
         const liveH = this.liveResize ? this.liveResize.height : (this.p('custom-height') || 0);
 
@@ -1519,6 +1534,7 @@ class Lifeprint extends Desklet.Desklet {
                 customWidth: liveW,
                 customHeight: liveH,
                 fitScreen,
+                showAxes,
                 rows: rowsForFit,
                 headPx,
                 chromePx,
@@ -1609,14 +1625,14 @@ class Lifeprint extends Desklet.Desklet {
                 light,theme,accent,cuts:stats.cuts,cutsByYear,days,values,today,
                 radius:Themes.effectiveRadius(theme, this.p('radius')),
                 darkerLevels:src === 'activitywatch',
-                maxHeight:maxChartHeight,stretch
+                maxHeight:maxChartHeight,stretch,showAxes
             });
             row.chart.highlight(this.hoverDay,this.selected?.day);
             sampleChartHeight = row.chart.grid?.height || sampleChartHeight;
         }
         if (items[0] === 'summary') {
             const summaryBandHeight = Calendar.geometry(this.year,plot,this.p('cell-size'),
-                this.p('cell-gap'),scale,maxChartHeight,stretch,this.p('radius')).height;
+                this.p('cell-gap'),scale,maxChartHeight,stretch,this.p('radius'),showAxes).height;
             if (!sampleChartHeight) sampleChartHeight = summaryBandHeight;
             const values = metrics.map(id => {
                 if (week) return weekMetricValue(id,this.dataSources,week,this.snap?.today);
@@ -1746,6 +1762,7 @@ class Lifeprint extends Desklet.Desklet {
         this.detailBox?.hide();
         this.tip?.hide();
         this._syncDayMarks();
+        this._updateHeaderVisibility();
     }
     _select(src,day) {
         if (this.p('click-behavior') === 'none') return;
@@ -1758,6 +1775,7 @@ class Lifeprint extends Desklet.Desklet {
         this.detailResponse = null;
         this.hoverDay = this.hoverSource = null;
         this._syncDayMarks();
+        this._updateHeaderVisibility();
         if (this.p('click-behavior') === 'detail') this._dayDetails(true);
         else this._focusDay(this.rows[src].chart.actor);
     }

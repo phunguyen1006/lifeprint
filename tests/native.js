@@ -775,6 +775,10 @@ group('Multi-theme rendering across Year, Month, Week, and desklet chrome',() =>
     assert(themes.THEMES.seamless_light.seamless && JSON.stringify(themes.THEMES.seamless_light.surfaceRgb) === '[255,255,255]' &&
         themes.THEMES.seamless_light.frameBorderWidth === 0 && themes.THEMES.seamless_light.light,
         'seamless_light must be borderless pure-white seamless');
+    for (const id of themes.THEME_ORDER) {
+        const ff = themes.getTheme(id).fontFamily || '';
+        assert(!ff.includes(','), 'St CSS single fontFamily without comma fallbacks for ' + id + ': ' + ff);
+    }
     const customAccent = [0.2, 0.7, 0.4];
     assert(JSON.stringify(themes.effectiveAccent('bw_minimal', customAccent)) !== JSON.stringify(customAccent), 'bw_minimal overrides source rainbow');
     assert(JSON.stringify(themes.effectiveAccent('cartoon', customAccent)) === JSON.stringify(customAccent), 'cartoon preserves source accent');
@@ -834,6 +838,25 @@ group('Multi-theme rendering across Year, Month, Week, and desklet chrome',() =>
         const emptyPx = Gdk.pixbuf_get_from_surface(surf, Math.round(emptyBox[0] + emptyBox[2] / 2), Math.round(emptyBox[1] + emptyBox[3] / 2), 1, 1).get_pixels();
         assert(emptyPx[3] > 0 && emptyPx[3] < 30, sid + ' empty cell alpha must stay subtle (' + emptyPx[3] + ')');
     }
+
+    const noAxisRange = cal.rangeFor('year', '2026-11-30');
+    const gNoAxes = cal.rangeGeometry(noAxisRange, 640, 9, 3, 1, 0, false, 2, false);
+    assert(gNoAxes.left === 0 && gNoAxes.top === 0 && gNoAxes.showAxes === false,
+        'showAxes=false removes top and left calendar axis gutters');
+    const noAxisCells = cal.calendarCells(gNoAxes);
+    const firstBox = cal.dayBounds(gNoAxes, '2026-01-01');
+    const firstMondayBox = cal.dayBounds(gNoAxes, '2026-01-05');
+    assert(firstBox[0] === 0 && firstMondayBox[1] === 0, 'first column/row starts at (0, 0) when axes are hidden');
+    assert(cal.hit(gNoAxes, firstBox[0] + 2, firstBox[1] + 2) === '2026-01-01',
+        'hit-testing remains accurate when axes are hidden');
+    const noAxisSurf = new Cairo.ImageSurface(Cairo.Format.ARGB32, 640, 120);
+    const noAxisCr = new Cairo.Context(noAxisSurf);
+    cal.paint(noAxisCr, gNoAxes, noAxisCells, {
+        scale: 1, accent: [0.48, 0.65, 0.88], light: false, theme: themes.getTheme('seamless_dark'),
+        cuts: [1, 3, 6], days: {'2026-11-30': 4}, values: null, radius: 2,
+        today: '2026-11-30', hover: null, selected: null, fontSize: 12, darkerLevels: false, showAxes: false
+    });
+    noAxisCr.$dispose();
 
     const options = Object.fromEntries(Object.entries(schema).filter(([, entry]) => 'default' in entry).map(([key, entry]) => [key, entry.default]));
     const desk = Object.create(ui.Lifeprint.prototype);
@@ -897,6 +920,8 @@ group('Persistent fit-to-screen, hover class isolation, and settings throttling'
     const desk = Object.create(ui.Lifeprint.prototype);
     const makeActor = () => ({
         styleCalls:0, classCalls:0, style:'', styleClass:'', pos:[50,50],
+        opacity:255, reactive:true,
+        set_opacity(v){ this.opacity=v; },
         set_style(s){ this.style=s; this.styleCalls++; },
         set_style_class_name(c){ this.styleClass=c; this.classCalls++; },
         get_position(){ return this.pos; },
@@ -993,6 +1018,34 @@ group('Persistent fit-to-screen, hover class isolation, and settings throttling'
     options['custom-height'] = 0;
     desk._changed('custom-height');
     assert(!desk.manualSizeOverride && scheduled.some(([key]) => key === 'render'), 'zeroing custom dimensions restores auto-fit');
+
+    // Auto-hide header and calendar axes defaults & behavior
+    assert(schema['auto-hide-header'].default === false && schema['show-calendar-axes'].default === true,
+        'auto-hide-header defaults false and show-calendar-axes defaults true');
+    options['auto-hide-header'] = false;
+    desk.frameHovered = false;
+    desk.selected = null;
+    desk._changed('auto-hide-header');
+    assert(desk.header.opacity === 255 && desk.header.reactive === true, 'header visible and reactive when auto-hide-header is disabled');
+    scheduled.length = 0;
+    options['auto-hide-header'] = true;
+    desk._changed('auto-hide-header');
+    assert(!scheduled.some(([key]) => key === 'render'), 'toggling auto-hide-header skips full re-render');
+    assert(desk.header.opacity === 0 && desk.header.reactive === false, 'auto-hide-header hides idle header when unhovered and unpinned');
+    desk.frameHovered = true;
+    desk._updateFrameClasses();
+    assert(desk.header.opacity === 255 && desk.header.reactive === true, 'hovering desklet reveals auto-hidden header');
+    desk.frameHovered = false;
+    desk.selected = {src:'github', day:'2026-11-30'};
+    desk._updateFrameClasses();
+    assert(desk.header.opacity === 255 && desk.header.reactive === true, 'pinning a day keeps auto-hidden header visible');
+    desk.selected = null;
+    desk._updateFrameClasses();
+    assert(desk.header.opacity === 0 && desk.header.reactive === false, 'unpinning and unhovering hides header again');
+    scheduled.length = 0;
+    options['show-calendar-axes'] = false;
+    desk._changed('show-calendar-axes');
+    assert(scheduled.some(([key]) => key === 'render'), 'toggling show-calendar-axes queues visual render');
 });
 print('17 CJS groups passed');
 if (GLib.getenv('LIFEPRINT_BENCHMARK') === '1') {

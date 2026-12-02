@@ -84,6 +84,8 @@
         "show-view-year",
         "show-view-month",
         "show-view-week",
+        "auto-hide-header",
+        "show-calendar-axes",
         "display-year",
         "demo"
       ]
@@ -528,7 +530,8 @@
   },
   "calendar-mode": {
     "type": "combobox",
-    "description": "Calendar view",
+    "description": "Default calendar view",
+    "tooltip": "Choose which period loads by default when Lifeprint starts.",
     "default": "year",
     "options": {
       "Year": "year",
@@ -539,16 +542,31 @@
   "show-view-year": {
     "type": "switch",
     "description": "Show Year view button",
+    "tooltip": "Show or hide the Year button on the desklet top bar.",
     "default": true
   },
   "show-view-month": {
     "type": "switch",
     "description": "Show Month view button",
+    "tooltip": "Show or hide the Month button on the desklet top bar.",
     "default": true
   },
   "show-view-week": {
     "type": "switch",
     "description": "Show Week view button",
+    "tooltip": "Show or hide the Week button on the desklet top bar.",
+    "default": true
+  },
+  "auto-hide-header": {
+    "type": "switch",
+    "description": "Auto-hide top bar until hovered",
+    "tooltip": "Hide the toolbar while idle so only your heatmaps sit on the wallpaper; moves back to visible on hover.",
+    "default": false
+  },
+  "show-calendar-axes": {
+    "type": "switch",
+    "description": "Show month and weekday labels",
+    "tooltip": "Display Jan-Dec and Mon/Wed/Fri/Sun labels around yearly heatmaps. Turn off for a pure grid.",
     "default": true
   },
   "display-year": {
@@ -1050,11 +1068,13 @@
   "fit-screen": {
     "type": "switch",
     "description": "Always fit to screen",
+    "tooltip": "Automatically size and clamp Lifeprint within the active monitor workarea on launch and layout updates.",
     "default": true
   },
   "allow-desktop-resize": {
     "type": "switch",
     "description": "Allow resizing by dragging edges on desktop",
+    "tooltip": "Enable desktop edge and corner drag handles. Keep disabled to prevent accidental resizing.",
     "default": false
   },
   "custom-width": {

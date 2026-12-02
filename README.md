@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.5.0)</strong></a>
+  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.6.0)</strong></a>
   · <a href="#what-you-can-do">Features</a>
   · <a href="#preview">Preview</a>
   · <a href="#installation">Installation</a>
@@ -33,11 +33,11 @@ See your daily consistency at a glance across your games, flashcards, code, writ
 
 - **Track six core habits (plus Local Git & Combined).** View dedicated annual calendars for **Chess** (Chess.com or Lichess), **Anki** (AnkiConnect), **GitHub** (`gh` GraphQL), **Journal** (Obsidian Journal Insights daily notes), **Readest** (local SQLite reading telemetry), **Super Productivity** (tracked minutes and tasks), optional **Local Git** repositories, and a **Combined** multi-habit consistency calendar.
 - **See active computer time with ActivityWatch.** Darker squares show longer use. Hover over a day for hours and minutes or open **Statistics → Sources → ActivityWatch** for daily totals, peak usage and weekday averages.
-- **Year, Month, and Week calendars.** Switch the full desklet from the toolbar. Month and Week display daily metric values directly in each cell, while Year shows the 53-week density grid. The arrows step through the selected period.
+- **Year, Month, and Week calendars.** Switch the full desklet from the fixed left-hand toolbar (`[Year | Month | Week]`) and show/hide individual mode buttons under **Display → Calendar**. Enable **Auto-hide top bar** or turn off **Show month & weekday labels** for an ultra-minimal wallpaper-native layout across **14 themes** (including borderless transparent **Seamless Black** and **Seamless White**).
 - **Period overview.** The first grid cell follows Year, Month, and Week automatically. Choose three statistics per period under **Display → Overview**. Weekly changes compare the same completed weekdays.
-- **Flexible grid layout, custom heatmap order & direct desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid, and reorder heatmaps in any sequence under **Display → Heatmap order**. Drag the right edge, bottom edge, or bottom-right corner directly on your desktop to resize smoothly at 60 fps, double-click any edge to reset to automatic sizing, or click **Fit to screen** to match your monitor's usable workarea.
+- **Persistent fit-to-screen, custom heatmap order & guarded desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid, and reorder heatmaps under **Display → Heatmap order**. **Fit to screen** automatically scales and snaps the desklet to each monitor's workarea on launch or display change, while **Allow dragging desktop edges to resize** stays disabled by default to prevent accidental drags (enable it anytime to drag any edge or corner smoothly at 60 fps).
 - **Monochrome Personal Analytics Dashboard (`stats-ui`).** Click the bar-chart button next to Sync (`↻`) or run `./scripts/stats.sh` to open the standalone GTK3 + WebKit2 analytics dashboard powered by Apache ECharts — featuring global date presets (`7 Days`–`All Time`/`Custom`), prior-period comparison, synchronized timelines, `24h × Mon–Sun` circadian heatmaps, duration-pure breakdowns, Spearman/Pearson correlations, Tukey box plots, personal records with a click-to-inspect **Daily Detail Drawer**, per-source deep-dives, and 5-branch Character XP analytics.
-- **Explore a day across heatmaps.** Hover to outline the same date on every visible calendar. Click to pin a day and see source totals, recorded events, and links in a floating panel. Choose **Open daily note** for the matching Obsidian entry or **View this week** to open that week's view. Escape closes the panel.
+- **Explore a day across heatmaps.** Hover any cell to outline that date across every visible calendar and preview counts from all visible heatmaps in one combined tooltip. Click to pin a day and inspect source totals, recorded events, and links in a floating panel (**Open daily note**, **View this week**, or **Esc** to close).
 - **Offline-first & instant rendering.** Synced history persists locally in `~/.local/share/lifeprint/lifeprint.sqlite3`. Closing Anki or disconnecting from Wi-Fi never blanks your heatmaps; when Anki opens again, new reviews sync incrementally within 60 seconds.
 - **Import, export, and back up freely.** Import historical CSV/JSON counts with conflict-checked previews, export filtered records to JSON or CSV, and create online SQLite backups via `lifeprintctl`.
 
@@ -114,11 +114,11 @@ Lifeprint runs natively on **Linux Mint** and other **Cinnamon** desktop distrib
 
 ### Option 1 — Install from the latest release
 
-1. Download `lifeprint-v1.5.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
+1. Download `lifeprint-v1.6.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
 2. Extract the archive and run the user-level installer inside your Cinnamon desktop session:
    ```bash
-   tar -xzf lifeprint-v1.5.0.tar.gz
-   cd lifeprint-1.5.0
+   tar -xzf lifeprint-v1.6.0.tar.gz
+   cd lifeprint-1.6.0
    ./scripts/install.sh
    ```
 3. Optional flags let you pre-connect your Obsidian vault or custom Readest folder during install:

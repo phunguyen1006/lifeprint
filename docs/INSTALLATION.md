@@ -11,7 +11,7 @@ cd lifeprint
 ./scripts/check.sh
 ```
 
-If installing from a release archive, extract `lifeprint-v1.5.0.tar.gz`, enter `lifeprint-1.5.0`, and run `./scripts/install.sh` (pass `--journal-vault` or `--readest-path` if desired). Keep the source folder for `check.sh` and `uninstall.sh`.
+If installing from a release archive, extract `lifeprint-v1.6.0.tar.gz`, enter `lifeprint-1.6.0`, and run `./scripts/install.sh` (pass `--journal-vault` or `--readest-path` if desired). Keep the source folder for `check.sh` and `uninstall.sh`.
 
 | Component | Default path |
 | --- | --- |

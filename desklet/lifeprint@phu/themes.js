@@ -170,7 +170,7 @@ var THEMES = {
         maxRadius: 0,
         minRadius: 0,
         defaultRadius: 0,
-        fontFamily: "'Noto Sans', 'Liberation Sans', sans-serif",
+        fontFamily: "'Noto Sans'",
         cairoFont: 'Noto Sans',
         frameBorderWidth: 1,
         frameShadow: 'none'
@@ -196,7 +196,7 @@ var THEMES = {
         maxRadius: 0,
         minRadius: 0,
         defaultRadius: 0,
-        fontFamily: "'Noto Sans', 'Liberation Sans', sans-serif",
+        fontFamily: "'Noto Sans'",
         cairoFont: 'Noto Sans',
         frameBorderWidth: 1,
         frameShadow: 'none'
@@ -221,7 +221,7 @@ var THEMES = {
         maxRadius: 10,
         minRadius: 4,
         defaultRadius: 5,
-        fontFamily: "Ubuntu, 'Noto Sans', sans-serif",
+        fontFamily: 'Ubuntu',
         cairoFont: 'Ubuntu',
         frameBorderWidth: 2,
         frameShadow: '5px 5px 0px #1A1635'
@@ -246,7 +246,7 @@ var THEMES = {
         maxRadius: 3,
         minRadius: 0,
         defaultRadius: 1,
-        fontFamily: "'Noto Serif', 'DejaVu Serif', serif",
+        fontFamily: "'Noto Serif'",
         cairoFont: 'Noto Serif',
         frameBorderWidth: 1,
         frameShadow: '3px 3px 0px rgba(35, 32, 30, 0.22)'
@@ -271,7 +271,7 @@ var THEMES = {
         maxRadius: 0,
         minRadius: 0,
         defaultRadius: 0,
-        fontFamily: "'DejaVu Sans Mono', 'Noto Sans Mono', monospace",
+        fontFamily: "'DejaVu Sans Mono'",
         cairoFont: 'DejaVu Sans Mono',
         frameBorderWidth: 1,
         frameShadow: '0 0 0 1px rgba(34, 211, 238, 0.22)'
@@ -296,7 +296,7 @@ var THEMES = {
         maxRadius: 0,
         minRadius: 0,
         defaultRadius: 0,
-        fontFamily: "'DejaVu Sans Mono', 'Noto Sans Mono', monospace",
+        fontFamily: "'DejaVu Sans Mono'",
         cairoFont: 'DejaVu Sans Mono',
         frameBorderWidth: 2,
         frameShadow: '6px 6px 0px #111111'
@@ -321,7 +321,7 @@ var THEMES = {
         maxRadius: 0,
         minRadius: 0,
         defaultRadius: 0,
-        fontFamily: "'DejaVu Sans Mono', 'Noto Sans Mono', monospace",
+        fontFamily: "'DejaVu Sans Mono'",
         cairoFont: 'DejaVu Sans Mono',
         frameBorderWidth: 2,
         frameShadow: '4px 4px 0px #02030A'
@@ -347,7 +347,7 @@ var THEMES = {
         maxRadius: 2,
         minRadius: 0,
         defaultRadius: 1,
-        fontFamily: "'Noto Sans', Ubuntu, sans-serif",
+        fontFamily: "'Noto Sans'",
         cairoFont: 'Noto Sans',
         frameBorderWidth: 1,
         frameShadow: '3px 3px 0px #1D3591'
@@ -372,7 +372,7 @@ var THEMES = {
         maxRadius: 12,
         minRadius: 5,
         defaultRadius: 6,
-        fontFamily: "Ubuntu, 'Noto Sans', sans-serif",
+        fontFamily: 'Ubuntu',
         cairoFont: 'Ubuntu',
         frameBorderWidth: 1,
         frameShadow: '0 8px 22px rgba(60, 82, 128, 0.15)'
