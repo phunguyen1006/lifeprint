@@ -26,6 +26,7 @@
         "grid-columns",
         "grid-rows",
         "fit-screen",
+        "allow-desktop-resize",
         "custom-width",
         "custom-height",
         "fit-screen-btn",
@@ -80,6 +81,9 @@
       "title": "Calendar",
       "keys": [
         "calendar-mode",
+        "show-view-year",
+        "show-view-month",
+        "show-view-week",
         "display-year",
         "demo"
       ]
@@ -532,6 +536,21 @@
       "Week": "week"
     }
   },
+  "show-view-year": {
+    "type": "switch",
+    "description": "Show Year view button",
+    "default": true
+  },
+  "show-view-month": {
+    "type": "switch",
+    "description": "Show Month view button",
+    "default": true
+  },
+  "show-view-week": {
+    "type": "switch",
+    "description": "Show Week view button",
+    "default": true
+  },
   "display-year": {
     "type": "spinbutton",
     "description": "Display year (0 uses the current year, earliest 2023)",
@@ -567,6 +586,8 @@
     "options": {
       "Midnight Slate": "dark",
       "Daylight Clean": "light",
+      "Seamless Black": "seamless_dark",
+      "Seamless White": "seamless_light",
       "Soft Monochrome": "mono",
       "Pure B&W (Light)": "bw_minimal",
       "Pure B&W (Dark)": "bw_noir",
@@ -1028,8 +1049,13 @@
   },
   "fit-screen": {
     "type": "switch",
-    "description": "Keep desklet within screen bounds",
+    "description": "Always fit to screen",
     "default": true
+  },
+  "allow-desktop-resize": {
+    "type": "switch",
+    "description": "Allow resizing by dragging edges on desktop",
+    "default": false
   },
   "custom-width": {
     "type": "spinbutton",

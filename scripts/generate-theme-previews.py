@@ -140,6 +140,8 @@ def level_colors(theme):
     empty_map = {
         "dark": (0.14, 0.16, 0.20),
         "light": (0.91, 0.93, 0.95),
+        "seamless_dark": (0.068, 0.068, 0.068),
+        "seamless_light": (0.945, 0.945, 0.945),
         "mono": (0.16, 0.17, 0.19),
         "cartoon": (0.96, 0.93, 0.82),
         "sketch": (0.93, 0.89, 0.80),
@@ -375,6 +377,8 @@ def render_preview(theme):
         cr.set_source_rgba(0.18, 0.25, 0.42, 0.16)
         rounded_rect(cr, x0, y0 + 5.0, cw, ch, card_r)
         cr.fill()
+    elif theme.get("seamless"):
+        pass
     elif not theme.get("binaryOnly"):
         cr.set_source_rgba(0, 0, 0, 0.18)
         rounded_rect(cr, x0, y0 + 3.0, cw, ch, card_r)
@@ -386,10 +390,17 @@ def render_preview(theme):
     cr.fill()
 
     # Card border
-    cr.set_source_rgb(*outline)
-    cr.set_line_width(2.4 if shape in ("cartoon", "brutalist", "pixel") else 1.5)
-    rounded_rect(cr, x0 + 0.8, y0 + 0.8, cw - 1.6, ch - 1.6, card_r)
-    cr.stroke()
+    if theme.get("seamless"):
+        hair = (1.0, 1.0, 1.0, 0.14) if not theme["light"] else (0.0, 0.0, 0.0, 0.12)
+        cr.set_source_rgba(*hair)
+        cr.set_line_width(1.0)
+        rounded_rect(cr, x0 + 0.5, y0 + 0.5, cw - 1.0, ch - 1.0, card_r)
+        cr.stroke()
+    else:
+        cr.set_source_rgb(*outline)
+        cr.set_line_width(2.4 if shape in ("cartoon", "brutalist", "pixel") else 1.5)
+        rounded_rect(cr, x0 + 0.8, y0 + 0.8, cw - 1.6, ch - 1.6, card_r)
+        cr.stroke()
 
     # Header strip
     font_name = theme_font(shape)

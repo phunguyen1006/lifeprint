@@ -131,6 +131,18 @@ function textLabel(style) {
     label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
     return label;
 }
+function setStyle(actor, css) {
+    if (actor._lpStyle !== css) {
+        actor._lpStyle = css;
+        actor.set_style(css);
+    }
+}
+function setStyleClass(actor, cls) {
+    if (actor._lpClass !== cls) {
+        actor._lpClass = cls;
+        actor.set_style_class_name(cls);
+    }
+}
 
 class SummaryCard {
     constructor() {
@@ -189,8 +201,8 @@ class SummaryCard {
             slot.box.set_size(slotWidth, height);
             const padLeft = index ? inset : 0;
             const padRight = index < metrics.length - 1 ? rightInset : 0;
-            slot.box.set_style(`padding-top:${padTop}px; padding-left:${padLeft}px; padding-right:${padRight}px;`);
-            slot.value.set_style(`font-size:${valueSize}px;`);
+            setStyle(slot.box,`padding-top:${padTop}px; padding-left:${padLeft}px; padding-right:${padRight}px;`);
+            setStyle(slot.value,`font-size:${valueSize}px;`);
             slot.value.set_text(metric.value);
             slot.caption.set_text(metric.label);
             slot.box.reactive = weekly;
@@ -200,7 +212,7 @@ class SummaryCard {
             slot.delta.set_opacity(weekly && deltaText ? 255 : 0);
             const deltaCls = deltaText.startsWith('+') ? 'lp-summary-delta lp-delta-up' :
                 deltaText.startsWith('−') ? 'lp-summary-delta lp-delta-down' : 'lp-summary-delta lp-muted';
-            slot.delta.set_style_class_name(deltaCls);
+            setStyleClass(slot.delta,deltaCls);
             const hint = weekly ? deltaText + '\n' + metric.note : '';
             if (slot.hint !== hint) {
                 slot.hint = hint;

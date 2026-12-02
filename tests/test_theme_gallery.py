@@ -62,7 +62,9 @@ class ThemeGalleryTests(unittest.TestCase):
                 self.assertEqual(js_data["themes"][tid]["tagline"], tagline)
                 self.assertEqual(js_data["themes"][tid]["category"], category)
 
-        self.assertEqual(len(gallery_ids), 12)
+        self.assertEqual(len(gallery_ids), 14)
+        self.assertIn("seamless_dark", gallery_ids)
+        self.assertIn("seamless_light", gallery_ids)
         self.assertEqual(option_ids, gallery_ids)
         self.assertEqual(schema["theme-gallery"]["type"], "custom")
         self.assertEqual(schema["theme-gallery"]["file"], "theme_gallery.py")
@@ -114,11 +116,29 @@ class ThemeGalleryTests(unittest.TestCase):
         widget = gallery.ThemeGalleryWidget(schema["theme-gallery"], "theme-gallery", settings)
         self.assertEqual(widget._selected, "bw_minimal")
         self.assertTrue(widget._cards["bw_minimal"]["button"].get_style_context().has_class("lp-gallery-card-active"))
+        # Preview PNGs load lazily on draw, not synchronously during settings startup
+        preview_widget = widget._cards["bw_minimal"]["button"].get_child().get_children()[0]
+        self.assertFalse(preview_widget._loaded)
+        self.assertIsNone(preview_widget._surface)
 
         widget._cards["brutalist"]["button"].clicked()
         self.assertEqual(settings.get_value("theme"), "brutalist")
         self.assertTrue(widget._cards["brutalist"]["button"].get_style_context().has_class("lp-gallery-card-active"))
         self.assertFalse(widget._cards["bw_minimal"]["button"].get_style_context().has_class("lp-gallery-card-active"))
+        self.assertEqual(widget._cards["brutalist"]["badge"].get_text(), "Active")
+        self.assertEqual(widget._cards["bw_minimal"]["badge"].get_text(), "Minimalist")
+
+        # Clicking the already-active theme is a no-op
+        calls_before = list(settings.values.items())
+        widget._cards["brutalist"]["button"].clicked()
+        self.assertEqual(list(settings.values.items()), calls_before)
+
+        # Drawing caches a Cairo surface at target allocation and scale factor
+        if gallery.cairo is not None:
+            surface = preview_widget._ensure_surface(220, 124, 1)
+            self.assertIsNotNone(surface)
+            self.assertTrue(preview_widget._loaded)
+            self.assertIs(preview_widget._ensure_surface(220, 124, 1), surface)
 
         widget._filter_buttons["Expressive"].set_active(True)
         self.assertFalse(widget._filter_card(widget._cards["bw_minimal"]["flow_child"]))

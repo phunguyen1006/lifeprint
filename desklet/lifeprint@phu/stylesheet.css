@@ -6,6 +6,7 @@
 }
 .lp-light { color: #1b2430; border-color: rgba(15, 23, 42, 0.10); }
 .lp-toolbar { spacing: 10px; min-height: 28px; }
+.lp-brand { spacing: 12px; }
 .lp-title { font-weight: 600; }
 
 .lp-actions { spacing: 4px; }
@@ -20,7 +21,7 @@
     background-color: rgba(15, 23, 42, 0.045);
     border-color: rgba(15, 23, 42, 0.09);
 }
-.lp-calendar-modes { margin-right: 5px; }
+.lp-calendar-modes { margin-right: 0px; }
 .lp-button {
     padding: 0;
     border-radius: 6px;
@@ -142,14 +143,14 @@
     border-bottom: 2px solid transparent;
     border-radius: 0 0 14px 0;
 }
-.lp-hovered-dark .lp-resize-corner { border-color: rgba(255, 255, 255, 0.22); }
-.lp-hovered-light .lp-resize-corner { border-color: rgba(15, 23, 42, 0.20); }
-.lp-resize-corner:hover, .lp-resizing-dark .lp-resize-corner { border-color: rgba(255, 255, 255, 0.56); }
-.lp-light-frame .lp-resize-corner:hover, .lp-resizing-light .lp-resize-corner { border-color: rgba(15, 23, 42, 0.50); }
-.lp-resize-right:hover, .lp-resizing-dark .lp-resize-right { border-right: 2px solid rgba(255, 255, 255, 0.34); }
-.lp-light-frame .lp-resize-right:hover, .lp-resizing-light .lp-resize-right { border-right: 2px solid rgba(15, 23, 42, 0.30); }
-.lp-resize-bottom:hover, .lp-resizing-dark .lp-resize-bottom { border-bottom: 2px solid rgba(255, 255, 255, 0.34); }
-.lp-light-frame .lp-resize-bottom:hover, .lp-resizing-light .lp-resize-bottom { border-bottom: 2px solid rgba(15, 23, 42, 0.30); }
+.lp-resize-corner.lp-hovered-dark { border-color: rgba(255, 255, 255, 0.22); }
+.lp-resize-corner.lp-hovered-light { border-color: rgba(15, 23, 42, 0.20); }
+.lp-resize-corner:hover, .lp-resize-corner.lp-resizing-dark { border-color: rgba(255, 255, 255, 0.56); }
+.lp-light-frame .lp-resize-corner:hover, .lp-resize-corner.lp-resizing-light { border-color: rgba(15, 23, 42, 0.50); }
+.lp-resize-right:hover, .lp-resize-right.lp-resizing-dark { border-right: 2px solid rgba(255, 255, 255, 0.34); }
+.lp-light-frame .lp-resize-right:hover, .lp-resize-right.lp-resizing-light { border-right: 2px solid rgba(15, 23, 42, 0.30); }
+.lp-resize-bottom:hover, .lp-resize-bottom.lp-resizing-dark { border-bottom: 2px solid rgba(255, 255, 255, 0.34); }
+.lp-light-frame .lp-resize-bottom:hover, .lp-resize-bottom.lp-resizing-light { border-bottom: 2px solid rgba(15, 23, 42, 0.30); }
 
 /* ==================== Theme Variants ==================== */
 
@@ -473,7 +474,6 @@
 .lp-theme-retro_arcade .lp-active {
     background-color: #4ade80;
     color: #070914;
-    font-weight: 700;
 }
 .lp-theme-retro_arcade .lp-year-number { color: #facc15; }
 .lp-theme-retro_arcade .lp-total,
@@ -583,5 +583,109 @@
 .lp-theme-retro_arcade .lp-day-pin { border-color: #facc15; }
 .lp-theme-riso .lp-day-pin { border-color: #e83f7f; }
 .lp-theme-clay .lp-day-pin { border-color: #6c7af2; }
+
+/* Seamless Black — borderless pure-black desktop blend */
+.lp-theme-seamless_dark {
+    color: #edeff2;
+    border: 0px solid transparent;
+    border-radius: 0px;
+    box-shadow: none;
+}
+.lp-theme-seamless_dark .lp-segmented {
+    background-color: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 8px;
+}
+.lp-theme-seamless_dark .lp-button { color: #828892; }
+.lp-theme-seamless_dark .lp-button:hover,
+.lp-theme-seamless_dark .lp-button:focus {
+    color: #f4f6f9;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+.lp-theme-seamless_dark .lp-button:active,
+.lp-theme-seamless_dark .lp-active {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.12);
+}
+.lp-theme-seamless_dark .lp-year-number { color: #d6dbe3; }
+.lp-theme-seamless_dark .lp-total,
+.lp-theme-seamless_dark .lp-muted,
+.lp-theme-seamless_dark .lp-notice { color: #7d828c; }
+.lp-theme-seamless_dark .lp-summary-divider { border-left: 1px solid rgba(255, 255, 255, 0.10); }
+.lp-theme-seamless_dark .lp-link { color: #a6c3ee; }
+.lp-theme-seamless_dark .lp-day-hover,
+.lp-theme-seamless_dark .lp-day-pin {
+    border-color: rgba(255, 255, 255, 0.88);
+    box-shadow: 0 0 2px rgba(0, 0, 0, 0.75);
+}
+.lp-theme-seamless_dark .lp-day-pin { border-color: #ffffff; }
+.lp-frame-seamless_dark .lp-resize-corner.lp-hovered-dark { border-color: rgba(255, 255, 255, 0.08); }
+.lp-tooltip-seamless_dark {
+    background-color: rgba(8, 8, 10, 0.96);
+    color: #edeff2;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 7px;
+}
+.lp-popup-seamless_dark {
+    background-color: #08080a;
+    color: #edeff2;
+    border: 1px solid #2b2d33;
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+}
+.lp-popup-seamless_dark .lp-muted { color: #858a94; }
+.lp-popup-seamless_dark .lp-link { color: #a6c3ee; }
+
+/* Seamless White — borderless pure-white desktop blend */
+.lp-theme-seamless_light {
+    color: #14161a;
+    border: 0px solid transparent;
+    border-radius: 0px;
+    box-shadow: none;
+}
+.lp-theme-seamless_light .lp-segmented {
+    background-color: transparent;
+    border: 1px solid rgba(0, 0, 0, 0.09);
+    border-radius: 8px;
+}
+.lp-theme-seamless_light .lp-button { color: #6b707a; }
+.lp-theme-seamless_light .lp-button:hover,
+.lp-theme-seamless_light .lp-button:focus {
+    color: #111317;
+    background-color: rgba(0, 0, 0, 0.06);
+}
+.lp-theme-seamless_light .lp-button:active,
+.lp-theme-seamless_light .lp-active {
+    color: #0d0f12;
+    background-color: rgba(0, 0, 0, 0.10);
+}
+.lp-theme-seamless_light .lp-year-number { color: #1e2126; }
+.lp-theme-seamless_light .lp-total,
+.lp-theme-seamless_light .lp-muted,
+.lp-theme-seamless_light .lp-notice { color: #6d727c; }
+.lp-theme-seamless_light .lp-summary-divider { border-left: 1px solid rgba(0, 0, 0, 0.10); }
+.lp-theme-seamless_light .lp-link { color: #2563eb; }
+.lp-theme-seamless_light .lp-day-hover,
+.lp-theme-seamless_light .lp-day-pin {
+    border-color: rgba(17, 19, 23, 0.86);
+    box-shadow: 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.lp-theme-seamless_light .lp-day-pin { border-color: #111317; }
+.lp-frame-seamless_light .lp-resize-corner.lp-hovered-light { border-color: rgba(0, 0, 0, 0.08); }
+.lp-tooltip-seamless_light {
+    background-color: rgba(255, 255, 255, 0.97);
+    color: #14161a;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    border-radius: 7px;
+}
+.lp-popup-seamless_light {
+    background-color: #ffffff;
+    color: #14161a;
+    border: 1px solid #d5d8de;
+    border-radius: 10px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.10);
+}
+.lp-popup-seamless_light .lp-muted { color: #6d727c; }
+.lp-popup-seamless_light .lp-link { color: #2563eb; }
 
 

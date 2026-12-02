@@ -36,11 +36,16 @@ const SOURCE_KEYS = [...CHESS_KEYS,'anki-port','anki-decks','anki-rollover',
 const TIMING = ['auto-sync',...TRACKED.map(s => 'interval-' + s),'retry-max'];
 const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
-const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','custom-width','custom-height','show-headings','show-stats',
+const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','allow-desktop-resize','custom-width','custom-height','show-headings','show-stats',
     'show-summary',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
-    'calendar-mode','display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
+    'calendar-mode','show-view-year','show-view-month','show-view-week','display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
     'tooltips','tooltip-detail','animations','click-behavior','demo',
     ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
+const VIEW_MODE_KEYS = new Set(['show-view-year','show-view-month','show-view-week']);
+const NON_VISUAL_SETTINGS = new Set(['allow-desktop-resize','tooltip-detail','animations','click-behavior']);
+const RENDER_KEYS = new Set(['enabled',...VISUAL.filter(k => !NON_VISUAL_SETTINGS.has(k))]);
+const FIT_LAYOUT_KEYS = new Set(['grid-columns','grid-rows','show-summary',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
+    ...SOURCES.map(s => 'show-' + s),'show-headings','show-stats','scale','font-size','section-gap']);
 const FLAT_STATS = {total:0,active:0,current:0,longest:0,average:0,week:0,month:0,best:null,cuts:[1,2,3]};
 const path = (...parts) => GLib.build_filenamev(parts);
 const file = name => Gio.File.new_for_path(name);
@@ -115,6 +120,16 @@ function wrap(actor) {
 }
 function ellipsize(actor) {
     actor.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+}
+function setStyle(actor, css) {
+    if (!actor || actor._lpStyle === css) return;
+    actor._lpStyle = css;
+    actor.set_style(css);
+}
+function setStyleClass(actor, cls) {
+    if (!actor || actor._lpClass === cls) return;
+    actor._lpClass = cls;
+    actor.set_style_class_name(cls);
 }
 function color(value) {
     const [ok, c] = Clutter.Color.from_string(value);
@@ -257,12 +272,20 @@ class Lifeprint extends Desklet.Desklet {
         this.cli = path(this.data,'app','lifeprintctl');
         this.setHeader('Lifeprint');
         this.settings = new Settings.DeskletSettings(this, metadata.uuid, id);
+        if (this.settings && typeof this.settings.remoteUpdate === 'function') {
+            const origRemote = this.settings.remoteUpdate.bind(this.settings);
+            this.settings.remoteUpdate = (key, payload) => {
+                this.lastRemoteSettingsSync = Date.now();
+                return origRemote(key, payload);
+            };
+        }
         for (const key of [...BACKEND,...VISUAL,'import-file','import-source']) {
             this.settings.bind(key, 'option_' + key, () => this._changed(key));
         }
         this.rows = {};
         this.edits = new Set();
         this.settingsWrites = Promise.resolve();
+        this.manualSizeOverride = false;
         this._build();
         this._menuActions();
         this.ready = true;
@@ -275,6 +298,25 @@ class Lifeprint extends Desklet.Desklet {
         if (JSON.stringify(this.p(key)) !== JSON.stringify(value)) this.settings.setValue(key, value);
     }
 
+    _setSettings(entries) {
+        const changed = [];
+        for (const [key, value] of entries) {
+            if (JSON.stringify(this.p(key)) !== JSON.stringify(value)) changed.push([key, value]);
+        }
+        if (!changed.length) return;
+        this.lastLocalSettingsWrite = Date.now();
+        if (this.settings?.settingsData && typeof this.settings._saveToFile === 'function') {
+            const canBatch = changed.every(([key, value]) =>
+                key in this.settings.settingsData && (value === null || typeof value !== 'object'));
+            if (canBatch) {
+                for (const [key, value] of changed) this.settings.settingsData[key].value = value;
+                this.settings._saveToFile();
+                return;
+            }
+        }
+        for (const [key, value] of changed) this._setSetting(key, value);
+    }
+
     _orderedSources() { return resolveOrder(this.p('heatmap-order')); }
     _orderedCore() { return this._orderedSources().filter(src => CORE.includes(src)); }
 
@@ -283,9 +325,16 @@ class Lifeprint extends Desklet.Desklet {
         return selectedMetrics(keys.map(key => this.p(key)),mode);
     }
 
+    _enabledCalendarModes() {
+        return Object.keys(CALENDAR_MODES).filter(mode => this.p('show-view-' + mode) !== false);
+    }
+
     _calendarMode() {
-        const mode = this.p('calendar-mode');
-        return Object.hasOwn(CALENDAR_MODES,mode) ? mode : 'year';
+        const raw = this.p('calendar-mode');
+        const mode = Object.hasOwn(CALENDAR_MODES,raw) ? raw : 'year';
+        const enabled = this._enabledCalendarModes();
+        if (enabled.length && !enabled.includes(mode)) return enabled[0];
+        return mode;
     }
 
     _overviewMode() {
@@ -338,20 +387,23 @@ class Lifeprint extends Desklet.Desklet {
         this.brand = new St.BoxLayout({style_class:'lp-brand'});
         this.title = label('Lifeprint','lp-title');
         this.brand.add_actor(this.title);
-        this.header.add(this.brand,{expand:true,x_fill:false,x_align:St.Align.START});
 
-        this.actions = new St.BoxLayout({style_class:'lp-actions'});
-        this.header.add(this.actions,{x_fill:false,x_align:St.Align.END});
-
-        const modes = new St.BoxLayout({style_class:'lp-segmented lp-calendar-modes'});
+        this.modeBar = new St.BoxLayout({style_class:'lp-segmented lp-calendar-modes',y_align:Clutter.ActorAlign.CENTER});
         this.calendarButtons = {};
         for (const [mode,title] of Object.entries(CALENDAR_MODES)) {
             const control = button(title,() => this._setCalendarMode(mode),null,'lp-button lp-mode-button');
             control.accessible_name = title + ' calendar';
             this.calendarButtons[mode] = control;
-            modes.add_actor(control);
+            this.modeBar.add_actor(control);
         }
-        this.actions.add_actor(modes);
+        this.brand.add_actor(this.modeBar);
+        this.stateBadge = label('','lp-muted');
+        this.stateBadge.hide();
+        this.brand.add_actor(this.stateBadge);
+        this.header.add(this.brand,{expand:true,x_fill:false,x_align:St.Align.START});
+
+        this.actions = new St.BoxLayout({style_class:'lp-actions'});
+        this.header.add(this.actions,{x_fill:false,x_align:St.Align.END});
 
         const periodGroup = new St.BoxLayout({style_class:'lp-year-group'});
         this.previousButton = button('Previous year',() => this._moveCalendar(-1),'go-previous-symbolic','lp-button lp-year-arrow');
@@ -426,16 +478,17 @@ class Lifeprint extends Desklet.Desklet {
         this.root.add_actor(this.noticeLabel);
         this.noticeLabel.hide();
 
+        const resizeEnabled = Boolean(this.p('allow-desktop-resize'));
         this.rightGrip = new St.Widget({
-            style_class:'lp-resize-right',reactive:true,track_hover:true,
+            style_class:'lp-resize-right',reactive:resizeEnabled,visible:resizeEnabled,track_hover:true,
             x_expand:true,y_expand:true,x_align:Clutter.ActorAlign.END,y_align:Clutter.ActorAlign.FILL
         });
         this.bottomGrip = new St.Widget({
-            style_class:'lp-resize-bottom',reactive:true,track_hover:true,
+            style_class:'lp-resize-bottom',reactive:resizeEnabled,visible:resizeEnabled,track_hover:true,
             x_expand:true,y_expand:true,x_align:Clutter.ActorAlign.FILL,y_align:Clutter.ActorAlign.END
         });
         this.cornerGrip = new St.Widget({
-            style_class:'lp-resize-corner',reactive:true,track_hover:true,
+            style_class:'lp-resize-corner',reactive:resizeEnabled,visible:resizeEnabled,track_hover:true,
             x_expand:true,y_expand:true,x_align:Clutter.ActorAlign.END,y_align:Clutter.ActorAlign.END
         });
         this.frame.add_child(this.rightGrip);
@@ -447,17 +500,60 @@ class Lifeprint extends Desklet.Desklet {
         Main.uiGroup.add_actor(this.tip);
         this.tip.hide();
         this.setContent(this.frame);
+        this._updateFrameClasses();
+    }
+
+    _clearHostDecoration() {
+        if (this.content) {
+            this.content.change_style_pseudo_class?.('highlight', false);
+            setStyle(this.content, 'background-color:transparent; border:0px solid transparent; box-shadow:none; padding:0px;');
+        }
+        if (this.actor) {
+            this.actor.change_style_pseudo_class?.('highlight', false);
+            setStyle(this.actor, 'background-color:transparent; border:0px solid transparent; box-shadow:none;');
+        }
+        if (this.frame) {
+            setStyle(this.frame, 'background-color:transparent; border:0px solid transparent; box-shadow:none;');
+        }
+    }
+
+    _updateDecoration() {
+        if (typeof super._updateDecoration === 'function') super._updateDecoration();
+        this._clearHostDecoration();
+    }
+
+    highlight(_highlight) {
+        // Cinnamon's Settings window calls highlight(true), which desktop themes such as
+        // Space-transparency render as a bright red box under .desklet:highlight.
+        this._clearHostDecoration();
     }
 
     _updateFrameClasses() {
         if (!this.frame) return;
+        this._clearHostDecoration();
         const theme = Themes.getTheme(this.p('theme'));
         const light = Boolean(theme.light);
-        const classes = ['lp-frame', 'lp-frame-' + theme.id];
-        if (light) classes.push('lp-light-frame');
-        if (this.frameHovered) classes.push(light ? 'lp-hovered-light' : 'lp-hovered-dark');
-        if (this.resizing) classes.push(light ? 'lp-resizing-light' : 'lp-resizing-dark');
-        this.frame.set_style_class_name(classes.join(' '));
+        const resizeEnabled = Boolean(this.p('allow-desktop-resize'));
+        const frameClasses = ['lp-frame', 'lp-frame-' + theme.id];
+        if (light) frameClasses.push('lp-light-frame');
+        setStyleClass(this.frame, frameClasses.join(' '));
+        for (const grip of [this.rightGrip, this.bottomGrip, this.cornerGrip]) {
+            if (!grip) continue;
+            grip.visible = resizeEnabled;
+            grip.reactive = resizeEnabled;
+        }
+        if (this.cornerGrip) {
+            const cornerClasses = ['lp-resize-corner'];
+            if (resizeEnabled && this.frameHovered) cornerClasses.push(light ? 'lp-hovered-light' : 'lp-hovered-dark');
+            if (resizeEnabled && this.resizing) cornerClasses.push(light ? 'lp-resizing-light' : 'lp-resizing-dark');
+            setStyleClass(this.cornerGrip, cornerClasses.join(' '));
+        }
+        if (this.rightGrip) {
+            setStyleClass(this.rightGrip, resizeEnabled && this.resizing ? ('lp-resize-right ' + (light ? 'lp-resizing-light' : 'lp-resizing-dark')) : 'lp-resize-right');
+        }
+        if (this.bottomGrip) {
+            setStyleClass(this.bottomGrip, resizeEnabled && this.resizing ? ('lp-resize-bottom ' + (light ? 'lp-resizing-light' : 'lp-resizing-dark')) : 'lp-resize-bottom');
+        }
     }
 
     _buildDayPopup() {
@@ -597,7 +693,7 @@ class Lifeprint extends Desklet.Desklet {
         const bindGrip = (grip, axis) => {
             const cursor = this._cursorFor(axis);
             listen(grip,'enter-event',() => {
-                if (!this.resizing) this._setCursor(cursor);
+                if (!this.resizing && this.p('allow-desktop-resize')) this._setCursor(cursor);
                 return Clutter.EVENT_PROPAGATE;
             });
             listen(grip,'leave-event',() => {
@@ -612,7 +708,7 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _startResize(grip, axis, cursor, event) {
-        if (this.dead || event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+        if (this.dead || !this.p('allow-desktop-resize') || event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
         if (global.settings?.get_boolean?.('lock-desklets')) return Clutter.EVENT_PROPAGATE;
         if (typeof event.get_click_count === 'function' && event.get_click_count() >= 2) {
             this.resetSize();
@@ -710,8 +806,12 @@ class Lifeprint extends Desklet.Desklet {
         this._setCursor(null);
         this._updateFrameClasses();
         if (commit && state.moved && !this.dead) {
-            if (state.axis.includes('x')) this._setSetting('custom-width',state.width);
-            if (state.axis.includes('y')) this._setSetting('custom-height',state.height);
+            this.manualSizeOverride = true;
+            const updates = [];
+            if (state.axis.includes('x')) updates.push(['custom-width',state.width]);
+            if (state.axis.includes('y')) updates.push(['custom-height',state.height]);
+            if (typeof this._setSettings === 'function') this._setSettings(updates);
+            else for (const [k,v] of updates) this._setSetting(k,v);
             this._render();
             Main.layoutManager?.updateChrome?.();
         } else if (!this.dead) {
@@ -774,14 +874,45 @@ class Lifeprint extends Desklet.Desklet {
             const spPath = this.settings.file.get_path?.();
             if (spPath) {
                 watch(GLib.path_get_dirname(spPath),GLib.path_get_basename(spPath),'spices-settings',() => {
-                    if (Date.now() - (this.lastLocalSettingsWrite || 0) > 400) this._syncSettingsFile();
+                    const now = Date.now();
+                    if (now - (this.lastLocalSettingsWrite || 0) > 600 &&
+                        now - (this.lastRemoteSettingsSync || 0) > 600) {
+                        this._syncSettingsFile();
+                    }
                 });
             }
         }
-        if (this._draggable) this.dragSignal = this._draggable.connect('drag-end',() => this._render());
-        this.layoutSignal = Main.layoutManager.connect('monitors-changed',() => this._render());
+        if (this._draggable) {
+            this.dragSignal = this._draggable.connect('drag-end',() => {
+                if (this.p('fit-screen')) {
+                    const m = Main.layoutManager?.findMonitorForActor?.(this.actor);
+                    const movedMonitor = m && this._lastMonitorIndex !== undefined && m.index !== this._lastMonitorIndex;
+                    if (!this.manualSizeOverride || movedMonitor) {
+                        this.manualSizeOverride = false;
+                        this.fitToScreen(true);
+                        return;
+                    }
+                }
+                this._render();
+            });
+        }
+        this.layoutSignal = Main.layoutManager.connect('monitors-changed',() => {
+            this._timer('auto-fit',80,() => {
+                if (this.p('fit-screen')) {
+                    this.manualSizeOverride = false;
+                    this.fitToScreen(true);
+                } else {
+                    this._render();
+                }
+            });
+        });
         if (global.display?.connect) {
-            this.workareaSignal = global.display.connect('workareas-changed',() => this._render());
+            this.workareaSignal = global.display.connect('workareas-changed',() => {
+                this._timer('auto-fit',80,() => {
+                    if (this.p('fit-screen')) this._fitToScreenIfNeeded();
+                    else this._render();
+                });
+            });
         }
         this._timer('check',5000,() => {
             this._ensureSettingsRegistered();
@@ -789,7 +920,18 @@ class Lifeprint extends Desklet.Desklet {
             this._checkHealth();
             if (this.today !== this._today()) this._render();
         },true);
-        this._render();
+        this.manualSizeOverride = false;
+        if (this.p('fit-screen')) {
+            this.fitToScreen(true);
+            this._timer('fit-settle-1',350,() => {
+                if (this.p('fit-screen') && !this.manualSizeOverride) this._fitToScreenIfNeeded();
+            });
+            this._timer('fit-settle-2',1200,() => {
+                if (this.p('fit-screen') && !this.manualSizeOverride) this._fitToScreenIfNeeded();
+            });
+        } else {
+            this._render();
+        }
         this._loadConfig();
         this._checkHealth();
         this._checkSnapshot();
@@ -840,18 +982,29 @@ class Lifeprint extends Desklet.Desklet {
 
     _loadConfig() {
         this._read(this.config,cfg => {
+            let enabledChanged = false;
             if (Date.now() - (this.lastBackendWrite || 0) >= 2500) {
                 this.mirroring = true;
                 try {
+                    const updates = [];
                     for (const key of BACKEND) {
                         if (!this.edits.has(key) && Object.hasOwn(cfg,key) &&
                             JSON.stringify(this.p(key)) !== JSON.stringify(cfg[key])) {
-                            this._setSetting(key,cfg[key]);
+                            if (key === 'enabled') enabledChanged = true;
+                            updates.push([key,cfg[key]]);
                         }
                     }
+                    if (updates.length) this._setSettings(updates);
                 } finally { this.mirroring = false; }
             }
-            this._render();
+            if (enabledChanged) {
+                if (this.p('enabled') && this.p('fit-screen')) {
+                    this.manualSizeOverride = false;
+                    this.fitToScreen(true);
+                } else {
+                    this._render();
+                }
+            }
         });
     }
 
@@ -859,7 +1012,39 @@ class Lifeprint extends Desklet.Desklet {
         if (!this.ready || this.dead || this.mirroring) return;
         if (BACKEND.includes(key)) this.edits.add(key);
         if (CHESS_KEYS.includes(key)) this._timer('chess-config',1100,() => this._saveChess());
-        if (key === 'enabled') this._apply([key]);
+        if (key === 'enabled') {
+            this._apply([key]);
+            if (this.p('enabled') && this.p('fit-screen')) {
+                this.manualSizeOverride = false;
+                this._timer('render',85,() => this.fitToScreen(true));
+                return;
+            }
+        }
+        if (key === 'fit-screen') {
+            if (this.p('fit-screen')) {
+                this.manualSizeOverride = false;
+                this._timer('render',85,() => this.fitToScreen(true));
+                return;
+            }
+        }
+        if (key === 'allow-desktop-resize') {
+            if (!this.p('allow-desktop-resize') && this.resizing) this._endResize(false);
+            this._updateFrameClasses();
+            return;
+        }
+        if (VIEW_MODE_KEYS.has(key)) {
+            const enabledModes = this._enabledCalendarModes();
+            if (enabledModes.length && !enabledModes.includes(this.p('calendar-mode'))) {
+                this._setSetting('calendar-mode', enabledModes[0]);
+            }
+        }
+        if (key === 'custom-width' || key === 'custom-height') {
+            this.manualSizeOverride = (this.p('custom-width') > 0 || this.p('custom-height') > 0);
+            if (!this.manualSizeOverride && this.p('fit-screen')) {
+                this._timer('render',85,() => this.fitToScreen(true));
+                return;
+            }
+        }
         if (key === 'heatmap-order') this._timer('order-normalize',180,() => this._ensureValidOrder());
         if (key === 'display-year') this.calendarDay = null;
         if (key === 'display-year' || key === 'demo' || key === 'click-behavior') this._closeDetails();
@@ -869,7 +1054,12 @@ class Lifeprint extends Desklet.Desklet {
             this._render();
             return;
         }
-        this._timer('render',55,() => this._render());
+        if (!RENDER_KEYS.has(key)) return;
+        if (this.p('fit-screen') && !this.manualSizeOverride && FIT_LAYOUT_KEYS.has(key)) {
+            this._timer('render',85,() => this.fitToScreen(true));
+            return;
+        }
+        this._timer('render',85,() => this._render());
     }
 
     _ctl(args, callback) {
@@ -937,14 +1127,15 @@ class Lifeprint extends Desklet.Desklet {
     _saveSection(keys) {
         this._ensureSettingsRegistered();
         this._ensureValidOrder();
-        this._render();
+        const isDisplaySection = keys.includes('enabled');
+        if (isDisplaySection) this._render();
         // Gtk.SpinButton commits typed digits 300ms after focus moves to the Save button;
         // commit once cleanly after that window to avoid duplicate subprocess & file writes.
         this._timer('save-commit',340,() => {
             this._syncSettingsFile();
             const merged = [...new Set([...keys,...this.edits])];
             this._apply(merged,false,true);
-            this._render();
+            if (isDisplaySection) this._render();
         });
     }
 
@@ -1089,8 +1280,11 @@ class Lifeprint extends Desklet.Desklet {
         if (!day || !this._canShowRange(Calendar.rangeFor(mode,day),today)) day = this._calendarAnchor(today);
         const anchorYear = Number(day.slice(0,4));
         const configuredYear = this._clampYear(this.p('display-year'),Number(today.slice(0,4)));
-        if (mode === 'year' && anchorYear !== configuredYear) this._setSetting('display-year',anchorYear);
-        this._setSetting('calendar-mode',mode);
+        const updates = [];
+        if (mode === 'year' && anchorYear !== configuredYear) updates.push(['display-year',anchorYear]);
+        updates.push(['calendar-mode',mode]);
+        if (typeof this._setSettings === 'function') this._setSettings(updates);
+        else for (const [k,v] of updates) this._setSetting(k,v);
         this.calendarDay = day >= today && anchorYear === configuredYear ? null : day;
         this._render();
     }
@@ -1123,8 +1317,12 @@ class Lifeprint extends Desklet.Desklet {
             if (enabled) control.remove_style_class_name('lp-disabled');
             else control.add_style_class_name('lp-disabled');
         }
-        for (const [id,control] of Object.entries(this.calendarButtons))
-            control.set_style_class_name('lp-button lp-mode-button' + (mode === id ? ' lp-active' : ''));
+        const enabled = this._enabledCalendarModes();
+        if (this.modeBar) this.modeBar.visible = enabled.length > 0;
+        for (const [id,control] of Object.entries(this.calendarButtons)) {
+            control.visible = enabled.includes(id);
+            setStyleClass(control, 'lp-button lp-mode-button' + (mode === id ? ' lp-active' : ''));
+        }
     }
 
     _workBounds(monitor, ui) {
@@ -1155,9 +1353,10 @@ class Lifeprint extends Desklet.Desklet {
         return {workX:wx,workY:wy,workW:ww,workH:wh,margin,maxWidth,maxHeight};
     }
 
-    fitToScreen() {
+    _computeFitLayout() {
         const ui = global.ui_scale || 1;
         const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
+        this._lastMonitorIndex = monitor?.index;
         const bounds = this._workBounds(monitor,ui);
         const availW = Math.max(Math.ceil(280*ui),bounds.workW - bounds.margin*2);
         const availH = Math.max(Math.ceil(220*ui),bounds.workH - bounds.margin*2);
@@ -1192,29 +1391,54 @@ class Lifeprint extends Desklet.Desklet {
         const bestPitch = Math.max(3.5*scale,Math.min(maxWPitch,maxHPitch));
 
         const bestSinglePlot = Math.ceil(left + 54*bestPitch);
-        const bestW = Math.min(availW,cols*bestSinglePlot + totalGaps + edges + scrollbar);
+        const bestW = Math.round(Math.min(availW,cols*bestSinglePlot + totalGaps + edges + scrollbar));
         const bestChartH = Math.ceil(top + 7*bestPitch);
-        const bestH = Math.min(availH,chromePx + rows*(headPx + bestChartH) + (rows-1)*rowGapPx + Math.ceil(4*ui));
+        const bestH = Math.round(Math.min(availH,chromePx + rows*(headPx + bestChartH) + (rows-1)*rowGapPx + Math.ceil(4*ui)));
 
-        if (this.actor && typeof this.actor.get_position === 'function' && typeof this.actor.set_position === 'function') {
+        let nx = null, ny = null;
+        if (this.actor && typeof this.actor.get_position === 'function') {
             const [ax,ay] = this.actor.get_position();
-            const nx = Math.max(bounds.workX + bounds.margin,Math.min(ax,bounds.workX + bounds.workW - bounds.margin - bestW));
-            const ny = Math.max(bounds.workY + bounds.margin,Math.min(ay,bounds.workY + bounds.workH - bounds.margin - bestH));
+            nx = Math.round(Math.max(bounds.workX + bounds.margin,Math.min(ax,bounds.workX + bounds.workW - bounds.margin - bestW)));
+            ny = Math.round(Math.max(bounds.workY + bounds.margin,Math.min(ay,bounds.workY + bounds.workH - bounds.margin - bestH)));
+        }
+        return {monitor, bounds, bestW, bestH, nx, ny};
+    }
+
+    _fitToScreenIfNeeded() {
+        if (this.dead || !this.p('fit-screen')) return;
+        const layout = this._computeFitLayout();
+        const [ax,ay] = this.actor && typeof this.actor.get_position === 'function' ? this.actor.get_position() : [null,null];
+        const posChanged = layout.nx !== null && (Math.round(ax) !== layout.nx || Math.round(ay) !== layout.ny);
+        const sizeChanged = this.p('custom-width') !== layout.bestW || this.p('custom-height') !== layout.bestH;
+        const renderMismatch = this.lastRenderWidth !== layout.bestW || this.lastRenderHeight !== layout.bestH;
+        if (posChanged || sizeChanged || renderMismatch) {
+            this.fitToScreen(true);
+        }
+    }
+
+    fitToScreen(silent=false) {
+        const {monitor, bestW, bestH, nx, ny} = this._computeFitLayout();
+        this._lastMonitorIndex = monitor?.index;
+        if (nx !== null && this.actor && typeof this.actor.get_position === 'function' && typeof this.actor.set_position === 'function') {
+            const [ax,ay] = this.actor.get_position();
             if (nx !== ax || ny !== ay) this.actor.set_position(nx,ny);
         }
         this.liveResize = null;
-        this._setSetting('fit-screen',true);
-        this._setSetting('custom-width',Math.round(bestW));
-        this._setSetting('custom-height',Math.round(bestH));
+        this.manualSizeOverride = false;
+        const updates = [['fit-screen',true],['custom-width',bestW],['custom-height',bestH]];
+        if (typeof this._setSettings === 'function') this._setSettings(updates);
+        else for (const [k,v] of updates) this._setSetting(k,v);
         this._render();
         Main.layoutManager?.updateChrome?.();
-        this._notice('Sized to fit screen.');
+        if (!silent) this._notice('Sized to fit screen.');
     }
 
     resetSize() {
         this.liveResize = null;
-        this._setSetting('custom-width',0);
-        this._setSetting('custom-height',0);
+        this.manualSizeOverride = true;
+        const updates = [['custom-width',0],['custom-height',0]];
+        if (typeof this._setSettings === 'function') this._setSettings(updates);
+        else for (const [k,v] of updates) this._setSetting(k,v);
         this._render();
         Main.layoutManager?.updateChrome?.();
         this._notice('Size reset to automatic.');
@@ -1250,11 +1474,17 @@ class Lifeprint extends Desklet.Desklet {
         const preview = range.mode === 'year';
         const week = mode === 'week' ? weekRange(anchor,this.today) : null;
         this.dataSources = demo ? example(this.year,this.today,week ? [...week.dates,...week.previous] : []) : this.snap?.sources || {};
-        this.title.set_text(!enabled ? 'Lifeprint · Paused' : demo ? 'Lifeprint · Demo' : 'Lifeprint');
+        this.title.set_text('Lifeprint');
+        if (this.stateBadge) {
+            const stateText = !enabled ? '· Paused' : demo ? '· Demo' : '';
+            this.stateBadge.set_text(stateText);
+            this.stateBadge.visible = Boolean(stateText);
+        }
         const theme = Themes.getTheme(this.p('theme'));
         const light = Boolean(theme.light);
         const ui = global.ui_scale || 1;
         const monitor = Main.layoutManager?.findMonitorForActor?.(this.actor) || Main.layoutManager?.primaryMonitor;
+        this._lastMonitorIndex = monitor?.index;
         const bounds = this._workBounds(monitor,ui);
 
         const metrics = this._summaryMetrics(mode);
@@ -1299,23 +1529,23 @@ class Lifeprint extends Desklet.Desklet {
         const rootCls = ['lifeprint', 'lp-theme-' + theme.id];
         if (light) rootCls.push('lp-light');
         if (theme.binaryOnly) rootCls.push('lp-bw');
-        this.root.set_style_class_name(rootCls.join(' '));
+        setStyleClass(this.root, rootCls.join(' '));
         this._updateFrameClasses();
         const tipCls = ['lp-tooltip', 'lp-tooltip-' + theme.id];
         if (light) tipCls.push('lp-tooltip-light');
         if (theme.binaryOnly) tipCls.push('lp-bw');
-        this.tip.set_style_class_name(tipCls.join(' '));
+        setStyleClass(this.tip, tipCls.join(' '));
         const fontFamilyCss = theme.fontFamily ? ` font-family:${theme.fontFamily};` : '';
-        if (theme.fontFamily) this.tip.set_style(`font-family:${theme.fontFamily};`);
-        else this.tip.set_style('');
+        setStyle(this.tip, theme.fontFamily ? `font-family:${theme.fontFamily};` : '');
         const bg = theme.surfaceRgb.join(',');
-        this.root.set_style(`padding:${padding}px; background-color:rgba(${bg},${this.p('opacity') / 100}); ` +
+        const surfaceAlpha = theme.seamless ? 0 : (this.p('opacity') / 100);
+        setStyle(this.root, `padding:${padding}px; background-color:rgba(${bg},${surfaceAlpha}); ` +
             `font-size:${Math.max(9,Math.round(font*density))}px;${fontFamilyCss}`);
         if (this.selected && this.detailBox?.visible) this._renderDayPopup();
         this.root.set_width(width);
         this.root.set_height(targetHeight > 0 ? targetHeight : -1);
-        this.title.set_style(`font-size:${Math.max(13,Math.round((font+3)*density))}px;`);
-        this.body.set_style(`spacing:${Math.round(sectionGap*density)}px; padding-right:${Math.ceil(4*ui)}px;`);
+        setStyle(this.title, `font-size:${Math.max(13,Math.round((font+3)*density))}px;`);
+        setStyle(this.body, `spacing:${Math.round(sectionGap*density)}px; padding-right:${Math.ceil(4*ui)}px;`);
 
         this._updateCalendarControls(range,anchor);
         this._layoutHeader(content,ui);
@@ -1359,7 +1589,7 @@ class Lifeprint extends Desklet.Desklet {
             const accent = Themes.effectiveAccent(theme, color(this.p('color-' + src)));
             const colorCSS = theme.binaryOnly ? theme.inkHex : ('rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')');
             const dotSharp = ['bw_pattern', 'brutalist', 'pixel', 'chamfer'].includes(theme.cellShape);
-            row.dot.set_style(`background-color:${colorCSS}; border-radius:${dotSharp ? 0 : 6}px;`);
+            setStyle(row.dot, `background-color:${colorCSS}; border-radius:${dotSharp ? 0 : 6}px;`);
             row.identity.visible = this.p('show-headings');
             const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
             const known = hasHistory(src,data) || Boolean(stats.active);
@@ -1411,7 +1641,7 @@ class Lifeprint extends Desklet.Desklet {
             const gapCss = Math.round(sectionGap*density);
             maxHeightCss = Math.min(monitorCapCss,visibleRows*rowCss + (visibleRows-1)*gapCss + 4);
         }
-        this.scroll.set_style(`max-height:${maxHeightCss}px;`);
+        setStyle(this.scroll, `max-height:${maxHeightCss}px;`);
 
         this.lastRenderWidth = width;
         this.lastRenderHeight = targetHeight > 0
@@ -1483,13 +1713,18 @@ class Lifeprint extends Desklet.Desklet {
         if (!day || !this.p('tooltips') || day === this.selected?.day) { this.tip.hide(); return; }
         const data = this.dataSources[src] || {};
         const info = this._dayInfo(src,day);
-        const breakdown = src === 'combined' && this.p('tooltip-detail') === 'full' ? '\n' +
-            this._orderedCore().map(s => LABEL[s] + '   ' + this._dayInfo(s,day)).join('\n') : '';
+        const visibleSources = this._orderedSources().filter(s => s !== 'combined' &&
+            (this.p('show-' + s) || (src === 'combined' && CORE.includes(s))));
+        const otherSources = src === 'combined' ? visibleSources : visibleSources.filter(s => s !== src);
+        const headline = prettyDate(day) + '   ·   ' + (src !== 'combined' && LABEL[src] ? LABEL[src] + ': ' : '') + info;
+        const breakdown = otherSources.length
+            ? '\n' + otherSources.map(s => LABEL[s] + ': ' + this._dayInfo(s,day)).join('\n')
+            : '';
         const cachedOffline = data.status === 'disconnected' && Boolean(data.last_success);
         const extra = this.p('tooltip-detail') === 'full' && data.status &&
             !['connected','cached','demo'].includes(data.status) && !cachedOffline
             ? '\n' + (STATUS[data.status] || '') : '';
-        const body = prettyDate(day) + '   ·   ' + info + breakdown + extra;
+        const body = headline + breakdown + extra;
         if (this.tip.get_text() !== body) this.tip.set_text(body);
         const m = Main.layoutManager.findMonitorForActor(actor) || Main.layoutManager.primaryMonitor;
         if (!m) return;
@@ -1569,9 +1804,9 @@ class Lifeprint extends Desklet.Desklet {
         const popCls = ['lp-day-popup', 'lp-popup-' + theme.id];
         if (light) popCls.push('lp-light');
         if (theme.binaryOnly) popCls.push('lp-bw');
-        this.detailBox.set_style_class_name(popCls.join(' '));
+        setStyleClass(this.detailBox, popCls.join(' '));
         const fontCss = theme.fontFamily ? ' font-family:' + theme.fontFamily + ';' : '';
-        this.detailBox.set_style('font-size:' + Math.max(9,Math.round(this.p('font-size') * this.p('scale') / 100)) + 'px;' + fontCss);
+        setStyle(this.detailBox, 'font-size:' + Math.max(9,Math.round(this.p('font-size') * this.p('scale') / 100)) + 'px;' + fontCss);
         this.detailTitle.set_text(prettyDate(day));
         const sources = this._orderedSources().filter(s => s !== 'combined' &&
             (this.p('show-' + s) || (src === 'combined' && CORE.includes(s))));
@@ -1585,7 +1820,7 @@ class Lifeprint extends Desklet.Desklet {
         }
         this.noteButton.visible = !this.p('demo') && Boolean(this.detailResponse?.journal_note);
         const mode = this._calendarMode();
-        this.weekButton.visible = day <= this.today && mode !== 'week';
+        this.weekButton.visible = day <= this.today && mode !== 'week' && this.p('show-view-week') !== false;
         this.detailActions.visible = this.noteButton.visible || this.weekButton.visible;
         this.detailBox.show();
         this._positionDayPopup();

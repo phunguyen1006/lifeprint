@@ -3,9 +3,10 @@
 // Run in CJS with Cinnamon's own typelibs. All settings and the shell registry
 // below belong to this temporary process. Cairo renders to an offscreen surface.
 imports.gi.versions.Clutter = '0';
+imports.gi.versions.Gdk = '3.0';
 imports.gi.versions.Gtk = '3.0';
 imports.gi.versions.Soup = '3.0';
-const {Gio, GLib, GObject, St, Clutter} = imports.gi;
+const {Gio, GLib, GObject, St, Clutter, Gdk} = imports.gi;
 const Cairo = imports.cairo;
 const Bytes = imports.byteArray;
 const dataDir = GLib.get_user_data_dir();
@@ -455,6 +456,17 @@ group('Hover, date selection, and cleanup',() => {
     assert(state.tipText.includes('0 reviews · 0 minutes'),'a day without Anki reviews');
     state._hover('anki','2024-02-26',0,0,{});
     assert(state.tipText.includes('12 reviews · study time unavailable'),'Anki day without study time');
+    // Hovering any single heatmap cell lists all visible heatmaps' counts on that day
+    opts['show-super_productivity'] = true;
+    opts['show-activitywatch'] = true;
+    opts['show-github'] = false;
+    state._hover('chess','2024-02-29',0,0,{});
+    assert(state.tipText.includes('Chess: 3 games') &&
+        state.tipText.includes('Anki: 45 reviews · 14 minutes') &&
+        state.tipText.includes('Super Productivity: 67 minutes · 3 tasks') &&
+        state.tipText.includes('ActivityWatch: 3h 17m active') &&
+        !state.tipText.includes('GitHub:'),
+        'hovering a single cell shows all other visible heatmaps on that date');
     state._render=()=>{};state._dayDetails=()=>{state.opened=true;};state._select('chess','2024-02-29');
     assert(state.selected.day==='2024-02-29' && state.opened,'select');
     state._select('chess','2024-02-29');assert(!state.selected,'deselect');
@@ -582,6 +594,29 @@ group('Header, multi-column grid layout, year floor 2023, and spinning sync',() 
         typeof ui.Lifeprint.prototype._toggleStats === 'function' &&
         typeof ui.Lifeprint.prototype._renderStats === 'undefined','standalone stats launcher without footer or inline stats');
 
+    // View mode button switches and fallback mode resolution
+    const viewOpts = {'calendar-mode':'year', 'show-view-year':true, 'show-view-month':false, 'show-view-week':true};
+    const vDesk = Object.create(ui.Lifeprint.prototype);
+    const vBtn = () => ({visible:true, _lpClass:'', set_style_class_name(c){this._lpClass=c;}});
+    vDesk.modeBar = {visible:true};
+    vDesk.calendarButtons = {year:vBtn(), month:vBtn(), week:vBtn()};
+    vDesk.periodButton = {accessible_name:'', get_child:()=>({set_text(){}})};
+    vDesk.previousButton = {accessible_name:'', reactive:true, can_focus:true, set_opacity(){}, remove_style_class_name(){}, add_style_class_name(){}};
+    vDesk.nextButton = {accessible_name:'', reactive:true, can_focus:true, set_opacity(){}, remove_style_class_name(){}, add_style_class_name(){}};
+    vDesk.today = '2026-12-02';
+    vDesk.p = k => viewOpts[k];
+    vDesk._setSetting = (k,v) => { viewOpts[k] = v; };
+    vDesk._updateCalendarControls({mode:'year', year:2026, start:'2026-01-01', end:'2026-12-31'}, '2026-12-02');
+    assert(vDesk.modeBar.visible && vDesk.calendarButtons.year.visible && !vDesk.calendarButtons.month.visible && vDesk.calendarButtons.week.visible,
+        'mode buttons obey show-view-* switches');
+    viewOpts['show-view-year'] = false;
+    assert(vDesk._calendarMode() === 'week', 'falls back to next enabled view when current view button disabled');
+    vDesk._updateCalendarControls({mode:'week', year:2026, start:'2026-11-30', end:'2026-12-06'}, '2026-12-02');
+    assert(!vDesk.calendarButtons.year.visible && vDesk.calendarButtons.week._lpClass.includes('lp-active'), 'active fallback highlighted cleanly');
+    viewOpts['show-view-week'] = false;
+    vDesk._updateCalendarControls({mode:'week', year:2026, start:'2026-11-30', end:'2026-12-06'}, '2026-12-02');
+    assert(!vDesk.modeBar.visible, 'hides segmented modeBar completely when all 3 view switches are off');
+
     // Year floor at 2023 + sync spin animation
     assert(ui.MIN_YEAR === 2023,'minimum year is 2023');
     assert(header._clampYear(2019, 2026) === 2023 && header._clampYear(0, 2026) === 2026,'_clampYear respects 2023 floor');
@@ -669,26 +704,42 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
     assert(stretched.width === 1100 && gs.pitchX > 15, 'dragging wider stretches cells proportionally');
 
     const desk = Object.create(ui.Lifeprint.prototype);
-    for (const key of ['fit-screen','custom-width','custom-height','grid-columns','grid-rows','scale','show-summary',...summary.SLOT_KEYS,
+    for (const key of ['fit-screen','allow-desktop-resize','custom-width','custom-height','grid-columns','grid-rows','scale','show-summary',...summary.SLOT_KEYS,
         'section-gap','font-size','show-headings','show-stats','show-chess','show-anki','show-github','show-journal','show-readest',
         'show-super_productivity','show-activitywatch']) {
         newSettings.bind(key, 'option_' + key);
     }
+    const gripActor = () => ({visible:false, reactive:false, styleClass:'', set_style_class_name(c){this.styleClass=c;}});
     Object.assign(desk, {
-        dead:false, added:true, settings:newSettings, timers:new Map(),
-        actor:{pos:[25,50], get_position(){return this.pos;}, set_position(x,y){this.pos=[x,y];}},
-        root:{get_size:()=>[650,700]}, header:{vertical:false}, _draggable:{inhibit:false},
+        dead:false, added:true, ready:true, settings:newSettings, timers:new Map(), edits:new Set(),
+        actor:{pos:[25,50], get_position(){return this.pos;}, set_position(x,y){this.pos=[x,y];}, set_style(){}, change_style_pseudo_class(){}},
+        root:{get_size:()=>[650,700]}, header:{vertical:false}, frame:{set_style_class_name(){}, set_style(){}},
+        rightGrip:gripActor(), bottomGrip:gripActor(), cornerGrip:gripActor(),
+        _draggable:{inhibit:false},
         p:k=>newState['option_'+k], _render:()=>{desk.rendered=(desk.rendered||0)+1;}, _notice:()=>{}
     });
     Main.layoutManager = {findMonitorForActor:()=>({index:0,x:0,y:0,width:1366,height:768}), updateChrome:()=>{}};
     const fakeGrip = {connect:()=>1, disconnect:()=>{}};
+    assert(desk.p('allow-desktop-resize') === false, 'allow-desktop-resize must default to false');
+    const blockedRet = desk._startResize(fakeGrip, 'xy', null, {get_button:()=>1, get_click_count:()=>1, get_coords:()=>[650,700], get_device:()=>null});
+    assert(blockedRet === Clutter.EVENT_PROPAGATE && !desk.resizing, 'desktop edge drag disabled when allow-desktop-resize is false');
+    const rendersBeforeToggle = desk.rendered || 0;
+    newState['option_allow-desktop-resize'] = true;
+    desk._changed('allow-desktop-resize');
+    assert((desk.rendered || 0) === rendersBeforeToggle && desk.rightGrip.visible && desk.rightGrip.reactive &&
+        desk.cornerGrip.visible && desk.cornerGrip.reactive, 'enabling allow-desktop-resize activates grips without full re-render');
     desk._startResize(fakeGrip, 'xy', null, {get_button:()=>1, get_click_count:()=>1, get_coords:()=>[650,700], get_device:()=>null});
-    assert(desk.resizing && desk._draggable.inhibit, 'resize inhibits DND');
+    assert(desk.resizing && desk._draggable.inhibit, 'resize inhibits DND when enabled');
     desk._onResizeEvent({type:()=>Clutter.EventType.MOTION, get_coords:()=>[850,620]});
     assert(desk.liveResize.width === 850 && desk.liveResize.height === 620, 'live resize tracks cursor');
     desk._onResizeEvent({type:()=>Clutter.EventType.BUTTON_RELEASE});
     assert(!desk.resizing && !desk._draggable.inhibit && desk.p('custom-width') === 850 && desk.p('custom-height') === 620,
         'releasing mouse commits resized dimensions');
+    desk._startResize(fakeGrip, 'xy', null, {get_button:()=>1, get_click_count:()=>1, get_coords:()=>[850,620], get_device:()=>null});
+    assert(desk.resizing, 'started second resize');
+    newState['option_allow-desktop-resize'] = false;
+    desk._changed('allow-desktop-resize');
+    assert(!desk.resizing && !desk.cornerGrip.visible && !desk.cornerGrip.reactive, 'disabling allow-desktop-resize cancels active drag and hides grips');
     desk.fitToScreen();
     assert(desk.p('fit-screen') && desk.p('custom-width') > 0 && desk.p('custom-height') > 0 && desk.p('custom-height') <= 744,
         'fitToScreen computes screen-fitted dimensions');
@@ -712,12 +763,18 @@ group('Reload race protection, fit-to-screen bounds, and desktop drag-to-resize'
 });
 group('Multi-theme rendering across Year, Month, Week, and desklet chrome',() => {
     const optionIds = Object.values(schema.theme.options);
-    assert(themes.THEME_ORDER.length === 12, 'expected 12 themes');
+    assert(themes.THEME_ORDER.length === 14, 'expected 14 themes');
     assert(optionIds.length === themes.THEME_ORDER.length &&
         themes.THEME_ORDER.every(id => optionIds.includes(id) && GLib.file_test(dir + '/previews/' + id + '.png', GLib.FileTest.IS_REGULAR)),
         'every theme must have schema option and PNG preview');
     assert(themes.THEMES.bw_minimal.binaryOnly && themes.THEMES.bw_minimal.swatches.length === 2, 'bw_minimal strictly 2-color');
     assert(themes.THEMES.bw_noir.binaryOnly && themes.THEMES.bw_noir.swatches.length === 2, 'bw_noir strictly 2-color');
+    assert(themes.THEMES.seamless_dark.seamless && JSON.stringify(themes.THEMES.seamless_dark.surfaceRgb) === '[0,0,0]' &&
+        themes.THEMES.seamless_dark.frameBorderWidth === 0 && !themes.THEMES.seamless_dark.light,
+        'seamless_dark must be borderless pure-black seamless');
+    assert(themes.THEMES.seamless_light.seamless && JSON.stringify(themes.THEMES.seamless_light.surfaceRgb) === '[255,255,255]' &&
+        themes.THEMES.seamless_light.frameBorderWidth === 0 && themes.THEMES.seamless_light.light,
+        'seamless_light must be borderless pure-white seamless');
     const customAccent = [0.2, 0.7, 0.4];
     assert(JSON.stringify(themes.effectiveAccent('bw_minimal', customAccent)) !== JSON.stringify(customAccent), 'bw_minimal overrides source rainbow');
     assert(JSON.stringify(themes.effectiveAccent('cartoon', customAccent)) === JSON.stringify(customAccent), 'cartoon preserves source accent');
@@ -752,6 +809,31 @@ group('Multi-theme rendering across Year, Month, Week, and desklet chrome',() =>
         }
     }
     cr.$dispose();
+
+    for (const sid of ['seamless_dark', 'seamless_light']) {
+        const sTheme = themes.getTheme(sid);
+        const sPal = cal.tilePalette([0.48, 0.65, 0.88], sTheme.light, false, sTheme);
+        assert(Array.isArray(sPal.emptyRgba) && sPal.emptyRgba[3] < 0.1, sid + ' emptyRgba must use subtle translucency');
+        assert(Array.isArray(sPal.emptyBorderRgba) && sPal.emptyBorderRgba[3] < 0.2, sid + ' emptyBorderRgba must be subtle');
+        const range = cal.rangeFor('year', '2026-11-30');
+        const g = cal.rangeGeometry(range, 640, 9, 3, 1, 0, false, 2);
+        const surf = new Cairo.ImageSurface(Cairo.Format.ARGB32, 640, 140);
+        const scr = new Cairo.Context(surf);
+        cal.paint(scr, g, cal.calendarCells(g), {
+            scale: 1, accent: [0.48, 0.65, 0.88], light: sTheme.light, theme: sTheme,
+            cuts: [1, 3, 6], days: {'2026-11-30': 4}, values: null, radius: 2,
+            today: '2026-11-30', hover: null, selected: null, fontSize: 12, darkerLevels: false
+        });
+        scr.$dispose();
+        surf.flush();
+        // Corner pixel outside grid must remain completely transparent (alpha === 0)
+        const cornerPx = Gdk.pixbuf_get_from_surface(surf, 639, 139, 1, 1).get_pixels();
+        assert(cornerPx[3] === 0, sid + ' canvas gutters must stay completely transparent');
+        // Empty cell center must use whisper translucency rather than opaque grey fill
+        const emptyBox = cal.dayBounds(g, '2026-01-05');
+        const emptyPx = Gdk.pixbuf_get_from_surface(surf, Math.round(emptyBox[0] + emptyBox[2] / 2), Math.round(emptyBox[1] + emptyBox[3] / 2), 1, 1).get_pixels();
+        assert(emptyPx[3] > 0 && emptyPx[3] < 30, sid + ' empty cell alpha must stay subtle (' + emptyPx[3] + ')');
+    }
 
     const options = Object.fromEntries(Object.entries(schema).filter(([, entry]) => 'default' in entry).map(([key, entry]) => [key, entry.default]));
     const desk = Object.create(ui.Lifeprint.prototype);
@@ -798,12 +880,121 @@ group('Multi-theme rendering across Year, Month, Week, and desklet chrome',() =>
         assert(desk.tip.styleClass.includes('lp-tooltip-' + id), 'missing tooltip class for ' + id);
         assert(desk.detailBox.styleClass.includes('lp-popup-' + id), 'missing popup class for ' + id);
         assert(desk.root.style.includes('rgba(' + themeCfg.surfaceRgb.join(',') + ','), 'surface RGB mismatch for ' + id);
+        if (themeCfg.seamless) {
+            assert(desk.root.style.includes('background-color:rgba(' + themeCfg.surfaceRgb.join(',') + ',0);'),
+                'seamless theme must force transparent background alpha 0 for ' + id);
+            assert(desk.frame.style.includes('background-color:transparent'),
+                'seamless frame host must stay transparent for ' + id);
+        }
         if (themeCfg.binaryOnly) {
             assert(desk.rows.github.dot.style.includes(themeCfg.inkHex), 'bw dot must use ink color for ' + id);
         }
     }
 });
-print('16 CJS groups passed');
+group('Persistent fit-to-screen, hover class isolation, and settings throttling',() => {
+    const options = Object.fromEntries(Object.entries(schema).filter(([, entry]) => 'default' in entry).map(([key, entry]) => [key, entry.default]));
+    Object.assign(options, {'grid-columns':2, 'fit-screen':true, 'custom-width':0, 'custom-height':0});
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const makeActor = () => ({
+        styleCalls:0, classCalls:0, style:'', styleClass:'', pos:[50,50],
+        set_style(s){ this.style=s; this.styleCalls++; },
+        set_style_class_name(c){ this.styleClass=c; this.classCalls++; },
+        get_position(){ return this.pos; },
+        set_position(x,y){ this.pos=[x,y]; },
+        get_preferred_height(){ return [26,26]; }
+    });
+    desk.frame = makeActor();
+    desk.actor = makeActor();
+    desk.content = {
+        style:'', pseudo:true,
+        set_style(s){ this.style=s; },
+        change_style_pseudo_class(cls, val){ if (cls === 'highlight') this.pseudo = val; }
+    };
+    desk.highlight(true);
+    assert(desk.content.pseudo === false && desk.content.style.includes('background-color:transparent'),
+        'highlight(true) from Cinnamon Settings must never paint crimson .desklet:highlight behind desklet');
+    desk.cornerGrip = makeActor();
+    desk.rightGrip = makeActor();
+    desk.bottomGrip = makeActor();
+    desk.header = makeActor();
+    desk.dead = false;
+    desk.ready = true;
+    desk.added = false;
+    desk.manualSizeOverride = false;
+    desk.timers = new Map();
+    desk.monitors = [];
+    desk.edits = new Set();
+    desk.p = key => options[key];
+    desk._setSetting = (key,val) => { options[key]=val; };
+    desk._setSettings = entries => { desk.batchCalls = (desk.batchCalls||0) + 1; for (const [k,v] of entries) options[k]=v; };
+    desk._notice = msg => { desk.lastNotice = msg; };
+    desk._render = () => {
+        desk.renders = (desk.renders||0) + 1;
+        desk.lastRenderWidth = options['custom-width'];
+        desk.lastRenderHeight = options['custom-height'];
+    };
+    let activeMon = {index:0, x:0, y:0, width:1366, height:768};
+    Main.layoutManager = {findMonitorForActor:() => activeMon, primaryMonitor:activeMon, updateChrome:() => {}};
+
+    // Hovering frame skips grip CSS work while desktop resize is disabled, and updates only cornerGrip when enabled
+    desk.frameHovered = false;
+    desk._updateFrameClasses();
+    const baseFrameCalls = desk.frame.classCalls;
+    const lockedCornerCalls = desk.cornerGrip.classCalls;
+    desk.frameHovered = true;
+    desk._updateFrameClasses();
+    desk.frameHovered = false;
+    desk._updateFrameClasses();
+    assert(desk.frame.classCalls === baseFrameCalls && desk.cornerGrip.classCalls === lockedCornerCalls,
+        'hover enter/leave does zero grip work when allow-desktop-resize is false');
+    options['allow-desktop-resize'] = true;
+    desk.frameHovered = true;
+    desk._updateFrameClasses();
+    desk.frameHovered = false;
+    desk._updateFrameClasses();
+    assert(desk.frame.classCalls === baseFrameCalls, 'hover enter/leave must not restyle frame');
+    assert(desk.cornerGrip.classCalls >= lockedCornerCalls + 2, 'hover updates cornerGrip directly when resize enabled');
+
+    // Silent auto-fit on boot/enable and adaptation across monitor changes
+    desk.fitToScreen(true);
+    assert(desk.lastNotice === undefined, 'silent fit does not show banner notice');
+    assert(options['custom-width'] === 1342 && options['custom-height'] > 500 && options['custom-height'] <= 744,
+        'initial fit computes 1366x768 screen-fitted size');
+    assert(desk.actor.pos[0] === 12, 'actor X clamped cleanly inside workarea margin');
+    const prevRenders = desk.renders;
+    desk._fitToScreenIfNeeded();
+    assert(desk.renders === prevRenders, '_fitToScreenIfNeeded is a no-op when bounds and size already match');
+
+    activeMon = {index:1, x:1366, y:0, width:1920, height:1080};
+    Main.layoutManager.primaryMonitor = activeMon;
+    desk.actor.pos = [1416, 40];
+    desk._fitToScreenIfNeeded();
+    assert(options['custom-width'] === 1896 && options['custom-height'] > 700 && options['custom-height'] <= 1056,
+        're-fits automatically to 1920x1080 monitor');
+    assert(desk.actor.pos[0] === 1378, 'clamps actor X within second monitor margin');
+
+    // Non-visual settings never queue desklet re-renders
+    const scheduled = [];
+    desk._timer = (key, ms, cb) => scheduled.push([key, ms, cb]);
+    for (const k of ['timezone', 'journal-vault', 'interval-anki', 'thresholds-chess', 'tooltip-detail', 'animations']) {
+        desk._changed(k);
+    }
+    assert(!scheduled.some(([key]) => key === 'render'), 'non-visual settings skip render timer');
+    desk._changed('opacity');
+    assert(scheduled.some(([key]) => key === 'render'), 'visual settings schedule render timer');
+
+    // Resetting custom-width/custom-height to 0 while fit-screen is ON restores auto-fit
+    options['custom-width'] = 900;
+    options['custom-height'] = 500;
+    desk._changed('custom-width');
+    assert(desk.manualSizeOverride === true, 'positive custom dimension marks manual override');
+    scheduled.length = 0;
+    options['custom-width'] = 0;
+    options['custom-height'] = 0;
+    desk._changed('custom-height');
+    assert(!desk.manualSizeOverride && scheduled.some(([key]) => key === 'render'), 'zeroing custom dimensions restores auto-fit');
+});
+print('17 CJS groups passed');
 if (GLib.getenv('LIFEPRINT_BENCHMARK') === '1') {
     const surface=new Cairo.ImageSurface(Cairo.Format.ARGB32,675,110);
     const cr=new Cairo.Context(surface);

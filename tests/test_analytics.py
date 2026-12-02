@@ -286,6 +286,8 @@ class AnalyticsTests(unittest.TestCase):
             dash = compute_dashboard_analytics(self.db, self.paths, self.cfg, year=2026, demo=True, moment=moment)
             self.assertEqual(dash["preferences"]["raw_theme"], tid)
             self.assertEqual(dash["preferences"]["theme"], "light" if is_light_theme(tid) else "dark")
+        self.assertEqual(theme_palette("seamless_dark")["bg"], (0.0, 0.0, 0.0))
+        self.assertEqual(theme_palette("seamless_light")["bg"], (1.0, 1.0, 1.0))
 
     def test_stats_window_year_floor_controls(self):
         win = StatsWindow(None, self.paths, year=2020, demo=True)
