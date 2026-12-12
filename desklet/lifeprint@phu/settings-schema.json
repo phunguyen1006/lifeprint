@@ -218,6 +218,7 @@
       "title": "GitHub and Local Git",
       "keys": [
         "github-user",
+        "local-git-enabled",
         "local-repos",
         "local-email"
       ]
@@ -904,6 +905,12 @@
     "type": "textview",
     "description": "Deck names, one per line (blank includes all)",
     "default": ""
+  },
+  "local-git-enabled": {
+    "type": "switch",
+    "default": true,
+    "description": "Sync local Git repositories",
+    "tooltip": "Leave the repository list empty to skip sync. Turning this off keeps your paths and history."
   },
   "local-repos": {
     "type": "textview",

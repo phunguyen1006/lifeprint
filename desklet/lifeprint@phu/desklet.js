@@ -30,14 +30,14 @@ const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journ
     super_productivity:'Super Productivity',activitywatch:'ActivityWatch',local_git:'Local Git',combined:'Combined'};
 const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',
     super_productivity:'minute',activitywatch:'minute',local_git:'commit',combined:'active source'};
-const STATUS = {pending:'Not synced',cached:'Cached',connected:'Synced',disconnected:'Offline',
+const STATUS = {disabled:'Disabled',pending:'Not synced',cached:'Cached',connected:'Synced',disconnected:'Offline',
     needs_configuration:'Setup needed',authentication_required:'Sign-in needed',rate_limited:'Rate limited',
     syncing:'Syncing…',error:'Sync failed',demo:'Demo'};
 const CHESS_KEYS = ['chess-provider','chesscom-user','lichess-user'];
 const SP_KEYS = ['sp-api-url'];
 const SOURCE_KEYS = ['gcal-enabled',...CHESS_KEYS,'anki-port','anki-decks','anki-rollover',
     'anki-all-types','github-user','journal-vault','readest-path','super-productivity-path',...SP_KEYS,'activitywatch-path',
-    'local-repos','local-email','timezone'];
+    'local-git-enabled','local-repos','local-email','timezone'];
 const TIMING = ['auto-sync',...TRACKED.map(s => 'interval-' + s),'interval-gcal','retry-max'];
 const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
@@ -1960,6 +1960,21 @@ class Lifeprint extends Desklet.Desklet {
         });
     }
 
+    _workspaceChanged(next) {
+        const tab = this._activeTab();
+        if (!this.snap || this.snap.today !== next.today || this.snap.timezone !== next.timezone ||
+            this.selected || this.p('demo')) return true;
+        if (tab === 'tasks' || tab === 'habits')
+            return JSON.stringify(this.snap[tab]) !== JSON.stringify(next[tab]);
+        if (tab !== 'heatmaps') return true;
+        // Ignore poll timestamps. Keep content, source status and rollover changes visible.
+        const visible = snap => SOURCES.map(s => {
+            const d = snap.sources[s] || {};
+            return [d.days,d.years,d.study_minutes,d.task_counts,d.today,d.status,d.last_error,Boolean(d.last_success)];
+        });
+        return JSON.stringify(visible(this.snap)) !== JSON.stringify(visible(next));
+    }
+
     _checkSnapshot() {
         const p = path(this.cache,'snapshot.json');
         let tag;
@@ -1976,7 +1991,12 @@ class Lifeprint extends Desklet.Desklet {
                 this._notice('Unrecognized calendar snapshot.');
                 return;
             }
+            const changed = this._workspaceChanged(obj);
             this.snap = obj;
+            if (!changed) {
+                this._syncStateIndicator();
+                return;
+            }
             this._render();
             if (this.selected && this.p('click-behavior') === 'detail') this._dayDetails();
         });
@@ -2210,7 +2230,7 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _startSyncSpin(minMs=900) {
-        if (this.dead || !this.refreshIcon) return;
+        if (this.dead || !this.refreshIcon || this.p('animations') === false) return;
         const now = GLib.get_monotonic_time();
         this.spinUntil = Math.max(this.spinUntil || 0, now + minMs * 1000);
         this.refreshButton?.add_style_class_name('lp-syncing');
@@ -3009,6 +3029,7 @@ class Lifeprint extends Desklet.Desklet {
                 status = STATUS[calendar.sync.status];
             else if (!demo && active === 'tasks' && tasks?.attention?.length) status = 'Needs attention';
             else if (!demo && active === 'tasks' && tasks?.pendingOps) status = 'Pending sync';
+            else if (!demo && active === 'tasks' && tasks && !tasks.apiConnected) status = 'Cached tasks';
             this.syncStatusButton.get_child().set_text(status);
             this.syncStatusButton.accessible_name = status ? status + ' · Open sync diagnostics' : 'Open sync diagnostics';
             this.syncStatusButton.visible = Boolean(status);

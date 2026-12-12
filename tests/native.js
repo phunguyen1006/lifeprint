@@ -24,7 +24,8 @@ const dir = GLib.build_filenamev([GLib.get_current_dir(),'desklet','lifeprint@ph
 const mod = src => FU.requireModule('./' + src,dir);
 const read = name => JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/'+name)[1]));
 function assert(ok,msg) { if (!ok) throw new Error(msg); }
-function group(name,fn) { fn(); print('OK  ' + name); }
+let passed = 0;
+function group(name,fn) { fn(); passed++; print('OK  ' + name); }
 const cal=mod('calendar'), themes=mod('themes'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary'), sched=mod('schedule'), tasks=mod('tasks'), habits=mod('habits');
 const meta=read('metadata.json'), schema=read('settings-schema.json');
 
@@ -1894,4 +1895,19 @@ group('Quiet Precision keyboard commands, day navigation, and overdue grouping',
         'grouping preserves occurrence IDs and does not combine projects');
 });
 
-print('24 CJS groups passed');
+group('Poll-only changes skip unrelated workspace redraws', () => {
+    const state = Object.create(ui.Lifeprint.prototype);
+    state.p = () => false;
+    state._activeTab = () => 'heatmaps';
+    state.snap = {today:'2026-12-11',sources:{anki:{days:{},last_success:'before'}},tasks:{pendingOps:0}};
+    const next = JSON.parse(JSON.stringify(state.snap));
+    next.sources.anki.last_success = 'after';
+    assert(!state._workspaceChanged(next),'timestamps alone do not require redraw');
+    next.sources.anki.days[next.today] = 1;
+    assert(state._workspaceChanged(next),'fresh counts redraw heatmaps');
+    state._activeTab = () => 'tasks';
+    assert(!state._workspaceChanged(next),'heatmaps do not interrupt task entry');
+    next.tasks.pendingOps++;
+    assert(state._workspaceChanged(next),'queued change redraws tasks');
+});
+print(passed + ' CJS groups passed');

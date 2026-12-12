@@ -124,7 +124,7 @@ def anki(cfg, net, history, add):
     stream = "anki:" + signature(profile, wanted, cfg["anki-all-types"])
     old = history(stream)
     full_at = int(now().timestamp())
-    if full_at - old.get("full_at", 0) < 7 * 86400 and not (old.get("mode") == "legacy" and old.get("rules") != 2):
+    if old.get("rules") == 3 and 0 <= full_at - old.get("full_at", 0) < 7 * 86400:
         full_at = old["full_at"]
     else:
         # A review from another device may arrive with an ID below the cursor.
@@ -133,14 +133,15 @@ def anki(cfg, net, history, add):
     def finish(cursor, note):
         if verify_profile and action("getActiveProfile") != profile:
             raise SyncError("disconnected", "The Anki profile changed during sync. Lifeprint will retry.")
-        return stream, {**cursor, "rules": 2, "full_at": full_at}, note
+        return stream, {**cursor, "rules": 3, "full_at": full_at}, note
 
     if old.get("mode") not in ("legacy", "summary"):
         cursors = dict(old.get("rpc-cursors", {}))
+        complete = verify_profile and not wanted and not cursors
         try:
             for deck in (chosen if wanted else [""]):
                 cursors[deck] = rpc_reviews(request, url, deck, cursors.get(deck, 0), cfg["anki-all-types"], add)
-            return finish({"mode": "rpc", "rpc-cursors": cursors}, f"Review log · {len(chosen)} decks")
+            return finish({"mode": "rpc", "rpc-cursors": cursors, "complete": complete}, f"Review log · {len(chosen)} decks")
         except Unsupported:
             pass  # Older endpoints advertise only the legacy read actions.
     cursors = dict(old.get("decks", {}))

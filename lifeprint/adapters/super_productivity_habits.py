@@ -16,17 +16,23 @@ MAX_HABIT_VALUE = 86_400_000
 def extract_habits_from_backup(backup_obj):
     """Extract Super Productivity simpleCounter habits and their daily values."""
     state = backup_obj.get("data", backup_obj)
-    sc = state.get("simpleCounter") or {}
-    entities = sc.get("entities") or {}
-    ids = sc.get("ids") or list(entities.keys())
+    sc = state.get("simpleCounter")
+    if not isinstance(sc, dict) or not isinstance(sc.get("entities"), dict):
+        raise ValueError("Incomplete habit collection.")
+    entities = sc["entities"]
+    ids = sc.get("ids", list(entities))
+    if not isinstance(ids, list) or len(ids) != len(entities) or set(ids) != entities.keys():
+        raise ValueError("Incomplete habit list.")
     stamp_iso = now().isoformat()
 
     habits = []
     days = []
     for order, hid in enumerate(ids):
         item = entities.get(hid)
-        if not isinstance(item, dict):
-            continue
+        if (not isinstance(item, dict) or not isinstance(hid, str) or not hid or len(hid) > 128
+                or hid.startswith("local:") or item.get("id", hid) != hid
+                or not isinstance(item.get("countOnDay", {}), dict)):
+            raise ValueError("Invalid habit record.")
         clean_id = str(item.get("id") or hid or "")[:128]
         if not clean_id:
             continue
@@ -69,7 +75,11 @@ def sync_habits_state(db, paths, cfg, *, backup_data=None):
         except (SyncError, OSError, ValueError):
             return {"habits": 0, "days": 0}
 
-    habits, days = extract_habits_from_backup(backup_data)
+    try:
+        habits, days = extract_habits_from_backup(backup_data)
+    except (ValueError, AttributeError, TypeError, OverflowError):
+        # Some task-only exports have no counters. Never reconcile them as an empty list.
+        return {"unchanged": True, "incomplete": True}
     sp_ids = {h[0] for h in habits}
     backup_val_map = {(hid, day): val for hid, day, val in days}
 

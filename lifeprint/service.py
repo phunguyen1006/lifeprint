@@ -45,6 +45,17 @@ def selector(cfg, src):
     return [cfg["local-repos"], cfg["local-email"]]
 
 
+def inactive_status(cfg, src):
+    if src == "local_git":
+        if not cfg["local-git-enabled"]:
+            return "disabled"
+        if not cfg["local-repos"].strip():
+            return "needs_configuration"
+    if src == "gcal" and not cfg["gcal-enabled"]:
+        return "disabled"
+    return None
+
+
 def initialize(db, cfg):
     redate(db, cfg)
     with transaction(db):
@@ -52,7 +63,17 @@ def initialize(db, cfg):
             values = selector(cfg, src)
             key = signature(*values)
             old = db.execute("SELECT selector, stream FROM source_config WHERE source=?", (src,)).fetchone()
+            inactive = inactive_status(cfg, src)
+            if inactive:
+                # Retain the selected stream while paused, but detach it on a scope change.
+                if not old or old[0] != key:
+                    db.execute("INSERT OR REPLACE INTO source_config VALUES (?,?, '')", (src, key))
+                note = "Select a local Git repository in Settings." if inactive == "needs_configuration" else ""
+                db.execute("INSERT OR REPLACE INTO sync_state(source,status,note) VALUES (?,?,?)",
+                           (src, inactive, note))
+                continue
             if old and old[0] == key:
+                db.execute("UPDATE sync_state SET status='pending', retry_at=0 WHERE source=? AND status='disabled'", (src,))
                 if old[1] or src != "anki" or values[0] or not values[1]:
                     continue
             stream = ""
@@ -87,11 +108,19 @@ def initialize(db, cfg):
             db.execute("INSERT OR REPLACE INTO sync_state(source,status) VALUES (?,?)", (src, state))
 
 
+def _select_stream(db, src, key, stream):
+    # A no-op update fires the heatmap revision trigger and invalidates all clients.
+    db.execute("""UPDATE source_config SET selector=?,stream=? WHERE source=?
+                  AND (selector!=? OR stream!=?)""", (key, stream, src, key, stream))
+
+
 class StopSync(Exception):
     pass
 
 
-def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
+def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=None):
+    if inactive_status(cfg, src):
+        return False
     key = signature(*selector(cfg, src))
     selected_at_start = db.execute("SELECT selector FROM source_config WHERE source=?", (src,)).fetchone()[0]
     if (selected_at_start != key and paths.settings.exists()
@@ -101,7 +130,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
     if row["status"] == "rate_limited" and row["retry_at"] > time.time():
         return False
     db.execute("UPDATE sync_state SET status='syncing',last_sync_started=? WHERE source=?", (now().isoformat(), src))
-    publish(db, paths, cfg, data_changed=False)
+    publish(db, paths, cfg, cache=cache, data_changed=False)
     stage = Stage(db, cfg, src)
     history = lambda stream: cursor_for(db, stream)
     def checkpoint():
@@ -118,6 +147,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
 
     try:
         if src in ("gcal", "sp_tasks"):
+            status = "connected"
             if adapter:
                 note = adapter(cfg, history, add)
             elif src == "gcal":
@@ -127,6 +157,8 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
                 note = gcal.sync(db, cfg, checkpoint, before_commit=check_calendar)
             else:
                 result = super_productivity_tasks.sync_tasks_state(db, paths, cfg)
+                if not result["connected"]:
+                    status = "cached"
                 note = result.get("error") or ("Live tasks" if result["connected"] else "Cached tasks")
             checkpoint()
             complete = now().isoformat()
@@ -134,11 +166,11 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
                 current = db.execute("SELECT selector FROM source_config WHERE source=?", (src,)).fetchone()
                 if current[0] != selected_at_start:
                     return False
-                db.execute("UPDATE source_config SET selector=?,stream=? WHERE source=?", (key, "gcal:eds" if src == "gcal" else "", src))
-                db.execute("""UPDATE sync_state SET status='connected',consecutive_failures=0,
+                _select_stream(db, src, key, "gcal:eds" if src == "gcal" else "")
+                db.execute("""UPDATE sync_state SET status=?,consecutive_failures=0,
                   last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
-                           (complete, note, time.time() + interval(cfg, src), src))
-            publish(db, paths, cfg)
+                           (status, complete, note, time.time() + interval(cfg, src), src))
+            publish(db, paths, cfg, cache=cache)
             return True
         http = net or Transport(checkpoint)
         if adapter:
@@ -170,9 +202,15 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
             if current[0] != selected_at_start:
                 return False  # A configuration change already installed a different scope and sync state.
             stage.publish(stream)
+            if src == "anki" and cursor.get("complete") and db.execute("SELECT 1 FROM incoming LIMIT 1").fetchone():
+                # A complete profile scan can reveal reviews undone after a prior sync.
+                # Keep them retrievable in full-history exports outside the active stream.
+                db.execute("""UPDATE activity_events SET stream=? WHERE stream=? AND kind='event'
+                              AND external_id NOT IN (SELECT external_id FROM incoming)""",
+                           (stream + ":retired:" + complete, stream))
             if src in ("journal", "readest", "super_productivity", "activitywatch"):
                 stage.remove_missing(stream)
-            db.execute("UPDATE source_config SET selector=?,stream=? WHERE source=?", (key, stream, src))
+            _select_stream(db, src, key, stream)
             db.execute("INSERT OR REPLACE INTO history VALUES (?,?,?)", (stream, json.dumps(cursor), complete))
             db.execute("""UPDATE sync_state SET status='connected',consecutive_failures=0,
               last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
@@ -210,7 +248,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
         ok = False
     finally:
         db.execute("DROP TABLE IF EXISTS temp.incoming")
-    publish(db, paths, cfg)
+    publish(db, paths, cfg, cache=cache)
     return ok
 
 
@@ -228,6 +266,7 @@ def daemon(db, paths):
         cfg = read_config(paths, recover=True)
         initialize(db, cfg)
         db.execute("UPDATE sync_state SET status='cached',retry_at=0 WHERE status='syncing'")
+        cache = {}
         config_time = 0
         previous_clock = None
         last_pulse = 0
@@ -262,24 +301,25 @@ def daemon(db, paths):
                 moment, zone = now(), get_zone(cfg["timezone"])
                 clock = (moment.astimezone(zone).date(), local_day(moment, zone, cfg["anki-rollover"]))
                 if changed or clock != previous_clock:
-                    publish(db, paths, cfg)
+                    publish(db, paths, cfg, cache=cache)
                     previous_clock = clock
                 if time.monotonic() - last_pulse >= 30 or not last_pulse:
                     write_json(paths.cache / "service.json", {"pid": os.getpid(), "running": True, "at": now().isoformat()})
                     last_pulse = time.monotonic()
                 wanted = set(queue.values())
                 if "snapshot" in wanted:
-                    publish(db, paths, cfg)
+                    publish(db, paths, cfg, cache=cache)
                 if cfg["enabled"]:
+                    deadlines = dict(db.execute("SELECT source,retry_at FROM sync_state"))
                     for src in ALL_SOURCES:
                         if stop.is_set():
                             break
-                        if src == "gcal" and not cfg.get("gcal-enabled", True):
+                        if inactive_status(cfg, src):
                             continue
                         manual = "all" in wanted or src in wanted or (src == "sp_tasks" and "super_productivity" in wanted)
-                        due = db.execute("SELECT retry_at FROM sync_state WHERE source=?", (src,)).fetchone()[0]
+                        due = deadlines[src]
                         if manual or (cfg["auto-sync"] and due <= time.time()):
-                            run_source(db, paths, cfg, src, stop=stop)
+                            run_source(db, paths, cfg, src, stop=stop, cache=cache)
                 if not stop.is_set():
                     for request in queue:
                         request.unlink(missing_ok=True)

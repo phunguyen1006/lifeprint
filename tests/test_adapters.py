@@ -176,6 +176,19 @@ class AnkiTests(Store):
         self.assertEqual(sum(effective(self.db,"anki").values()),2)
         self.assertFalse(any(a in ("cardReviews","getLatestReviewID") for a,_ in net.calls))
 
+    def test_complete_verified_scan_retires_undone_review_but_keeps_history(self):
+        net = self.net()
+        items = [{"id": str(1709164800000 + n), "cardId": "1640000000000",
+                  "rating": "good", "kind": "review", "elapsedMs": 1200} for n in range(2)]
+        net.values["http://127.0.0.1:8765/api/v1"] = lambda p: {
+            "jsonrpc": "2.0", "result": {"items": items, "nextCursor": None}}
+        for day, count in ((1, 2), (2, 2), (9, 1)):
+            with patch.object(anki, "now", return_value=datetime(2024, 3, day, tzinfo=timezone.utc)):
+                self.assertTrue(run_source(self.db, self.paths, self.cfg, "anki", net=net))
+            self.assertEqual(sum(effective(self.db, "anki").values()), count)
+            del items[1:]
+        self.assertEqual(self.db.execute("SELECT count(*) FROM activity_events").fetchone()[0], 2)
+
     def test_daily_fallback_and_selected_decks(self):
         net=self.net()
         net.values["apiReflect"]={"result":{"actions":["version","deckNames","getNumCardsReviewedByDay"]},"error":None}

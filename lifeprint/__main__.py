@@ -229,6 +229,7 @@ def main(argv=None):
             return {"service_running": running, "database": str(paths.db),
                     "sources": {s: {k: v for k, v in states[s].items() if k not in ("days", "task_counts", "study_minutes", "years")}
                                 for s in SOURCES},
+                    "tasks": dict(db.execute("SELECT status,note,last_sync_completed FROM sync_state WHERE source='sp_tasks'").fetchone() or {}),
                     "schedule": snap["schedule"]["sync"]}
         if args.cmd == "snapshot":
             publish(db, paths, cfg)

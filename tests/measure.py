@@ -25,7 +25,8 @@ def measure():
         cli=paths.data/"app/lifeprintctl"
         env={**os.environ,"XDG_DATA_HOME":str(base/"share"),"XDG_CONFIG_HOME":str(base/"config"),
              "XDG_CACHE_HOME":str(base/"cache")}
-        # Leave the normal scheduler on, and wait until its initial attempts have finished.
+        # Keep the scheduler awake but never contact real host apps during the idle benchmark.
+        paths.settings.write_text(json.dumps({"auto-sync": False}))
         start=time.perf_counter()
         proc=subprocess.Popen([cli,"serve"],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
@@ -37,7 +38,7 @@ def measure():
             startup=(time.perf_counter()-start)*1000
             while True:
                 data=json.loads((paths.cache/"snapshot.json").read_text())
-                if all(data["sources"][s].get("last_sync_completed") for s in SOURCES): break
+                if not data["auto_sync"]: break
                 if proc.poll() is not None or time.perf_counter()-start>110: raise RuntimeError("No initial poll")
                 time.sleep(0.04)
             statuses={s:data["sources"][s]["status"] for s in SOURCES}
@@ -66,7 +67,13 @@ def measure():
             times=[]
             for _ in range(21):
                 at=time.perf_counter();publish(db,paths,DEFAULTS);times.append((time.perf_counter()-at)*1000)
-        print(json.dumps({"startup_ms":round(startup,1),"idle_seconds":round(duration,1),"cpu_pct_one_core":round(cpu,3),
+            cache = {}
+            publish(db,paths,DEFAULTS,cache=cache)
+            warm=[]
+            for _ in range(21):
+                at=time.perf_counter();publish(db,paths,DEFAULTS,cache=cache);warm.append((time.perf_counter()-at)*1000)
+        print(json.dumps({"warm_median_ms":round(statistics.median(warm),2),"warm_p95_ms":round(sorted(warm)[19],2),
+              "startup_ms":round(startup,1),"idle_seconds":round(duration,1),"cpu_pct_one_core":round(cpu,3),
               "rss_min_mib":round(min(samples),2),"rss_max_mib":round(max(samples),2),"clock_ticks_per_second":os.sysconf("SC_CLK_TCK"),
               "source_states":statuses,"snapshot_fixture_rows":rows,"snapshot_samples":len(times),
               "snapshot_median_ms":round(statistics.median(times),2),"snapshot_p95_ms":round(sorted(times)[19],2),

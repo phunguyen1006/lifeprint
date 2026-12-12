@@ -6,6 +6,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -307,19 +308,23 @@ def record_task_work(db, tasks):
     """Keep actual per-day telemetry for active and archived tasks."""
     with transaction(db):
         for task in tasks:
-            if not isinstance(task, dict) or not task.get("id") or task.get("subTaskIds") or task.get("subTasks"):
+            if not isinstance(task, dict) or not task.get("id"):
+                continue
+            if task.get("subTaskIds") or task.get("subTasks"):
+                db.execute("DELETE FROM sp_task_work WHERE task_id=?", (str(task["id"])[:128],))
                 continue
             durations = task.get("timeSpentOnDay")
             if not isinstance(durations, dict):
                 continue
             tid = str(task["id"])[:128]
             rows = []
-            for day, value in durations.items():
-                if type(value) is int and 0 <= value <= 86_400_000:
-                    try:
-                        rows.append((tid, valid_day(day), value, str(task.get("projectId") or "INBOX_PROJECT")))
-                    except ValueError:
-                        continue
+            try:
+                for day, value in durations.items():
+                    if type(value) is not int or not 0 <= value <= 86_400_000:
+                        raise ValueError("Invalid duration")
+                    rows.append((tid, valid_day(day), value, str(task.get("projectId") or "INBOX_PROJECT")))
+            except (ValueError, TypeError):
+                continue  # Keep the last complete timeline for this task.
             old = [tuple(r) for r in db.execute("SELECT * FROM sp_task_work WHERE task_id=? ORDER BY day", (tid,))]
             if old != sorted(rows):
                 db.execute("DELETE FROM sp_task_work WHERE task_id=?", (tid,))
@@ -332,7 +337,10 @@ def _validate_backup(backup_data):
     state = backup_data.get("data", backup_data)
     collection = state.get("task") if isinstance(state, dict) else None
     entities = collection.get("entities") if isinstance(collection, dict) else None
-    if not isinstance(entities, dict) or any(not isinstance(task, dict) for task in entities.values()):
+    ids = collection.get("ids") if isinstance(collection, dict) else None
+    if (not isinstance(entities, dict)
+            or (ids is not None and (not isinstance(ids, list) or set(ids) != entities.keys()))
+            or any(not isinstance(task, dict) or task.get("id") != tid for tid, task in entities.items())):
         raise ValueError("Super Productivity backup has no complete task collection.")
 
 
@@ -343,9 +351,9 @@ def _backup_work(backup_data):
     seen = set(active)
     for archive in ("archiveYoung", "archiveOld"):
         entries = ((state.get(archive) or {}).get("task") or {}).get("entities") or {}
-        pending = list(entries.values())
+        pending = deque(entries.values())
         while pending:
-            task = pending.pop()
+            task = pending.popleft()
             if not isinstance(task, dict) or not task.get("id"):
                 continue
             tid = task["id"]

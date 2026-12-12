@@ -105,3 +105,9 @@ lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 ```
 
 Dates must be valid `YYYY-MM-DD` and counts must be non-negative integers. Identical records are idempotent; conflicting counts or malformed rows abort the entire import transaction. Live source data takes precedence over imported daily totals on dates where both exist.
+
+## Reconciliation in 1.7
+
+On the first sync after upgrade and weekly thereafter, a complete, nonempty AnkiConnect RPC scan of a verified profile with no deck filter moves absent review events to a retired stream. Full-history JSON exports retain those records. Incremental, failed, unverified, filtered and legacy reads do not retire reviews. Anki study dates follow the configured rollover.
+
+A partial Super Productivity export without a complete counter collection keeps the last habit snapshot. Tracked time is attributed to leaf tasks. Missing durations are distinct from explicit zeros. Task links live in the local database and reference one calendar occurrence by calendar ID, event ID and start time. A cancelled occurrence is omitted from the desktop schedule and review.

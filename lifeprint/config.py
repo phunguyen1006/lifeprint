@@ -74,7 +74,7 @@ DEFAULTS = {
     "super-productivity-path": "", "interval-super_productivity": 60,
     "sp-api-url": "http://127.0.0.1:3876", "sp-api-token": "",
     "activitywatch-path": "", "interval-activitywatch": 60,
-    "local-repos": "", "local-email": "", "interval-chess": 900, "interval-anki": 60,
+    "local-git-enabled": True, "local-repos": "", "local-email": "", "interval-chess": 900, "interval-anki": 60,
     "interval-github": 1800, "interval-local_git": 300, "interval-gcal": 300, "gcal-enabled": True, "retry-max": 21600,
 }
 for src in SOURCES:
@@ -198,7 +198,7 @@ def validate(cfg):
     if raw_sp_url:
         sp_u = urlsplit(raw_sp_url)
         if (sp_u.scheme.lower() != "http" or (sp_u.hostname or "").lower() not in ("127.0.0.1", "localhost")
-                or not sp_u.port or sp_u.path not in ("", "/") or sp_u.query or sp_u.fragment
+                or sp_u.username is not None or not sp_u.port or sp_u.path not in ("", "/") or sp_u.query or sp_u.fragment
                 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in raw_sp_url)):
             raise ValueError("Use a local http://127.0.0.1:<port> URL for Super Productivity.")
         cfg["sp-api-url"] = f"http://{sp_u.hostname}:{sp_u.port}"

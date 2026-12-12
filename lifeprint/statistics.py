@@ -92,6 +92,9 @@ def schedule_snapshot(db, cfg, today):
         for k in ("links", "recurrence", "status", "organizer", "attendees", "htmlLink"):
             if k in meta and meta[k]:
                 ev_obj[k] = meta[k]
+        if ev_obj.get("status") == "cancelled":
+            counts[r["calendar_id"]] -= 1
+            continue
         events.append(ev_obj)
     cal_rows = db.execute(
         """SELECT id,name,color,backend,account,enabled,updated_at,sync_error,covered_from,covered_through FROM calendar_sources
@@ -262,10 +265,19 @@ def habits_snapshot(db, cfg, today):
     }
 
 
-def heatmaps_snapshot(db, cfg, moment=None):
+def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
     instant = moment or now()
     zone = get_zone(cfg["timezone"])
     today = instant.astimezone(zone).date()
+    # One entry per daemon, inside publish's consistent read transaction.
+    # Only reuse derived counts. Connection state and timestamps always come from SQLite.
+    cached = None
+    if cache is not None:
+        revision = db.execute("SELECT revision FROM analytics_revisions WHERE domain='heatmaps'").fetchone()[0]
+        key = (revision, today, local_day(instant, zone, cfg["anki-rollover"]), str(zone),
+               tuple(cfg["thresholds-" + s] for s in SOURCES))
+        if cache.get("key") == key:
+            cached = cache["derived"]
     sources = {}
     active = {}
     for src in SOURCES:
@@ -273,6 +285,9 @@ def heatmaps_snapshot(db, cfg, moment=None):
           LEFT JOIN source_config c USING(source) LEFT JOIN history h ON h.stream=c.stream
           WHERE s.source=?""", (src,)).fetchone()
         data = dict(state) if state else {"status": "cached", "last_success": None}
+        if cached:
+            sources[src] = {**data, **cached[src]}
+            continue
         if src == "super_productivity":
             totals = productivity_days(db)
             data["days"] = {day: minutes for day, (minutes, _) in totals.items()}
@@ -287,6 +302,10 @@ def heatmaps_snapshot(db, cfg, moment=None):
             data["days"] = effective(db, src)
             active[src] = {day for day, count in data["days"].items() if count > 0}
         sources[src] = data
+    if cached:
+        sources["combined"] = cached["combined"]
+        return {"schema_version": 1, "generated_at": instant.isoformat(), "timezone": str(zone),
+                "today": today.isoformat(), "years": cache["years"], "sources": sources}
     combined = {}
     for src in CORE:
         for day in sorted(active[src]):
@@ -308,12 +327,17 @@ def heatmaps_snapshot(db, cfg, moment=None):
         data["years"] = {str(y): {**summarize(days, y, activity_today, active[src]),
                                   "cuts": manual or auto_cuts(n for d, n in days.items() if int(d[:4]) == y)}
                          for y in sorted(years)}
+    if cache is not None:
+        fields = ("days", "years", "study_minutes", "task_counts", "today")
+        cache.update(key=key, years=sorted(years), derived={
+            s: {k: v for k, v in data.items() if k in fields} for s, data in sources.items()
+        })
     return {"schema_version": 1, "generated_at": instant.isoformat(), "timezone": str(zone),
             "today": today.isoformat(), "years": sorted(years), "sources": sources}
 
 
-def snapshot(db, cfg, moment=None):
-    data = heatmaps_snapshot(db, cfg, moment)
+def snapshot(db, cfg, moment=None, *, cache=None):
+    data = heatmaps_snapshot(db, cfg, moment, cache=cache)
     today = date.fromisoformat(data["today"])
     return {**data,
             "schedule": schedule_snapshot(db, cfg, today),
@@ -322,12 +346,15 @@ def snapshot(db, cfg, moment=None):
             "auto_sync": cfg["auto-sync"], "enabled": cfg["enabled"]}
 
 
-def publish(db, paths, cfg, *, data_changed=True):
+def publish(db, paths, cfg, *, data_changed=True, cache=None):
     with file_lock(paths.cache / "snapshot.lock"):
         db.execute("BEGIN")
         try:
-            obj = snapshot(db, cfg)
+            obj = snapshot(db, cfg, cache=cache)
             revisions = dict(db.execute("SELECT domain,revision FROM analytics_revisions"))
+            # Include connection transitions without invalidating on every successful poll.
+            revisions["tasks"] = [revisions["tasks"], obj["tasks"]["apiConnected"]]
+            revisions["heatmaps"] = [revisions["heatmaps"], [obj["sources"][s]["status"] for s in SOURCES]]
         finally:
             db.rollback()
         write_json(paths.cache / "snapshot.json", obj)
