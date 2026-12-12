@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.6.0)</strong></a>
+  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.7.0)</strong></a>
   · <a href="#what-you-can-do">Features</a>
   · <a href="#preview">Preview</a>
   · <a href="#installation">Installation</a>
@@ -39,7 +39,7 @@ See your daily consistency at a glance across your games, flashcards, code, writ
 - **Period overview.** The first grid cell follows Year, Month, and Week automatically. Choose three statistics per period under **Display → Overview**. Weekly changes compare the same completed weekdays.
 - **Persistent fit-to-screen, custom heatmap order & guarded desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid, and reorder heatmaps under **Display → Heatmap order**. **Fit to screen** automatically scales and snaps the desklet to each monitor's workarea on launch or display change, while **Allow dragging desktop edges to resize** stays disabled by default to prevent accidental drags (enable it anytime to drag any edge or corner smoothly at 60 fps).
 - **Monochrome Personal Analytics Dashboard (`stats-ui`).** Click the bar-chart button next to Sync (`↻`) or run `./scripts/stats.sh` to open the standalone GTK3 + WebKit2 analytics dashboard powered by Apache ECharts — featuring global date presets (`7 Days`–`All Time`/`Custom`), prior-period comparison, synchronized timelines, `24h × Mon–Sun` circadian heatmaps, duration-pure breakdowns, Spearman/Pearson correlations, Tukey box plots, personal records with a click-to-inspect **Daily Detail Drawer**, per-source deep-dives, and 5-branch Character XP analytics.
-- **Weekly Review.** Open a pinned day and choose **Weekly review**, or open the tab in Statistics. Review scheduled time, recorded work, completed tasks, and habit goals for the same Monday–Sunday week. Link a synced task to an individual calendar event locally.
+- **Weekly Review.** Open a pinned day and choose **Weekly review**, or open the tab in Statistics. Review scheduled time, recorded work, completed tasks, and habit goals for the same Monday–Sunday week. Link a synced task to an individual calendar event locally. Set daily minimums or maximums under **Edit targets** and open **Week comparison** to see changes across matching recorded weekdays.
 - **Explore a day across heatmaps.** Hover any cell to outline that date across every visible calendar and preview counts from all visible heatmaps in one combined tooltip. Click to pin a day and inspect source totals, recorded events, and links in a floating panel (**Open daily note**, **View this week**, or **Esc** to close).
 - **Offline-first & instant rendering.** Synced history persists locally in `~/.local/share/lifeprint/lifeprint.sqlite3`. Closing Anki or disconnecting from Wi-Fi never blanks your heatmaps; when Anki opens again, new reviews sync incrementally within 60 seconds.
 - **Import, export, and back up freely.** Import historical CSV/JSON counts with conflict-checked previews, export filtered records to JSON or CSV, and create online SQLite backups via `lifeprintctl`.
@@ -117,11 +117,11 @@ Lifeprint runs natively on **Linux Mint** and other **Cinnamon** desktop distrib
 
 ### Option 1 — Install from the latest release
 
-1. Download `lifeprint-v1.6.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
+1. Download `lifeprint-v1.7.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
 2. Extract the archive and run the user-level installer inside your Cinnamon desktop session:
    ```bash
-   tar -xzf lifeprint-v1.6.0.tar.gz
-   cd lifeprint-1.6.0
+   tar -xzf lifeprint-v1.7.0.tar.gz
+   cd lifeprint-1.7.0
    ./scripts/install.sh
    ```
 3. Optional flags let you pre-connect your Obsidian vault or custom Readest folder during install:

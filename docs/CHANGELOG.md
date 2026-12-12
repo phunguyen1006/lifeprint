@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 · 2026-12-12
+- Added local daily minimums and maximums, matched-weekday observations and an inline task link editor to Weekly Review. Improved selected tab contrast and keyboard focus.
+- Paused Local Git polling for empty repository lists, added a separate sync switch, and corrected cached task status.
+- Reconciled undone Anki reviews while retaining full history. Protected habit and work records during partial imports.
+- Reused heatmap calculations on unchanged polls and reduced unnecessary desktop redraws.
 
 - Made Tasks sync independent of backups and durable across restarts. Ambiguous creation stays in **Needs attention** while unrelated edits continue. Super Productivity credentials migrate to Secret Service.
 - Calendar sync retains the last good data for an unavailable calendar and shows the last successful sync. Statistics uses recorded work dates and reports incomplete period coverage.

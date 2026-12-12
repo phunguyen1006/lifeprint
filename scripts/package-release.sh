@@ -20,13 +20,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DESK = "desklet/lifeprint@phu"
 META = f"{DESK}/metadata.json"
 DOCS = {"LICENSE", "README.md"}
-TOP_FILES = DOCS | {"AGENTS.md", "CONTRIBUTING.md", ".gitignore", "scripts/lifeprintctl", "systemd/lifeprint.service"}
+TOP_FILES = DOCS | {"DESIGN.md", "AGENTS.md", "CONTRIBUTING.md", ".gitignore", "scripts/lifeprintctl", "systemd/lifeprint.service"}
 SHIPPED_TYPES = {
     "lifeprint": {".py"}, "lifeprint/adapters": {".py"}, "lifeprint/analytics_engine": {".py"},
     "lifeprint/ui": {".html"}, "lifeprint/ui/js": {".js"}, "lifeprint/ui/styles": {".css"},
     "lifeprint/ui/fonts": {".txt", ".woff2"}, "lifeprint/ui/vendor": {".js", ".txt"},
     DESK: {".js", ".json", ".css", ".svg", ".png", ".py"}, f"{DESK}/previews": {".png"},
-    "docs": {".md"}, "docs/images": {".png"}, "scripts": {".py", ".sh"}, "tests": {".py", ".js"},
+    "docs": {".md"}, "docs/design": {".md"}, "docs/images": {".png"}, "scripts": {".py", ".sh"}, "tests": {".py", ".js"},
     ".github/workflows": {".yml", ".yaml"}, ".github/ISSUE_TEMPLATE": {".md"},
 }
 VERSION_RE = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
