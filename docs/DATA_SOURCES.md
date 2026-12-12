@@ -47,6 +47,23 @@ Each day shows the total tracked minutes and the number of distinct tasks with p
 
 Lifeprint stores daily totals in SQLite. Editing or removing logged time updates the corresponding days after the next valid backup. CSV and JSON daily exports use `count` for whole minutes and `task_count` for tracked tasks. A minutes-only import displays the task count as unavailable.
 
+Task editing uses the Local REST API independently of backup availability. Enable it in Super Productivity and choose **Set Super Productivity Access Token** under Lifeprint **Settings → Sources**. Offline edits show **Pending** or **Retrying**. If a change shows **Needs attention**, use the queue number shown in Tasks:
+
+```bash
+"$lp" task queue
+"$lp" task resolve 42 --link REMOTE_TASK_ID
+"$lp" task resolve 42 --retry
+"$lp" task resolve 42 --discard
+```
+
+Choose **link** after confirming which remote task was created. Use **retry** after verifying the earlier action did not reach Super Productivity. A discarded edit is removed from the queue. The next live refresh restores the task state from Super Productivity. Focus timer commands expire after one minute.
+
+Tasks Statistics uses `timeSpentOnDay` for focus time. Completion charts use task completion dates. **Weekly Review** shows both measures alongside scheduled time and habit goals.
+
+## Calendar
+
+Lifeprint reads Evolution Data Server calendars covering the prior 90 and next 120 days. The CLI fallback reads upcoming events. Successful syncs reconcile only the returned calendars within their covered range. A calendar with a temporary read failure shows cached events and its last successful sync. Weekly Review marks incomplete coverage and merges overlapping timed events when calculating scheduled time.
+
 ## ActivityWatch
 
 Lifeprint checks the local ActivityWatch database every 60 seconds. Under `$XDG_DATA_HOME/activitywatch` (usually `~/.local/share/activitywatch`), it looks for `aw-server/peewee-sqlite.v2.db` and `aw-server-rust/sqlite.db`. When both exist, it uses the most recently updated database or write-ahead log. **Settings → Sources → ActivityWatch** accepts a specific database file.

@@ -55,3 +55,22 @@ jobs:
           cd releases
           test -f SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
+
+  desktop-smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Cinnamon and WebKit test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cinnamon cjs python3-gi python3-cairo gir1.2-webkit2-4.1 xvfb xauth dbus-x11
+
+      - name: Run native Cinnamon desklet tests
+        run: xvfb-run -a dbus-run-session -- ./scripts/test-native.sh
+
+      - name: Exercise dashboard tabs in WebKit
+        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/webkit_smoke.py

@@ -8,14 +8,24 @@ import threading
 import time
 import uuid
 
-from .adapters import activitywatch, anki, chess, github, journal, local_git, readest, super_productivity
+from .adapters import activitywatch, anki, chess, gcal, github, journal, local_git, readest, super_productivity, super_productivity_habits, super_productivity_tasks
 from .adapters.common import SyncError, Transport, signature
 from .config import SOURCES, file_lock, get_zone, now, read_config, write_json
 from .database import Stage, cursor_for, local_day, redate, transaction
 from .statistics import publish
 
+ALL_SOURCES = ("sp_tasks", *SOURCES, "gcal")
+
+
+def interval(cfg, src):
+    return cfg["interval-" + ("super_productivity" if src == "sp_tasks" else src)]
+
 
 def selector(cfg, src):
+    if src == "sp_tasks":
+        return [cfg["sp-api-url"], cfg["super-productivity-path"]]
+    if src == "gcal":
+        return [bool(cfg.get("gcal-enabled", True))]
     if src == "chess":
         provider = cfg["chess-provider"]
         return [provider, cfg["chesscom-user" if provider == "chess.com" else "lichess-user"]]
@@ -38,7 +48,7 @@ def selector(cfg, src):
 def initialize(db, cfg):
     redate(db, cfg)
     with transaction(db):
-        for src in SOURCES:
+        for src in ALL_SOURCES:
             values = selector(cfg, src)
             key = signature(*values)
             old = db.execute("SELECT selector, stream FROM source_config WHERE source=?", (src,)).fetchone()
@@ -46,6 +56,13 @@ def initialize(db, cfg):
                 if old[1] or src != "anki" or values[0] or not values[1]:
                     continue
             stream = ""
+            if src == "gcal":
+                stream = "gcal:eds" if values[0] else ""
+                db.execute("INSERT OR REPLACE INTO source_config VALUES (?,?,?)", (src, key, stream))
+                has_history = db.execute("SELECT 1 FROM calendar_sources").fetchone()
+                state = "cached" if has_history else "pending"
+                db.execute("INSERT OR REPLACE INTO sync_state(source,status) VALUES (?,?)", (src, state))
+                continue
             if src == "chess" and values[1]:
                 stream = "chess:" + ":".join(values)
             elif src == "anki" and not values[0] and values[1]:
@@ -84,7 +101,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
     if row["status"] == "rate_limited" and row["retry_at"] > time.time():
         return False
     db.execute("UPDATE sync_state SET status='syncing',last_sync_started=? WHERE source=?", (now().isoformat(), src))
-    publish(db, paths, cfg)
+    publish(db, paths, cfg, data_changed=False)
     stage = Stage(db, cfg, src)
     history = lambda stream: cursor_for(db, stream)
     def checkpoint():
@@ -100,6 +117,29 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
         return github.graphql(query, variables)
 
     try:
+        if src in ("gcal", "sp_tasks"):
+            if adapter:
+                note = adapter(cfg, history, add)
+            elif src == "gcal":
+                def check_calendar():
+                    if paths.settings.exists() and selector(read_config(paths, recover=True), src) != selector(cfg, src):
+                        raise StopSync
+                note = gcal.sync(db, cfg, checkpoint, before_commit=check_calendar)
+            else:
+                result = super_productivity_tasks.sync_tasks_state(db, paths, cfg)
+                note = result.get("error") or ("Live tasks" if result["connected"] else "Cached tasks")
+            checkpoint()
+            complete = now().isoformat()
+            with transaction(db):
+                current = db.execute("SELECT selector FROM source_config WHERE source=?", (src,)).fetchone()
+                if current[0] != selected_at_start:
+                    return False
+                db.execute("UPDATE source_config SET selector=?,stream=? WHERE source=?", (key, "gcal:eds" if src == "gcal" else "", src))
+                db.execute("""UPDATE sync_state SET status='connected',consecutive_failures=0,
+                  last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
+                           (complete, note, time.time() + interval(cfg, src), src))
+            publish(db, paths, cfg)
+            return True
         http = net or Transport(checkpoint)
         if adapter:
             result = adapter(cfg, history, add)
@@ -137,6 +177,8 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
             db.execute("""UPDATE sync_state SET status='connected',consecutive_failures=0,
               last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
                        (complete, note, time.time() + cfg["interval-" + src], src))
+        if src == "super_productivity" and not adapter:
+            super_productivity_habits.sync_habits_state(db, paths, cfg)
         ok = True
     except StopSync:
         db.execute("UPDATE sync_state SET status='cached',retry_at=0 WHERE source=? AND EXISTS "
@@ -156,7 +198,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
             # poll gently at interval-anki instead of backing off for hours so opening Anki syncs promptly.
             delay = cfg["interval-anki"]
         else:
-            delay = min(cfg["retry-max"], cfg["interval-" + src] * 2 ** min(failures - 1, 12))
+            delay = min(cfg["retry-max"], interval(cfg, src) * 2 ** min(failures - 1, 12))
             if status in ("needs_configuration", "authentication_required"):
                 delay = max(delay, 900)
         db.execute("""UPDATE sync_state SET status=?,last_error=?,consecutive_failures=?,
@@ -173,7 +215,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None):
 
 
 def enqueue(paths, src):
-    if src not in (*SOURCES, "all", "snapshot"):
+    if src not in (*ALL_SOURCES, "all", "snapshot"):
         raise ValueError("Invalid source.")
     write_json(paths.requests / (uuid.uuid4().hex + ".json"), {"source": src})
 
@@ -195,7 +237,7 @@ def daemon(db, paths):
                 for request in sorted(paths.requests.glob("*.json")):
                     try:
                         which = json.loads(request.read_text())["source"]
-                        if which not in ("all", "snapshot", *SOURCES):
+                        if which not in ("all", "snapshot", *ALL_SOURCES):
                             raise ValueError
                         queue[request] = which
                     except (ValueError, TypeError, KeyError, OSError):
@@ -209,8 +251,8 @@ def daemon(db, paths):
                         new = read_config(paths)
                         initialize(db, new)
                         # A new schedule takes effect immediately; API rate-limit deadlines survive edits.
-                        for src in SOURCES:
-                            if new["interval-" + src] != cfg["interval-" + src]:
+                        for src in ALL_SOURCES:
+                            if interval(new, src) != interval(cfg, src):
                                 db.execute("UPDATE sync_state SET retry_at=0 WHERE source=? AND status!='rate_limited'", (src,))
                         if new["anki-port"] != cfg["anki-port"]:
                             db.execute("UPDATE sync_state SET retry_at=0 WHERE source='anki' AND status!='rate_limited'")
@@ -229,10 +271,12 @@ def daemon(db, paths):
                 if "snapshot" in wanted:
                     publish(db, paths, cfg)
                 if cfg["enabled"]:
-                    for src in SOURCES:
+                    for src in ALL_SOURCES:
                         if stop.is_set():
                             break
-                        manual = "all" in wanted or src in wanted
+                        if src == "gcal" and not cfg.get("gcal-enabled", True):
+                            continue
+                        manual = "all" in wanted or src in wanted or (src == "sp_tasks" and "super_productivity" in wanted)
                         due = db.execute("SELECT retry_at FROM sync_state WHERE source=?", (src,)).fetchone()[0]
                         if manual or (cfg["auto-sync"] and due <= time.time()):
                             run_source(db, paths, cfg, src, stop=stop)

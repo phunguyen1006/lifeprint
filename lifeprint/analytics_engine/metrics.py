@@ -4,7 +4,7 @@ import math
 import statistics as py_stats
 from datetime import date, timedelta
 
-from .comparisons import _bucket_sparkline, fmt_minutes, safe_comparison
+from .comparisons import _bucket_sparkline, compare_covered, fmt_minutes, safe_comparison
 from .selectors import DateWindow, iter_dates
 from .types import DAILY_METRIC_DEFS, MIN_YEAR, WEEKDAY_NAMES, get_capability, tracked_time_sources
 
@@ -81,6 +81,9 @@ def build_kpis(
 
     kpis = []
 
+    def compare(current, previous, sources=selected_sources, *, metrics=()):
+        return compare_covered(daily_matrix, sources, curr_dates, prev_dates, current, previous, metrics=metrics)
+
     # 1. Active Days
     curr_act_seq = [1 if any(d in daily_matrix["active_sets"][s] for s in selected_sources) else 0 for d in curr_dates]
     curr_active = sum(curr_act_seq)
@@ -94,7 +97,7 @@ def build_kpis(
         "value": curr_active,
         "formatted": f"{curr_active:,}",
         "unit": f"of {n_days:,}d ({round(curr_active / n_days * 100.0, 1)}%)",
-        "comparison": safe_comparison(curr_active, prev_active),
+        "comparison": compare(curr_active, prev_active),
         "sparkline": _bucket_sparkline(
             [sum(1 for s in selected_sources if d in daily_matrix["active_sets"][s]) for d in curr_dates], 20
         ),
@@ -116,7 +119,7 @@ def build_kpis(
         curr_min_seq = [_day_mins(d) for d in curr_dates]
         curr_mins = sum(curr_min_seq)
         prev_mins = sum(_day_mins(d) for d in prev_dates) if prev_dates else None
-        time_comp = safe_comparison(curr_mins, prev_mins)
+        time_comp = compare(curr_mins, prev_mins, dur_sources, metrics=("anki_minutes",) if "anki" in dur_sources else ())
         if time_comp["status"] == "new_from_zero":
             time_comp = {**time_comp, "formatted": f"+{fmt_minutes(curr_mins)} (from 0m)"}
         elif time_comp["status"] == "compared" and time_comp["delta"] is not None:
@@ -150,7 +153,7 @@ def build_kpis(
                 "value": total,
                 "formatted": fmt_minutes(total),
                 "unit": f"{len(recorded)} recorded day{'s' if len(recorded) != 1 else ''}",
-                "comparison": safe_comparison(total, sum(previous) if previous else None),
+                "comparison": compare(total, sum(previous) if previous else None, ["activitywatch"]),
                 "sparkline": _bucket_sparkline(recorded, 20),
                 "tooltip": "ActivityWatch active minutes on this computer. Comparisons use minutes.",
             })
@@ -171,7 +174,7 @@ def build_kpis(
             "value": t_tot,
             "formatted": f"{t_tot:,}" if has_known_tasks else "Unavailable",
             "unit": "task-days",
-            "comparison": safe_comparison(t_tot, p_tot) if has_known_tasks else safe_comparison(0, None),
+            "comparison": compare(t_tot, p_tot, ["super_productivity"], metrics=("super_productivity_tasks",)) if has_known_tasks else safe_comparison(0, None),
             "sparkline": _bucket_sparkline(t_seq, 20),
             "tooltip": "Distinct leaf tasks with positive logged time per day (counted at most once per task per day; not Tasks Completed).",
         })
@@ -187,7 +190,7 @@ def build_kpis(
             "value": a_tot,
             "formatted": f"{a_tot:,}",
             "unit": f"{round(a_tot / n_days, 1)} / day",
-            "comparison": safe_comparison(a_tot, pa_tot),
+            "comparison": compare(a_tot, pa_tot, ["anki"]),
             "sparkline": _bucket_sparkline(a_seq, 20),
             "tooltip": "Total card review events recorded in Anki (respecting configured rollover hour).",
         })
@@ -203,7 +206,7 @@ def build_kpis(
             "value": c_tot,
             "formatted": f"{c_tot:,}",
             "unit": f"{round(c_tot / n_days, 2)} / day",
-            "comparison": safe_comparison(c_tot, pc_tot),
+            "comparison": compare(c_tot, pc_tot, ["chess"]),
             "sparkline": _bucket_sparkline(c_seq, 20),
             "tooltip": "Finished games recorded from your active Chess.com or Lichess account.",
         })
@@ -221,7 +224,7 @@ def build_kpis(
             "value": j_entries,
             "formatted": f"{j_entries:,}",
             "unit": f"{round(j_words / j_entries):,}w avg" if j_entries > 0 else "0 entries",
-            "comparison": safe_comparison(j_entries, pj_entries),
+            "comparison": compare(j_entries, pj_entries, ["journal"]),
             "sparkline": _bucket_sparkline([1 if v > 0 else 0 for v in j_seq], 20),
             "tooltip": "Daily notes in your Obsidian Journal Insights folder with positive word count.",
         })
@@ -231,7 +234,7 @@ def build_kpis(
             "value": j_words,
             "formatted": f"{j_words:,}",
             "unit": f"{round(j_words / n_days, 1)} / day",
-            "comparison": safe_comparison(j_words, pj_words),
+            "comparison": compare(j_words, pj_words, ["journal"]),
             "sparkline": _bucket_sparkline(j_seq, 20),
             "tooltip": "Total cleaned prose words counted across daily Obsidian journal notes.",
         })
@@ -252,7 +255,7 @@ def build_kpis(
             "value": avg_curr,
             "formatted": f"{avg_curr:,.2f}",
             "unit": f"{cap.plural_unit} / day",
-            "comparison": safe_comparison(avg_curr, avg_prev),
+            "comparison": compare(avg_curr, avg_prev),
             "sparkline": _bucket_sparkline(seq, 20),
             "tooltip": f"Mean daily {cap.plural_unit} across all {n_days:,} calendar days in the selected window.",
         })
@@ -269,7 +272,7 @@ def build_kpis(
             "value": avg_breadth,
             "formatted": f"{avg_breadth:.2f}",
             "unit": f"of {len(selected_sources)} sources / day",
-            "comparison": safe_comparison(avg_breadth, prev_breadth),
+            "comparison": compare(avg_breadth, prev_breadth),
             "sparkline": _bucket_sparkline(breadth_seq, 20),
             "tooltip": "Mean number of distinct selected activity sources active per calendar day (avoids adding incompatible units).",
         })
@@ -284,7 +287,7 @@ def build_kpis(
             "value": p_xp,
             "formatted": f"{p_xp:,}",
             "unit": f"Lv. {xp_analytics['overall']['level']} ({xp_analytics['overall']['total_xp']:,} all-time)",
-            "comparison": safe_comparison(p_xp, prev_xp),
+            "comparison": compare(p_xp, prev_xp, [src for src in selected_sources if src in daily_matrix["configured_sources"]]),
             "sparkline": xp_analytics["sparkline"],
             "tooltip": "Experience points earned during the selected range using Lifeprint's existing 5-branch + synergy XP formula.",
         })

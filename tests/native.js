@@ -25,7 +25,7 @@ const mod = src => FU.requireModule('./' + src,dir);
 const read = name => JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/'+name)[1]));
 function assert(ok,msg) { if (!ok) throw new Error(msg); }
 function group(name,fn) { fn(); print('OK  ' + name); }
-const cal=mod('calendar'), themes=mod('themes'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary');
+const cal=mod('calendar'), themes=mod('themes'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary'), sched=mod('schedule'), tasks=mod('tasks'), habits=mod('habits');
 const meta=read('metadata.json'), schema=read('settings-schema.json');
 
 group('Cinnamon imports and native APIs',() => {
@@ -125,6 +125,10 @@ group('Month and week grid dates, scaling, and hit testing',() => {
     assert(mo.rows===2 && mo.height<=101 && mo.cellWidth>=32 && mo.cellHeight>=36,'month fits 101px row budget with near-square tiles');
     assert(wk.rows===1 && wk.height<=101 && wk.cellHeight>=56,'week fits 101px row budget with zero scroll');
     assert(wk.cellRadius>mo.cellRadius && cal.rangeGeometry(week,635,9,3,1,105,true,0).cellRadius===0,'proportional cell corner radii respect zero');
+    for (const mode of ['year','month','week']) {
+        const compact = cal.rangeGeometry(cal.rangeFor(mode,'2025-01-03'),240,9,3,1.5,18,true,2);
+        assert(compact.height <= 18 && compact.cellHeight > 0,'tight layouts keep every cell within the hard height budget');
+    }
 });
 group('Pinned year overview, statistic choices, and recording coverage',() => {
     const desk = Object.create(ui.Lifeprint.prototype);
@@ -298,7 +302,7 @@ group('Linked day outlines, pin actions, and popover placement',() => {
 group('Calendar mode changes through the desklet render path',() => {
     const desk = Object.create(ui.Lifeprint.prototype);
     const options = Object.fromEntries(Object.entries(schema).map(([key,entry]) => [key,entry.default]));
-    Object.assign(options,{'grid-columns':2,'custom-width':1328,'custom-height':620,'click-behavior':'select'});
+    Object.assign(options,{'grid-columns':2,'grid-rows':2,'custom-width':1328,'custom-height':620,'click-behavior':'select'});
     const actor = () => ({
         show(){ this.visible=true; },hide(){ this.visible=false; },
         set_style(){},set_style_class_name(){},remove_style_class_name(){},add_style_class_name(){},
@@ -317,6 +321,8 @@ group('Calendar mode changes through the desklet render path',() => {
         chart:Object.assign(Object.create(heat.Heatmap.prototype),{actor:actor(),hoverMark:actor(),pinMark:actor(),canvas:{queue_repaint(){}}})
     }]));
     desk._layoutHeader = () => {};
+    desk.timers = new Map();
+    desk._timer = () => {};
     desk.p = key => options[key];
     desk._setSetting = (key,value) => { options[key]=value; };
     desk._today = () => '2025-01-03';
@@ -329,6 +335,9 @@ group('Calendar mode changes through the desklet render path',() => {
     }};
     desk._render();
     const watch = desk.rows.activitywatch;
+    const chartHeight = watch.chart.grid.height;
+    assert(desk._gridItems().length === 8 && 4 * (28 + chartHeight) + 3 * 12 < desk.root.height,
+        'all four heatmap rows fit even with a two-row preference');
     const width = desk.root.width, plot = watch.chart.grid.width;
     const summaryW = desk.summaryCard.width, summaryH = desk.summaryCard.height;
     assert(desk.periodButton.text==='2025' && !desk.nextButton.reactive && desk.summaryCard.view.mode==='year','year overview on launch');
@@ -357,6 +366,12 @@ group('Calendar mode changes through the desklet render path',() => {
     desk.calendarDay = '2023-01-01';
     desk._setCalendarMode('week');
     assert(desk.calendarRange.start==='2022-12-26' && !desk.previousButton.reactive,'first supported week displays all seven dates');
+
+    Main.layoutManager.primaryMonitor = {width:800,height:576};
+    Object.assign(options,{'grid-columns':1,'custom-width':776,'custom-height':484});
+    desk._setCalendarMode('year');
+    assert(desk.gridArrangement.endsWith(':2') && watch.chart.grid.height >= 40,
+        'short desktop uses another column to keep all charts readable');
 });
 group('English month labels, Cairo rendering, and scaling',() => {
     const pic=new Cairo.ImageSurface(Cairo.Format.ARGB32,680,800);
@@ -565,11 +580,11 @@ group('Save chess settings from Cinnamon before syncing',() => {
     if (failure) throw failure;
 });
 group('Header, multi-column grid layout, year floor 2023, and spinning sync',() => {
-    assert(JSON.stringify(ui.resolveGrid(5,1,0)) === JSON.stringify({cols:1,totalRows:5,visibleRows:0}),'1 col default');
-    assert(JSON.stringify(ui.resolveGrid(5,2,0)) === JSON.stringify({cols:2,totalRows:3,visibleRows:0}),'2 cols');
-    assert(JSON.stringify(ui.resolveGrid(5,0,2)) === JSON.stringify({cols:3,totalRows:2,visibleRows:2}),'auto cols for 2 rows');
-    assert(JSON.stringify(ui.resolveGrid(5,2,2)) === JSON.stringify({cols:2,totalRows:3,visibleRows:2}),'2x2 viewport');
-    assert(JSON.stringify(ui.resolveGrid(1,3,2)) === JSON.stringify({cols:1,totalRows:1,visibleRows:1}),'single source');
+    assert(JSON.stringify(ui.resolveGrid(5,1,0)) === JSON.stringify({cols:1,totalRows:5}),'1 col default');
+    assert(JSON.stringify(ui.resolveGrid(5,2,0)) === JSON.stringify({cols:2,totalRows:3}),'2 cols');
+    assert(JSON.stringify(ui.resolveGrid(5,0,2)) === JSON.stringify({cols:3,totalRows:2}),'auto cols for 2 rows');
+    assert(JSON.stringify(ui.resolveGrid(5,2,2)) === JSON.stringify({cols:2,totalRows:3}),'fixed columns show all rows');
+    assert(JSON.stringify(ui.resolveGrid(1,3,2)) === JSON.stringify({cols:1,totalRows:1}),'single source');
     for (const monitor of [480,800,1366,1920]) for (const uiScale of [1,1.5,2]) {
         for (const zoom of [60,100,155]) for (const cols of [1,2,3]) {
             const d=ui.cardGeometry(monitor,uiScale,zoom,9,3,cols,12);
@@ -961,7 +976,7 @@ group('Persistent fit-to-screen, hover class isolation, and settings throttling'
     let activeMon = {index:0, x:0, y:0, width:1366, height:768};
     Main.layoutManager = {findMonitorForActor:() => activeMon, primaryMonitor:activeMon, updateChrome:() => {}};
 
-    // Hovering frame skips grip CSS work while desktop resize is disabled, and updates only cornerGrip when enabled
+    // Frame hover leaves resize grip styles unchanged.
     desk.frameHovered = false;
     desk._updateFrameClasses();
     const baseFrameCalls = desk.frame.classCalls;
@@ -978,7 +993,7 @@ group('Persistent fit-to-screen, hover class isolation, and settings throttling'
     desk.frameHovered = false;
     desk._updateFrameClasses();
     assert(desk.frame.classCalls === baseFrameCalls, 'hover enter/leave must not restyle frame');
-    assert(desk.cornerGrip.classCalls >= lockedCornerCalls + 2, 'hover updates cornerGrip directly when resize enabled');
+    assert(desk.cornerGrip.classCalls === lockedCornerCalls, 'hover keeps the same corner grip style when resize is enabled');
 
     // Silent auto-fit on boot/enable and adaptation across monitor changes
     desk.fitToScreen(true);
@@ -1047,7 +1062,771 @@ group('Persistent fit-to-screen, hover class isolation, and settings throttling'
     desk._changed('show-calendar-axes');
     assert(scheduled.some(([key]) => key === 'render'), 'toggling show-calendar-axes queues visual render');
 });
-print('17 CJS groups passed');
+group('Calendar tab (Month, Week), B&W + calendar colors, live Week clock, and Demo isolation',() => {
+    // 1. Period navigation (month, week, including future periods; Agenda removed cleanly)
+    assert(Object.keys(sched.SCHEDULE_MODES).join(',') === 'month,week', 'SCHEDULE_MODES only exposes Month and Week');
+    const mr = sched.periodRange('month', '2026-12-02');
+    assert(mr.start === '2026-12-01' && mr.end === '2026-12-31' && mr.title === 'December 2026' && mr.gridDates.length === 35,
+        'month range aligns Monday..Sunday grid');
+    assert(sched.movePeriod('month', '2026-12-02', 1) === '2027-01-02', 'month step forward crosses year into future');
+    const wr = sched.periodRange('week', '2026-12-02');
+    assert(wr.start === '2026-11-30' && wr.end === '2026-12-06' && wr.dates.length === 7, 'week range starts Monday');
+    assert(sched.periodRange('agenda', '2026-12-02').mode === 'month', 'legacy agenda mode falls back cleanly to month');
+
+    // 2. Multi-day timed splitting, overlap columns, and calendar filter hiding (UID vs unique name)
+    const calMap = {
+        'uid:study': {id: 'uid:study', name: 'Study', color: '#52798C', backend: 'caldav'},
+        'uid:work': {id: 'uid:work', name: 'Working', color: '#FD7941', backend: 'caldav'}
+    };
+    const sampleEvents = [
+        {id: 'e1', cal: 'uid:study', title: 'Tiếng Việt Học bài', startDate: '2026-12-02', endDate: '2026-12-02', startTime: '09:00', endTime: '10:30', allDay: false, loc: '', url: ''},
+        {id: 'e2', cal: 'uid:work', title: 'Overlapping sync', startDate: '2026-12-02', endDate: '2026-12-02', startTime: '09:30', endTime: '11:00', allDay: false, loc: 'Meet', url: 'https://meet.google.com/abc'},
+        {id: 'e3', cal: 'uid:work', title: 'Overnight sprint', startDate: '2026-12-03', endDate: '2026-12-04', startTime: '22:00', endTime: '02:00', allDay: false, loc: '', url: ''}
+    ];
+    const hiddenStudy = sched.parseHiddenCalendars('study');
+    const filteredMap = sched.groupEventsByDay(sampleEvents, '2026-11-30', '2026-12-06', calMap, hiddenStudy);
+    assert(filteredMap['2026-12-02'].length === 1 && filteredMap['2026-12-02'][0].id === 'e2', 'calendar hiding filters by case-insensitive name');
+    const fullMap = sched.groupEventsByDay(sampleEvents, '2026-11-30', '2026-12-06', calMap, new Set());
+    assert(fullMap['2026-12-03'][0].endTime === '24:00' && fullMap['2026-12-04'][0].startTime === '00:00', 'multi-day timed events split cleanly across midnight');
+    assert(fullMap['2026-12-03'][0].origStartDate === '2026-12-03' && fullMap['2026-12-03'][0].origEndDate === '2026-12-04' &&
+        fullMap['2026-12-03'][0].origStartTime === '22:00' && fullMap['2026-12-03'][0].origEndTime === '02:00',
+        'grouped day slices preserve original multi-day event timing for detail popups');
+    assert(sched.formatEventWhen(fullMap['2026-12-03'][0]).includes('22:00') && sched.formatEventWhen(fullMap['2026-12-03'][0]).includes('02:00'),
+        'formatEventWhen renders full multi-day timed range');
+    assert(sched.formatEventWhen({startDate: '2026-12-02', endDate: '2026-12-02', startTime: '14:00', endTime: '16:30', allDay: false}).includes('(2h 30m)'),
+        'formatEventWhen computes timed duration');
+    assert(sched.formatEventWhen({startDate: '2026-12-06', endDate: '2026-12-06', allDay: true}).includes('All day'),
+        'formatEventWhen formats all-day events');
+
+    const richEv = {
+        id: 'rich1', cal: 'uid:study', title: 'Exam prep',
+        url: 'https://meet.google.com/abc-defg-hij',
+        loc: 'https://meet.google.com/abc-defg-hij',
+        desc: 'Submit via https://app.todoist.com/app/task/55 and ignore http://insecure.example/x',
+        links: [{url: 'https://docs.google.com/document/d/notes', label: 'Course Notes', kind: 'link'}]
+    };
+    const extractedLinks = sched.eventLinks(richEv);
+    assert(extractedLinks.length === 3 && extractedLinks.some(l => l.label === 'Course Notes') &&
+        extractedLinks.some(l => l.label === 'Join with Google Meet') &&
+        extractedLinks.some(l => l.label === 'Open in Todoist') &&
+        !extractedLinks.some(l => l.url.startsWith('http://')),
+        'eventLinks deduplicates, labels, and restricts clickable URLs to https');
+
+    const manyCals = Array.from({length: 12}, (_, i) => ({id: 'c' + i, name: 'Cal ' + i, color: '#7BA7E1', backend: 'caldav', count: i}));
+    assert(sched.sortScheduleCalendars(manyCals).length === 12, 'sortScheduleCalendars retains all calendars without 10-item truncation');
+    const laidOut = sched.layoutDayTimedEvents(fullMap['2026-12-02']);
+    assert(laidOut.length === 2 && laidOut[0].cols === 2 && laidOut[1].cols === 2 && laidOut[0].col !== laidOut[1].col,
+        'overlapping week events allocate distinct side-by-side columns');
+    assert(sched.weekHourBounds(fullMap, wr.dates)[1] >= 24, 'weekHourBounds expands up to midnight events');
+    assert(sched.weekHourBounds({}, wr.dates, 22 * 60 + 32, true)[1] === 23, 'weekHourBounds expands late evening to keep current time bar visible');
+    assert(sched.weekHourBounds({}, wr.dates, 75, true)[0] === 1, 'weekHourBounds expands early morning to keep current time bar visible');
+
+    // 3. Cairo rendering of Month and Week canvases in seamless_dark, seamless_light, and bw_minimal
+    for (const [tid, nowMin] of [['seamless_dark', 615], ['seamless_light', 22 * 60 + 32], ['bw_minimal', 1395]]) {
+        const themeCfg = themes.getTheme(tid);
+        const mSurf = new Cairo.ImageSurface(Cairo.Format.ARGB32, 760, 460);
+        const mCr = new Cairo.Context(mSurf);
+        const mRes = sched.paintMonthCanvas(mCr, 760, 460, {
+            mode: 'month', range: mr, selectedDate: '2026-12-02', today: '2026-12-02',
+            dayMap: fullMap, theme: themeCfg, scale: 1, fontSize: 11, showWeekends: true, tooltips: true
+        });
+        mCr.$dispose();
+        assert(mRes.hitCells.length === 35 && mRes.hitEvents.length >= 3, 'Month Cairo canvas records cell & event hit boxes for ' + tid);
+
+        const wSurf = new Cairo.ImageSurface(Cairo.Format.ARGB32, 760, 460);
+        const wCr = new Cairo.Context(wSurf);
+        const wRes = sched.paintWeekCanvas(wCr, 760, 460, {
+            mode: 'week', range: wr, selectedDate: '2026-12-02', today: '2026-12-02',
+            dayMap: fullMap, theme: themeCfg, scale: 1, fontSize: 11, showWeekends: true, nowMinutes: nowMin
+        });
+        wCr.$dispose();
+        assert(wRes.hitCells.length === 7 && wRes.hitEvents.length >= 3, 'Week Cairo canvas draws live clock marker and hit boxes for ' + tid);
+    }
+
+    // 4. Desklet tab integration, duplicate calendar UID toggle, and Demo isolation
+    const options = Object.fromEntries(Object.entries(schema).filter(([, e]) => 'default' in e).map(([k, e]) => [k, e.default]));
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const makeMock = () => ({
+        visible: true, reactive: true, opacity: 255, style: '', styleClass: '', text: '',
+        show(){ this.visible = true; }, hide(){ this.visible = false; },
+        set_style(s){ this.style = s; }, set_style_class_name(c){ this.styleClass = c; },
+        remove_style_class_name(){}, add_style_class_name(){},
+        set_width(w){ this.width = w; }, set_height(h){ this.height = h; }, set_size(w, h){ this.width = w; this.height = h; },
+        set_position(x, y){ this.x = x; this.y = y; },
+        set_text(t){ this.text = t; }, get_text(){ return this.text; }, get_child(){ return this; },
+        get_parent(){ return this.parent; }, set_opacity(v){ this.opacity = v; }, get_preferred_height(){ return [26, 26]; }
+    });
+    for (const field of ['root','frame','title','tip','body','scroll','header','periodButton','previousButton','nextButton','modeBar','scheduleModeBar','tabBar','calendarsButton','calendarsBtnLabel','scheduleTodayButton','scheduleBackdrop','eventBackdrop'])
+        desk[field] = makeMock();
+    desk.calendarsDots = Object.assign(makeMock(), {children: [], destroy_all_children(){ this.children = []; }, add_actor(c){ this.children.push(c); }});
+    desk.schedulePopup = Object.assign(makeMock(), {children: [], destroy_all_children(){ this.children = []; }, add_actor(c){ this.children.push(c); }, set_position(){}, get_preferred_height(){ return [120, 120]; }, grab_key_focus(){}, contains(){ return false; }, ease(){}});
+    const drawerEases = [];
+    desk.eventDrawer = Object.assign(makeMock(), {
+        children: [], translation_x: 0,
+        destroy_all_children(){ this.children = []; }, add_actor(c){ this.children.push(c); },
+        set_position(x, y){ this.x = x; this.y = y; }, get_preferred_height(){ return [400, 400]; },
+        grab_key_focus(){}, contains(){ return false; }, remove_all_transitions(){},
+        ease(params){ drawerEases.push({...params}); if (params.onComplete) params.onComplete(); }
+    });
+    desk.dayLayer = Object.assign(makeMock(), {has_allocation(){ return true; }, get_size(){ return [1200, 600]; }, transform_stage_point(x, y){ return [true, x, y]; }});
+    desk.scroll = Object.assign(makeMock(), {vscroll: {adjustment: {value: 0}}});
+    desk.tabButtons = {heatmaps: makeMock(), schedule: makeMock()};
+    desk.calendarButtons = {year: makeMock(), month: makeMock(), week: makeMock()};
+    desk.scheduleModeButtons = {month: makeMock(), week: makeMock()};
+    desk.gridBox = Object.assign(makeMock(), {remove_all_children(){}});
+    desk.gridLayout = {attach(child){ child.parent = desk.gridBox; }, set_column_spacing(){}, set_row_spacing(){}};
+    desk.summaryCard = {actor: makeMock(), update(){}};
+    desk.rows = Object.fromEntries(ui.resolveOrder(null).map(src => [src, {
+        box: makeMock(), line: makeMock(), identity: makeMock(), dot: makeMock(), total: makeMock(),
+        chart: Object.assign(Object.create(heat.Heatmap.prototype), {actor: makeMock(), hoverMark: makeMock(), pinMark: makeMock(), canvas: {queue_repaint(){}}})
+    }]));
+    desk.scheduleView = {
+        actor: makeMock(), lastOpts: null,
+        update(o){ this.lastOpts = o; },
+        dispose(){ this.disposed = true; }
+    };
+    desk._layoutHeader = () => {};
+    desk.timers = new Map();
+    desk._timer = () => {};
+    desk.p = key => options[key];
+    desk._setSetting = (key, val) => { options[key] = val; };
+    desk._setSettings = entries => { for (const [k, v] of entries) options[k] = v; };
+    desk._closeDetails = () => {};
+    desk._today = () => '2026-12-02';
+    Main.layoutManager = {primaryMonitor: {index: 0, x: 0, y: 0, width: 1366, height: 768}};
+    desk.snap = {
+        today: '2026-12-02', timezone: 'Asia/Ho_Chi_Minh', sources: {},
+        schedule: {
+            enabled: true,
+            sync: {status: 'connected', note: 'EDS'},
+            calendars: [
+                {id: 'uid:dup1', name: 'Todoist', color: '#F83A22', backend: 'caldav', count: 0},
+                {id: 'uid:dup2', name: 'Todoist', color: '#D94436', backend: 'caldav', count: 5},
+                {id: 'uid:study', name: 'Study', color: '#52798C', backend: 'caldav', count: 3}
+            ],
+            events: sampleEvents
+        }
+    };
+    desk._setDesktopTab('schedule');
+    assert(desk._activeTab() === 'schedule' && !desk.gridBox.visible && desk.scheduleView.actor.visible,
+        'switching to Calendar tab hides heatmaps and shows ScheduleView');
+    assert(desk.calendarsButton.visible && desk.calendarsBtnLabel.text === 'Calendars' && desk.calendarsDots.children.length === 2,
+        'Calendar tab shows compact Calendars popover trigger with active color dots');
+    assert(!desk.modeBar.visible && desk.scheduleModeBar.visible && desk.periodButton.text === 'Dec 2026' && desk.periodButton.accessible_name.includes('December 2026'),
+        'Calendar tab exposes Month|Week switcher and current month title');
+    options['schedule-view'] = 'agenda';
+    assert(desk._scheduleViewMode() === 'month', 'legacy agenda preference resolves to month');
+    options['schedule-view'] = 'month';
+    assert(desk.nextButton.reactive === true && desk.scheduleView.lastOpts.schedule.sync.status === 'connected',
+        'Calendar tab allows advancing into future months and shows live schedule');
+    desk._moveCalendar(1);
+    assert(desk.periodButton.text === 'Jan 2027' && desk.scheduleTodayButton.visible, 'next button advances schedule to January 2027 and reveals Today button');
+    desk._setScheduleView('week');
+    assert(desk._scheduleViewMode() === 'week' && desk.scheduleView.lastOpts.mode === 'week', 'switching to Week mode updates ScheduleView');
+    desk._setYear(0);
+    assert(desk.scheduleDay === null && desk.scheduleSelectedDate === '2026-12-02' && !desk.scheduleTodayButton.visible, 'clicking period title in Calendar tab jumps back to Today');
+    desk._toggleHiddenCalendar({id: 'uid:dup2', name: 'Todoist'});
+    assert(options['gcal-hidden-calendars'].includes('uid:dup2') && !options['gcal-hidden-calendars'].includes('uid:dup1'),
+        'toggling duplicate calendar name stores exact UID rather than ambiguous name');
+    assert(desk.calendarsBtnLabel.text === 'Calendars 1/2', 'hiding a calendar updates compact Calendars button fraction label');
+    desk._showAllCalendars();
+    assert(options['gcal-hidden-calendars'] === '' && desk.calendarsBtnLabel.text === 'Calendars', 'Show all restores all calendars cleanly');
+
+    // Open & dismiss Calendars and Event Detail popovers (stubbing St widget builders for headless CJS)
+    const origBuildCalPop = sched.buildCalendarsPopoverContent;
+    const origBuildEvPop = sched.buildEventDetailContent;
+    let lastCalPopOpts = null, lastEvPopOpts = null;
+    sched.buildCalendarsPopoverContent = (container, opts) => { lastCalPopOpts = opts; container.children.push('cals'); };
+    sched.buildEventDetailContent = (container, ev, opts) => { lastEvPopOpts = {ev, opts}; container.children.push('ev'); };
+    try {
+        desk._toggleCalendarsPopover();
+        assert(desk.schedulePopup.visible && desk.schedulePopupMode === 'calendars' && desk.scheduleBackdrop.visible &&
+            lastCalPopOpts?.calendars?.length === 3,
+            'clicking Calendars button opens Calendars checklist popover');
+        assert(desk._onDayKey({get_key_symbol: () => Clutter.KEY_Escape}) === Clutter.EVENT_STOP && !desk.schedulePopup.visible,
+            'pressing Escape closes open schedule popover');
+        desk._openScheduleEvent(richEv, [100, 120, 140, 24], '2026-12-02');
+        assert(desk.eventDrawer.visible && desk.scheduleEventDetail?.id === 'rich1' && lastEvPopOpts?.ev?.id === 'rich1' &&
+            drawerEases.length >= 1 && drawerEases[0].translation_x === 0 && desk.eventDrawer.x > 700,
+            'clicking an event slides open right-side Event Details drawer with full event payload');
+        assert(desk._onDayKey({get_key_symbol: () => Clutter.KEY_Escape}) === Clutter.EVENT_STOP &&
+            !desk.eventDrawer.visible && !desk.eventBackdrop.visible && !desk.scheduleEventDetail,
+            'pressing Escape closes sliding Event Details drawer and backdrop');
+    } finally {
+        sched.buildCalendarsPopoverContent = origBuildCalPop;
+        sched.buildEventDetailContent = origBuildEvPop;
+    }
+
+    // ScheduleView Month day selection & Week event click hit-testing (headless-safe)
+    const svSelections = [];
+    const svEvents = [];
+    const realEvents = [
+        ...sampleEvents,
+        {id: 'e6', cal: 'uid:study', title: 'Sunday Exam Prep', startDate: '2026-12-06', endDate: '2026-12-06', startTime: '10:00', endTime: '11:30', allDay: false, loc: 'Room 402', url: 'https://app.todoist.com/app/task/60', desc: 'Bring notes'}
+    ];
+    const sv = Object.create(sched.ScheduleView.prototype);
+    sv.callbacks = {
+        onSelectDate: d => svSelections.push(d),
+        onSelectEvent: (ev, rect, d) => svEvents.push({ev, rect, d})
+    };
+    sv.canvasWrap = {
+        transform_stage_point: (x, y) => [true, x, y],
+        get_transformed_position: () => [20, 40]
+    };
+    const svSched = {
+        enabled: true, sync: {status: 'connected', note: 'EDS'},
+        calendars: [{id: 'uid:study', name: 'Study', color: '#52798C', backend: 'caldav', count: 2}, {id: 'uid:work', name: 'Working', color: '#FD7941', backend: 'caldav', count: 2}],
+        events: realEvents
+    };
+    const svCalMap = Object.fromEntries(svSched.calendars.map(c => [c.id, c]));
+    const svMonthRange = sched.periodRange('month', '2026-12-02');
+    const svMonthMap = sched.groupEventsByDay(realEvents, svMonthRange.gridStart, svMonthRange.gridEnd, svCalMap, new Set());
+    sv.state = {
+        mode: 'month', range: svMonthRange, selectedDate: '2026-12-02', today: '2026-12-02',
+        dayMap: svMonthMap, theme: themes.getTheme('seamless_dark'), scale: 1, fontSize: 11, tooltips: false, showWeekends: true
+    };
+    const mSurf2 = new Cairo.ImageSurface(Cairo.Format.ARGB32, 600, 460);
+    const mCr2 = new Cairo.Context(mSurf2);
+    sv.hitInfo = sched.paintMonthCanvas(mCr2, 600, 460, sv.state);
+    mCr2.$dispose();
+    const dec6Cell = sv.hitInfo.hitCells.find(c => c.date === '2026-12-06');
+    const dec6EvHit = sv.hitInfo.hitEvents.find(e => e.date === '2026-12-06');
+    assert(sv._handleClick(dec6Cell.x + dec6Cell.w - 4, dec6Cell.y + dec6Cell.h - 4) === true &&
+        svSelections[svSelections.length - 1] === '2026-12-06',
+        'clicking a day cell in Month view selects that clicked date');
+    assert(sv._handleClick(dec6EvHit.x + 4, dec6EvHit.y + 4) === true &&
+        svEvents.length === 1 && svEvents[0].ev.id === 'e6' && svEvents[0].rect[0] === 20 + dec6EvHit.x,
+        'clicking an event chip in Month view selects that date and opens its Event Details');
+
+    const svWeekRange = sched.periodRange('week', '2026-12-02');
+    const svWeekMap = sched.groupEventsByDay(realEvents, svWeekRange.start, svWeekRange.end, svCalMap, new Set());
+    sv.state = {
+        mode: 'week', range: svWeekRange, selectedDate: '2026-12-02', today: '2026-12-02',
+        dayMap: svWeekMap, theme: themes.getTheme('seamless_dark'), scale: 1, fontSize: 11, tooltips: false, showWeekends: true, nowMinutes: 600
+    };
+    const wSurf2 = new Cairo.ImageSurface(Cairo.Format.ARGB32, 760, 460);
+    const wCr2 = new Cairo.Context(wSurf2);
+    sv.hitInfo = sched.paintWeekCanvas(wCr2, 760, 460, sv.state);
+    wCr2.$dispose();
+    const wkEv = sv.hitInfo.hitEvents.find(e => e.ev.id === 'e2');
+    assert(sv._handleClick(wkEv.x + 6, wkEv.y + 6) === true &&
+        svEvents.length === 2 && svEvents[1].ev.id === 'e2',
+        'clicking a timed block in Week view opens its Event Details');
+
+    options.demo = true;
+    desk._render();
+    assert(desk.scheduleView.lastOpts.schedule.sync.status === 'demo' &&
+        !desk.scheduleView.lastOpts.schedule.events.some(e => e.title.includes('Tiếng Việt')),
+        'Demo mode strictly isolates real Google Calendar schedule');
+});
+group('Tasks tab (Today | Open | Done), Projects filter, Quick Add, Demo isolation, and REST privacy', () => {
+    assert(tasks.formatDurationMs(0) === '' && tasks.formatDurationMs(60000) === '1m' && tasks.formatDurationMs(3720000) === '1h 2m',
+        'formatDurationMs formats SP milliseconds into compact labels');
+
+    const sampleProjects = [
+        {id: 'INBOX_PROJECT', title: 'Inbox', color: '#90BBA5', openCount: 1, totalCount: 1},
+        {id: 'p_study', title: 'Chinese', color: '#EC407A', openCount: 2, totalCount: 3}
+    ];
+    const sampleItems = [
+        {id: 't1', title: 'Morning Anki', projectId: 'p_study', parentId: '', dueDay: '2026-12-02', isDone: false, timeSpent: 900000, pending: false},
+        {id: 't2', title: 'Read article', projectId: 'p_study', parentId: '', dueDay: '2026-12-09', isDone: false, timeSpent: 0, pending: false},
+        {id: 't2_sub', title: 'Highlight notes', projectId: 'p_study', parentId: 't2', dueDay: '2026-12-02', isDone: true, timeSpent: 0, pending: false},
+        {id: 't3', title: 'Inbox errand', projectId: 'INBOX_PROJECT', parentId: '', dueDay: '2026-12-01', isDone: false, timeSpent: 0, pending: true},
+        {id: 't4', title: 'Finished warmup', projectId: 'p_study', parentId: '', dueDay: '2026-12-02', isDone: true, timeSpent: 1200000, pending: false}
+    ];
+    const pMap = tasks.projectMap(sampleProjects);
+    assert(pMap.p_study.color === '#EC407A', 'projectMap retains exact project color');
+    const subs = tasks.subtaskCounts(sampleItems);
+    assert(subs.t2.total === 1 && subs.t2.done === 1, 'subtaskCounts tallies done and total child tasks');
+    assert(tasks.filterTasks(sampleItems, 'today', 'ALL', '2026-12-02').map(t => t.id).join(',') === 't1,t3',
+        'Today filter shows open due/overdue root tasks without subtasks');
+    assert(tasks.filterTasks(sampleItems, 'open', 'p_study', '2026-12-02').map(t => t.id).join(',') === 't1,t2',
+        'Open + project filter narrows to active root tasks in selected project');
+    assert(tasks.filterTasks(sampleItems, 'done', 'ALL', '2026-12-02').map(t => t.id).join(',') === 't4',
+        'Done filter isolates completed root tasks');
+
+    // Live connection status omits redundant 127.0.0.1 banner and hides footer bar
+    const tv = Object.create(tasks.TasksView.prototype);
+    tv.footer = {visible: true};
+    tv.statusText = {text: 'old', set_text(t) { this.text = t; }};
+    const updateFooter = (data, isDemo) => {
+        let status = '';
+        if (isDemo) status = 'Demo · interactive preview (not saved)';
+        else if (data.apiConnected) status = data.pendingOps ? `${data.pendingOps} syncing` : '';
+        tv.statusText.set_text(status);
+        tv.footer.visible = Boolean(status);
+    };
+    updateFooter({apiConnected: true, pendingOps: 0}, false);
+    assert(tv.statusText.text === '' && tv.footer.visible === false &&
+        !/Live · Super Productivity/.test(String(tasks.TasksView.prototype.update)),
+        'TasksView removes Live · Super Productivity (127.0.0.1:3876) text cleanly');
+
+    const demoSet = demo.exampleTasks('2026-12-02');
+    assert(demoSet.projects.length >= 2 && demoSet.items.length >= 4 && demoSet.mode === 'demo',
+        'exampleTasks builds self-contained demo projects and tasks');
+
+    // Verify real St/Clutter TasksView instantiation and desklet tab/action routing
+    const ctlCalls = [];
+    const options = Object.fromEntries(Object.entries(schema).filter(([, e]) => 'default' in e).map(([k, e]) => [k, e.default]));
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const makeMock = () => ({
+        visible: true, reactive: true, opacity: 255, style: '', styleClass: '', text: '', accessible_name: '',
+        show(){ this.visible = true; }, hide(){ this.visible = false; },
+        set_style(s){ this.style = s; }, set_style_class_name(c){ this.styleClass = c; },
+        remove_style_class_name(){}, add_style_class_name(){},
+        set_width(w){ this.width = w; }, set_height(h){ this.height = h; }, set_size(w, h){ this.width = w; this.height = h; },
+        set_position(x, y){ this.x = x; this.y = y; },
+        set_text(t){ this.text = t; }, get_text(){ return this.text; }, get_child(){ return this; },
+        get_parent(){ return this.parent; }, set_opacity(v){ this.opacity = v; }, get_preferred_height(){ return [26, 26]; }
+    });
+    for (const field of ['root','frame','title','tip','body','scroll','header','periodButton','previousButton','nextButton','modeBar','scheduleModeBar','tasksModeBar','tabBar','refreshButton'])
+        desk[field] = makeMock();
+    desk.scroll = Object.assign(makeMock(), {vscroll: {adjustment: {value: 0}}});
+    desk.tabButtons = {heatmaps: makeMock(), schedule: makeMock(), tasks: makeMock()};
+    desk.calendarButtons = {year: makeMock(), month: makeMock(), week: makeMock()};
+    desk.scheduleModeButtons = {month: makeMock(), week: makeMock()};
+    desk.tasksModeButtons = {today: makeMock(), open: makeMock(), done: makeMock()};
+    desk.gridBox = Object.assign(makeMock(), {remove_all_children(){}});
+    desk.gridLayout = {attach(child){ child.parent = desk.gridBox; }, set_column_spacing(){}, set_row_spacing(){}};
+    desk.summaryCard = {actor: makeMock(), update(){}};
+    desk.rows = Object.fromEntries(ui.resolveOrder(null).map(src => [src, {
+        box: makeMock(), line: makeMock(), identity: makeMock(), dot: makeMock(), total: makeMock(),
+        chart: Object.assign(Object.create(heat.Heatmap.prototype), {actor: makeMock(), hoverMark: makeMock(), pinMark: makeMock(), canvas: {queue_repaint(){}}})
+    }]));
+    desk.scheduleView = {actor: makeMock(), update(){}, dispose(){}};
+    desk.tasksView = {
+        actor: makeMock(), lastOpts: null, disposed: false,
+        update(o){ this.lastOpts = o; },
+        dispose(){ this.disposed = true; }
+    };
+    desk._layoutHeader = () => {};
+    desk.timers = new Map();
+    desk._timer = () => {};
+    desk.p = key => options[key];
+    desk._setSetting = (key, val) => { options[key] = val; };
+    desk._setSettings = entries => { for (const [k, v] of entries) options[k] = v; };
+    desk._closeDetails = () => {};
+    desk._releaseDayFocus = () => {};
+    desk._notice = () => {};
+    desk._today = () => '2026-12-02';
+    desk._ctl = (args, cb) => { ctlCalls.push(args); if (cb) cb({ok: true}); return Promise.resolve({ok: true}); };
+    desk._checkSnapshot = () => {};
+    Main.layoutManager = {primaryMonitor: {index: 0, x: 0, y: 0, width: 1366, height: 768}};
+    desk.snap = {
+        today: '2026-12-02', timezone: 'Asia/Ho_Chi_Minh', sources: {},
+        schedule: {enabled: false, sync: {status: 'disabled', note: ''}, calendars: [], events: []},
+        tasks: {
+            apiConfigured: false, apiConnected: false, apiError: '', mode: 'backup',
+            pendingOps: 1, currentTaskId: '',
+            projects: sampleProjects,
+            items: sampleItems
+        }
+    };
+
+    desk._setDesktopTab('tasks');
+    assert(desk._activeTab() === 'tasks' && desk.tasksView.actor.visible && !desk.gridBox.visible && !desk.scheduleView.actor.visible,
+        'switching to Tasks tab shows TasksView actor and hides Heatmaps/Schedule');
+    assert(desk.tasksModeBar.visible && !desk.modeBar.visible && !desk.scheduleModeBar.visible,
+        'Tasks tab swaps top segmented mode bar to Today|Open|Done');
+    assert(!desk.previousButton.visible && !desk.nextButton.visible && desk.periodButton.text === '1 today · 1 overdue · 3 open',
+        'Tasks tab hides prev/next year arrows and summarizes today/open counts');
+    assert(desk.tasksView.lastOpts?.mode === 'today' && desk.tasksView.lastOpts?.tasksData?.projects.length === 2,
+        'TasksView receives current mode, date, and SP projects/tasks');
+
+    desk._setTasksViewMode('open');
+    assert(desk._tasksViewMode() === 'open' && desk.tasksView.lastOpts?.mode === 'open',
+        'switching Tasks mode updates TasksView to Open');
+    desk._setYear(0);
+    assert(desk._tasksViewMode() === 'today' && ctlCalls.some(c => c[0] === 'task' && c[1] === 'sync'),
+        'clicking period summary in Tasks tab resets to Today and triggers task sync');
+
+    desk._handleTaskAdd('Practice chess endgames', 'p_study', true);
+    desk._handleTaskToggle(sampleItems[0]);
+    desk._handleTaskMove(sampleItems[0], sampleProjects[0]);
+    desk._handleTaskTrack(sampleItems[0], false);
+    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'add' && c[2] === 'Practice chess endgames' && c.includes('--project') && c.includes('p_study')),
+        'live Quick Add dispatches lifeprintctl task add');
+    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'toggle' && c[2] === 't1' && c[4] === '1'),
+        'live checkbox dispatches lifeprintctl task toggle');
+    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'move' && c[2] === 't1' && c[4] === 'INBOX_PROJECT'),
+        'live project move dispatches lifeprintctl task move');
+    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'track' && c[2] === 't1'),
+        'live timer start dispatches lifeprintctl task track');
+
+    // Demo mode isolates live tasks and never calls _ctl
+    const liveCtlCount = ctlCalls.length;
+    options.demo = true;
+    desk._render();
+    assert(desk._tasksData('2026-12-02').mode === 'demo' && desk.tasksView.lastOpts?.tasksData?.mode === 'demo',
+        'Demo tasks activate in demo mode');
+    const demoFirst = desk._tasksData('2026-12-02').items[0];
+    desk._handleTaskToggle(demoFirst);
+    desk._handleTaskAdd('Local demo errand', 'INBOX_PROJECT', true);
+    assert(ctlCalls.length === liveCtlCount, 'Demo task mutations stay in memory and never invoke _ctl');
+    assert(desk.snap.tasks.items.every(t => t.title !== 'Local demo errand'), 'Demo additions never pollute live snap.tasks');
+
+    desk._setDesktopTab('heatmaps');
+    assert(!desk.tasksView.actor.visible && desk.gridBox.visible && desk.previousButton.visible,
+        'switching back to Heatmaps restores gridBox and arrow buttons');
+    desk.tasksView.dispose();
+    assert(desk.tasksView.disposed === true, 'TasksView disposes cleanly on desklet removal');
+});
+group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () => {
+    assert(habits.formatHabitValue('ClickCounter', 3) === '3' && habits.formatHabitValue('StopWatch', 900000) === '15m',
+        'formatHabitValue formats counters and stopwatch durations');
+
+    const sampleHabit = {
+        id: 'h_read', title: 'Reading', type: 'ClickCounter', streakMinValue: 1,
+        todayValue: 1, currentStreak: 3, totalDays: 3,
+        days: {'2026-12-02': 1, '2026-12-01': 1, '2026-11-30': 1}
+    };
+    for (const [tid, mode] of [['seamless_dark', 'year'], ['bw_minimal', 'month'], ['brutalist', 'week']]) {
+        const surf = new Cairo.ImageSurface(Cairo.Format.ARGB32, 650, 110);
+        const cr = new Cairo.Context(surf);
+        const range = cal.rangeFor(mode, '2026-12-02');
+        const grid = habits.paintHabitHeatmap(cr, 650, 110, {
+            range,
+            today: '2026-12-02',
+            habit: sampleHabit,
+            theme: themes.getTheme(tid),
+            scale: 1
+        });
+        cr.$dispose();
+        assert(grid.mode === mode && grid.width > 0 && grid.height > 0,
+            'paintHabitHeatmap draws Calendar heatmap for ' + tid + ' in ' + mode + ' mode');
+    }
+
+    const demoHabits = demo.exampleHabits('2026-12-02');
+    assert(demoHabits.mode === 'demo' && demoHabits.items.length >= 2 && demoHabits.summary.completedTodayCount === 1,
+        'exampleHabits builds self-contained demo habits');
+
+    // Exercise real HabitsView methods across all 4 modes cleanly without Mutter ScrollView/StButton
+    const hv = Object.create(habits.HabitsView.prototype);
+    const hvActions = [];
+    const madeBtns = [];
+    const makeViewBtn = opts => {
+        const b = new St.BoxLayout();
+        b._opts = opts;
+        b._handlers = {};
+        b.set_child = c => { if (c) b.add_actor(c); };
+        b.connect = (sig, cb) => { b._handlers[sig] = cb; };
+        b.emit = sig => b._handlers[sig]?.();
+        madeBtns.push(b);
+        return b;
+    };
+    Object.assign(hv, {
+        _btn: makeViewBtn,
+        callbacks: {
+            onToggleHabit: (h, d) => hvActions.push(['toggle', h.id, d]),
+            onStepHabit: (h, delta, d) => hvActions.push(['step', h.id, delta, d]),
+            onAddHabit: (t, ty, g) => hvActions.push(['add', t, ty, g]),
+            onSetHabitEnabled: (h, enabled) => hvActions.push(['enable', h.id, enabled])
+        },
+        composerOpen: false,
+        composeType: 'ClickCounter',
+        composeGoalIdx: 0,
+        lastOpts: null,
+        lastKey: '',
+        canvases: [],
+        actor: new St.BoxLayout({vertical: true}),
+        summaryTitle: new St.Label({text: 'Habits'}),
+        summaryCount: new St.Label({text: ''}),
+        newHabitBtn: makeViewBtn({}),
+        composer: new St.BoxLayout(),
+        typeLbl: new St.Label({text: 'Counter'}),
+        goalLbl: new St.Label({text: 'Goal: 1'}),
+        entry: {text: '', get_text(){ return this.text; }, set_text(v){ this.text = v; }},
+        scroll: {set_style(){}},
+        list: new St.BoxLayout({vertical: true})
+    });
+    const themeObj = themes.getTheme('seamless_dark');
+    const yearRange = cal.rangeFor('year', '2026-12-02');
+    const sampleData = {
+        summary: {enabledCount: 2, completedTodayCount: 1},
+        items: [
+            sampleHabit,
+            {
+                id: 'h_stand', title: 'Standing Desk', type: 'StopWatch', source: 'local',
+                streakMinValue: 1800000, todayValue: 900000, currentStreak: 0, longestStreak: 2, totalDays: 4,
+                days: {'2026-12-02': 900000, '2026-11-30': 1800000}
+            }
+        ]
+    };
+    for (const hMode of ['checklist', 'week', 'streaks', 'heatmap']) {
+        hv.update({mode: hMode, range: yearRange, today: '2026-12-02', habitsData: sampleData, theme: themeObj, width: 640, height: 420, uiScale: 1});
+        assert(hv.list.get_children().length >= 2, 'HabitsView renders children cleanly in ' + hMode + ' mode');
+    }
+    const plusStandBtn = madeBtns.find(b => b._opts?.accessible_name?.startsWith('Increase Standing Desk'));
+    assert(plusStandBtn, 'rendered Standing Desk +15m stepper button');
+    plusStandBtn.emit('clicked');
+    assert(hvActions.some(a => a[0] === 'step' && a[1] === 'h_stand' && a[2] === 900000),
+        'clicking stepper fires onStepHabit with +15m delta');
+    hv.entry.set_text('Stretch 10m');
+    hv._submitHabit();
+    assert(hvActions.some(a => a[0] === 'add' && a[1] === 'Stretch 10m'), 'HabitsView composer submits new habit');
+    hv._clearCanvases();
+
+    // Desklet Habits tab routing + interactive check-in/step/add/delete + Demo isolation
+    const ctlCalls = [];
+    const options = Object.fromEntries(Object.entries(schema).filter(([, e]) => 'default' in e).map(([k, e]) => [k, e.default]));
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const makeMock = () => ({
+        visible: true, reactive: true, opacity: 255, style: '', styleClass: '', text: '', accessible_name: '',
+        show(){ this.visible = true; }, hide(){ this.visible = false; },
+        set_style(s){ this.style = s; }, set_style_class_name(c){ this.styleClass = c; },
+        remove_style_class_name(){}, add_style_class_name(){},
+        set_width(){}, set_height(){}, set_size(){}, set_position(){},
+        set_text(t){ this.text = t; }, get_text(){ return this.text; }, get_child(){ return this; },
+        get_parent(){ return this.parent; }, set_opacity(v){ this.opacity = v; }, get_preferred_height(){ return [26, 26]; }
+    });
+    for (const field of ['root','frame','title','tip','body','scroll','header','periodButton','previousButton','nextButton','modeBar','scheduleModeBar','tasksModeBar','habitsModeBar','tabBar','refreshButton'])
+        desk[field] = makeMock();
+    desk.scroll = Object.assign(makeMock(), {vscroll: {adjustment: {value: 0}}});
+    desk.tabButtons = {heatmaps: makeMock(), schedule: makeMock(), tasks: makeMock(), habits: makeMock()};
+    desk.calendarButtons = {year: makeMock(), month: makeMock(), week: makeMock()};
+    desk.scheduleModeButtons = {month: makeMock(), week: makeMock()};
+    desk.tasksModeButtons = {today: makeMock(), open: makeMock(), done: makeMock()};
+    desk.habitsModeButtons = {checklist: makeMock(), week: makeMock(), streaks: makeMock(), heatmap: makeMock()};
+    desk.gridBox = Object.assign(makeMock(), {remove_all_children(){}});
+    desk.gridLayout = {attach(child){ child.parent = desk.gridBox; }, set_column_spacing(){}, set_row_spacing(){}};
+    desk.summaryCard = {actor: makeMock(), update(){}};
+    desk.rows = Object.fromEntries(ui.resolveOrder(null).map(src => [src, {
+        box: makeMock(), line: makeMock(), identity: makeMock(), dot: makeMock(), total: makeMock(),
+        chart: Object.assign(Object.create(heat.Heatmap.prototype), {actor: makeMock(), hoverMark: makeMock(), pinMark: makeMock(), canvas: {queue_repaint(){}}})
+    }]));
+    desk.scheduleView = {actor: makeMock(), update(){}, dispose(){}};
+    desk.tasksView = {actor: makeMock(), update(){}, dispose(){}};
+    desk.habitsView = {actor: makeMock(), lastOpts: null, update(o){ this.lastOpts = o; }, dispose(){}};
+    desk._layoutHeader = () => {};
+    desk.timers = new Map();
+    desk._timer = () => {};
+    desk.p = key => options[key];
+    desk._setSetting = (key, val) => { options[key] = val; };
+    desk._setSettings = entries => { for (const [k, v] of entries) options[k] = v; };
+    desk._closeDetails = () => {};
+    desk._releaseDayFocus = () => {};
+    desk._notice = () => {};
+    desk._today = () => '2026-12-02';
+    desk._ctl = (args, cb) => { ctlCalls.push(args); if (cb) cb({ok: true}); return Promise.resolve({ok: true}); };
+    desk._checkSnapshot = () => {};
+    Main.layoutManager = {primaryMonitor: {index: 0, x: 0, y: 0, width: 1366, height: 768}};
+    desk.snap = {
+        today: '2026-12-02', timezone: 'Asia/Ho_Chi_Minh', sources: {},
+        habits: sampleData
+    };
+
+    desk._setDesktopTab('habits');
+    assert(desk._activeTab() === 'habits' && desk.habitsModeBar.visible && !desk.previousButton.visible && desk.periodButton.text === '1/2 today',
+        'Habits tab defaults to Checklist mode with summary count and hidden year arrows');
+    desk._setHabitsViewMode('heatmap');
+    assert(desk._habitsViewMode() === 'heatmap' && desk.previousButton.visible && desk.habitsView.lastOpts?.mode === 'heatmap',
+        'Switching Habits mode to Heatmap reveals period arrows and passes mode to HabitsView');
+    desk._handleHabitToggle(sampleHabit, '2026-12-02');
+    desk._handleHabitStep(sampleData.items[1], 900000, '2026-12-02');
+    desk._handleHabitAdd('Meditation', 'ClickCounter', 1);
+    desk._handleHabitEnabled(sampleData.items[1], false);
+    assert(ctlCalls.some(c => c[0] === 'habit' && c[1] === 'toggle' && c[2] === 'h_read'), 'toggle invokes lifeprintctl habit toggle');
+    assert(ctlCalls.some(c => c[0] === 'habit' && c[1] === 'step' && c[2] === 'h_stand' && c[4] === '900000'), 'step invokes lifeprintctl habit step');
+    assert(ctlCalls.some(c => c[0] === 'habit' && c[1] === 'add' && c[2] === 'Meditation'), 'add invokes lifeprintctl habit add');
+    assert(ctlCalls.some(c => c[0] === 'habit' && c[1] === 'enable' && c[2] === 'h_stand'), 'archiving only disables the local habit');
+
+    const beforeDemoCount = ctlCalls.length;
+    options.demo = true;
+    desk._setHabitsViewMode('week');
+    const demoItem = desk._habitsData('2026-12-02').items[1];
+    assert(!demoItem.days['2026-12-02'], 'second demo habit starts unchecked today');
+    desk._handleHabitToggle(demoItem, '2026-12-02');
+    desk._handleHabitAdd('Local Demo Habit', 'ClickCounter', 1);
+    assert(ctlCalls.length === beforeDemoCount, 'Demo habit interactions stay strictly isolated in memory');
+    assert(desk._habitsData('2026-12-02').items.some(h => h.title === 'Local Demo Habit') && demoItem.todayValue >= 1,
+        'Demo habit check-in and creation update live demo state');
+});
+group('Resize safety guards, pointer-release recovery, and CSS null reset',() => {
+    const options = {'allow-desktop-resize': true, 'fit-screen': false, 'custom-width': 0, 'custom-height': 0,
+        'theme': 'seamless_dark', 'auto-hide-header': false};
+    const fakeGrip = {connect: () => 1, disconnect: () => {}, visible: true, reactive: true, set_style_class_name() {}};
+    const desk = Object.create(ui.Lifeprint.prototype);
+    Object.assign(desk, {
+        dead: false, added: true, ready: true, timers: new Map(), edits: new Set(),
+        actor: {pos: [0, 0], get_position() { return this.pos; }, set_position(x, y) { this.pos = [x, y]; },
+            set_style() {}, change_style_pseudo_class() {}},
+        root: {get_size: () => [700, 500]}, header: {vertical: false, set_opacity() {}},
+        frame: {set_style_class_name() {}, set_style() {}},
+        rightGrip: fakeGrip, bottomGrip: fakeGrip, cornerGrip: fakeGrip,
+        _draggable: {inhibit: false},
+        p: k => options[k],
+        _setSetting: (k, v) => { options[k] = v; },
+        _setSettings: entries => { for (const [k, v] of entries) options[k] = v; },
+        _render: () => { desk.renders = (desk.renders || 0) + 1; },
+        _notice: () => {}
+    });
+
+    // 1. Missing BUTTON_RELEASE while moving mouse (BUTTON1_MASK === 0) must auto-exit resize
+    desk._startResize(fakeGrip, 'xy', null, {get_button: () => 1, get_click_count: () => 1, get_coords: () => [700, 500], get_device: () => null});
+    assert(desk.resizing && desk._draggable.inhibit, 'resize started cleanly');
+    desk._onResizeEvent({type: () => Clutter.EventType.MOTION, get_coords: () => [840, 580], get_state: () => 256});
+    assert(desk.resizing && desk.liveResize.width === 840, 'motion with button 1 held keeps resizing');
+    const releasedRet = desk._onResizeEvent({type: () => Clutter.EventType.MOTION, get_coords: () => [900, 610], get_state: () => 0});
+    assert(releasedRet === Clutter.EVENT_PROPAGATE && !desk.resizing && !desk._draggable.inhibit &&
+        options['custom-width'] === 840 && options['custom-height'] === 580,
+        'motion with BUTTON1_MASK=0 terminates stale resize grab and unlocks DND');
+
+    // 2. Non-button-1 press during resize cancels resize
+    desk._startResize(fakeGrip, 'xy', null, {get_button: () => 1, get_click_count: () => 1, get_coords: () => [840, 580], get_device: () => null});
+    assert(desk.resizing, 're-entered resize');
+    desk._onResizeEvent({type: () => Clutter.EventType.BUTTON_PRESS, get_button: () => 3});
+    assert(!desk.resizing && !desk._draggable.inhibit, 'secondary click cancels active resize');
+
+    // 3. Failed Main.pushModal must abort _startResize without sticking DND inhibit
+    const origPushModal = Main.pushModal;
+    Main.pushModal = () => false;
+    try {
+        const ret = desk._startResize(fakeGrip, 'xy', null, {get_button: () => 1, get_click_count: () => 1, get_coords: () => [840, 580], get_device: () => null});
+        assert(ret === Clutter.EVENT_PROPAGATE && !desk.resizing && !desk._draggable.inhibit,
+            'failed Main.pushModal does not leave stuck resize state');
+    } finally {
+        Main.pushModal = origPushModal;
+    }
+
+    // 4. Disabling allow-desktop-resize, updating frame classes, or removing desklet clears _customCursor
+    desk._setCursor('RESIZE_BOTTOM_RIGHT');
+    assert(desk._customCursor === 'RESIZE_BOTTOM_RIGHT', 'tracks active resize hover cursor');
+    options['allow-desktop-resize'] = false;
+    desk._changed('allow-desktop-resize');
+    assert(desk._customCursor === null, 'disabling allow-desktop-resize clears pending hover cursor');
+    desk._setCursor('RESIZE_BOTTOM');
+    desk._updateFrameClasses();
+    assert(desk._customCursor === null, '_updateFrameClasses clears stale cursor when resize is disabled');
+    desk._setCursor('RESIZE_RIGHT');
+    desk.on_desklet_removed = ui.Lifeprint.prototype.on_desklet_removed;
+    desk.monitors = []; desk.childrenProc = new Set(); desk.cancellable = {cancel() {}}; desk.rows = {};
+    desk.tip = {destroy() {}}; desk.settings = {finalize() {}};
+    desk.on_desklet_removed();
+    assert(desk._customCursor === null, 'desklet removal clears any active cursor');
+
+    // 5. setStyle normalizes empty string to null so libcroco never logs cr_parser_new_from_buf criticals
+    const tipMock = {calls: [], set_style(s) { this.last = s; this.calls.push(s); }};
+    ui.setStyle(tipMock, 'font-family:sans;');
+    assert(tipMock.last === 'font-family:sans;', 'applies non-empty CSS style');
+    ui.setStyle(tipMock, '');
+    assert(tipMock.last === null && tipMock._lpStyle === null, 'setStyle normalizes empty CSS string to null');
+    ui.setStyle(tipMock, null);
+    assert(tipMock.calls.length === 2, 'subsequent null reset hits _lpStyle cache without redundant set_style');
+    assert(errors.length === 0, 'no Cinnamon/St errors during resize safety checks');
+});
+group('Desktop position lock, drag inhibit, and frame button-press guard',() => {
+    assert(schema['lock-position'].default === true, 'lock-position defaults to true');
+    const options = {
+        'lock-position': true,
+        'allow-desktop-resize': true,
+        'fit-screen': true,
+        'custom-width': 0,
+        'custom-height': 0,
+        'theme': 'seamless_dark',
+        'auto-hide-header': false
+    };
+    const fakeGrip = {connect: () => 1, disconnect: () => {}, visible: true, reactive: true, set_style_class_name() {}};
+    const scheduled = [];
+    const desk = Object.create(ui.Lifeprint.prototype);
+    Object.assign(desk, {
+        dead: false, added: true, ready: true, timers: new Map(), edits: new Set(),
+        actor: {pos: [0, 0], get_position() { return this.pos; }, set_position(x, y) { this.pos = [x, y]; },
+            set_style() {}, change_style_pseudo_class() {}},
+        root: {get_size: () => [700, 500]}, header: {vertical: false, set_opacity() {}},
+        frame: {set_style_class_name() {}, set_style() {}},
+        rightGrip: fakeGrip, bottomGrip: fakeGrip, cornerGrip: fakeGrip,
+        _draggable: {inhibit: false},
+        lockMenuItem: {state: false, setToggleState(v) { this.state = v; }},
+        p: k => options[k],
+        _setSetting: (k, v) => { options[k] = v; },
+        _setSettings: entries => { for (const [k, v] of entries) options[k] = v; },
+        _timer: (key, ms, cb) => scheduled.push([key, ms, cb]),
+        _render: () => { desk.renders = (desk.renders || 0) + 1; },
+        _notice: () => {}
+    });
+
+    desk._syncDragLock();
+    assert(desk._draggable.inhibit === true && desk.lockMenuItem.state === true,
+        'lock-position inhibits desklet dragging and syncs menu toggle');
+    assert(desk._onFrameButtonPress({get_button: () => 1}) === Clutter.EVENT_STOP,
+        'left click on frame is stopped when position is locked');
+    assert(desk._onFrameButtonPress({get_button: () => 3}) === Clutter.EVENT_PROPAGATE,
+        'right click on frame still propagates for context menu when locked');
+
+    // Resizing commit/cancel must preserve lock-position inhibit
+    desk._startResize(fakeGrip, 'xy', null, {get_button: () => 1, get_click_count: () => 1, get_coords: () => [700, 500], get_device: () => null});
+    desk._endResize(false);
+    assert(desk._draggable.inhibit === true, '_endResize preserves lock-position inhibit');
+
+    // Toggling lock-position skips re-render and unlocks dragging cleanly
+    scheduled.length = 0;
+    options['lock-position'] = false;
+    desk._changed('lock-position');
+    assert(!scheduled.some(([key]) => key === 'render'), 'toggling lock-position skips re-render');
+    assert(desk._draggable.inhibit === false && desk.lockMenuItem.state === false,
+        'disabling lock-position allows dragging when Cinnamon lock-desklets is false');
+    assert(desk._onFrameButtonPress({get_button: () => 1}) === Clutter.EVENT_PROPAGATE,
+        'left click on frame propagates for dragging when unlocked');
+
+    // Cinnamon global lock-desklets still locks dragging even if lock-position is false
+    global.settings.set_boolean('lock-desklets', true);
+    try {
+        desk._syncDragLock();
+        assert(desk._draggable.inhibit === true && desk._onFrameButtonPress({get_button: () => 1}) === Clutter.EVENT_STOP,
+            'Cinnamon global lock-desklets continues to enforce drag lock');
+    } finally {
+        global.settings.set_boolean('lock-desklets', false);
+    }
+
+    // Reloading desklet must prefer saved GSettings enabled-desklets position over stale Cinnamon RAM position
+    const prevDesklets = global.settings.get_strv('enabled-desklets');
+    desk._uuid = 'lifeprint@phu';
+    desk.instance_id = 3;
+    desk.actor.pos = [0, 125];
+    global.settings.set_strv('enabled-desklets', ['lifeprint@phu:3:0:25']);
+    try {
+        desk._syncSavedPosition();
+        assert(desk.actor.pos[0] === 0 && desk.actor.pos[1] === 25,
+            '_syncSavedPosition restores saved enabled-desklets coordinates over stale reload coordinates');
+    } finally {
+        global.settings.set_strv('enabled-desklets', prevDesklets);
+    }
+    assert(errors.length === 0, 'no Cinnamon/St errors during position lock checks');
+});
+group('Statistics launcher passes active desklet tab', () => {
+    const launched = [];
+    const origSpawn = GLib.spawn_async;
+    const origWatch = GLib.child_watch_add;
+    const desk = Object.create(ui.Lifeprint.prototype);
+    const tabs = ['heatmaps', 'schedule', 'tasks', 'habits'];
+    let curTab = 'heatmaps';
+    Object.assign(desk, {
+        cli: '/tmp/fake-lifeprintctl',
+        today: '2026-12-03',
+        year: 2026,
+        _activeTab: () => curTab,
+        p: k => (k === 'demo' ? true : (k === 'display-year' ? 2026 : false)),
+        _notice: msg => errors.push(msg)
+    });
+    GLib.spawn_async = (_wd, argv) => { launched.push(argv); return [true, 99999]; };
+    GLib.child_watch_add = () => 1;
+    try {
+        for (const tab of tabs) {
+            curTab = tab;
+            desk._openStats();
+        }
+    } finally {
+        GLib.spawn_async = origSpawn;
+        GLib.child_watch_add = origWatch;
+    }
+    assert(launched.length === 4, 'launched stats-ui once per tab');
+    for (let i = 0; i < tabs.length; i++) {
+        const argv = launched[i];
+        const idx = argv.indexOf('--tab');
+        assert(idx >= 0 && argv[idx + 1] === tabs[i], 'argv passes active tab ' + tabs[i]);
+        assert(argv.includes('--demo'), 'argv forwards demo flag');
+    }
+});
 if (GLib.getenv('LIFEPRINT_BENCHMARK') === '1') {
     const surface=new Cairo.ImageSurface(Cairo.Format.ARGB32,675,110);
     const cr=new Cairo.Context(surface);
@@ -1067,3 +1846,52 @@ if (GLib.getenv('LIFEPRINT_BENCHMARK') === '1') {
     print(JSON.stringify({surfaces_per_sample:3,samples:times.length,
         median_ms:Number(((times[24]+times[25])/2).toFixed(2)),p95_ms:Number(times[47].toFixed(2))}));
 }
+
+group('Quiet Precision keyboard commands, day navigation, and overdue grouping', () => {
+    const commands = mod('commands');
+    const selected = [];
+    const actions = [
+        {label:'Open Tasks', keywords:'todo list', run:() => selected.push('tasks')},
+        {label:'Open Calendar', keywords:'agenda schedule', run:() => selected.push('calendar')},
+        {label:'Sync sources', keywords:'refresh', run:() => selected.push('sync')},
+    ];
+    assert(commands.findCommands(actions, ' OPEN  agenda ')[0] === actions[1], 'match title and keywords');
+    assert(!commands.findCommands(actions, 'reading journal').length, 'unknown commands stay empty');
+    const palette = Object.assign(Object.create(commands.CommandPalette.prototype), {
+        close:() => selected.push('close'), results:commands.findCommands(actions,'refresh'),
+    });
+    palette.activate(0);
+    assert(selected.join(',') === 'close,sync', 'close palette before running keyboard-selected command');
+
+    const g = cal.rangeGeometry(cal.rangeFor('year','2026-12-09'),600,8,2,1,0,false,2);
+    assert(heat.keyboardDay(g,'2026-12-09','2026-12-09',Clutter.KEY_Right) === '2026-12-16',
+        'year navigation moves a column per week');
+    assert(heat.keyboardDay(g,'2026-12-09','2026-12-09',Clutter.KEY_Down) === '2026-12-10',
+        'year columns navigate one day vertically');
+    assert(heat.keyboardDay(g,'2026-01-01','2026-12-09',Clutter.KEY_Left) === '2026-01-01',
+        'keyboard navigation clamps to the current range');
+
+    const schedule = Object.create(sched.ScheduleView.prototype);
+    schedule.state = {mode:'week', range:sched.periodRange('week','2026-12-09'),
+        selectedDate:'2026-12-09', showWeekends:false};
+    schedule.hitInfo = {hitEvents:[{ev:{id:'e1', cal:'c', title:'Study'},date:'2026-12-09',x:1,y:2,w:30,h:12}]};
+    schedule.canvas = {queue_repaint(){}};
+    schedule.canvasWrap = {get_transformed_position(){return [0,0];}};
+    schedule.callbacks = {onSelectDate: date => selected.push(date),
+        onSelectEvent: event => selected.push(event.id)};
+    assert(schedule._handleKey(Clutter.KEY_Down) && schedule._handleKey(Clutter.KEY_Return) &&
+        selected[selected.length - 1] === 'e1', 'keyboard can open a timed calendar event');
+    schedule._handleKey(Clutter.KEY_Left);
+    assert(selected[selected.length - 1] === '2026-12-08','left arrow selects the previous calendar date');
+
+    const repeated = [
+        {id:'one', projectId:'A', title:'Review Anki'},
+        {id:'two', projectId:'A', title:'review Anki'},
+        {id:'three', projectId:'B', title:'Review Anki'},
+    ];
+    const groups = tasks.overdueGroups(repeated);
+    assert(groups.length === 2 && groups[0].tasks.map(task => task.id).join() === 'one,two',
+        'grouping preserves occurrence IDs and does not combine projects');
+});
+
+print('24 CJS groups passed');

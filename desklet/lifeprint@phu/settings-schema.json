@@ -26,6 +26,7 @@
         "grid-columns",
         "grid-rows",
         "fit-screen",
+        "lock-position",
         "allow-desktop-resize",
         "custom-width",
         "custom-height",
@@ -80,10 +81,15 @@
       "type": "section",
       "title": "Calendar",
       "keys": [
+        "desktop-tab",
         "calendar-mode",
         "show-view-year",
         "show-view-month",
         "show-view-week",
+        "schedule-view",
+        "schedule-show-weekends",
+        "tasks-default-view",
+        "habits-default-view",
         "auto-hide-header",
         "show-calendar-axes",
         "display-year",
@@ -167,6 +173,7 @@
       "type": "page",
       "title": "Sources",
       "sections": [
+        "gcal",
         "chess",
         "anki",
         "journal",
@@ -175,6 +182,15 @@
         "activitywatch",
         "git",
         "apply"
+      ]
+    },
+    "gcal": {
+      "type": "section",
+      "title": "Google Calendar",
+      "keys": [
+        "gcal-enabled",
+        "gcal-hidden-calendars",
+        "gcal-description"
       ]
     },
     "chess": {
@@ -240,6 +256,7 @@
         "interval-super_productivity",
         "interval-activitywatch",
         "interval-local_git",
+        "interval-gcal",
         "retry-max",
         "apply-timing"
       ]
@@ -272,7 +289,10 @@
       "type": "section",
       "title": "Super Productivity",
       "keys": [
-        "super-productivity-path"
+        "super-productivity-path",
+        "sp-api-url",
+        "sp-token-setup",
+        "super-productivity-hint"
       ]
     },
     "activitywatch": {
@@ -528,6 +548,18 @@
     "description": "Include all review types",
     "default": true
   },
+  "desktop-tab": {
+    "type": "combobox",
+    "description": "Default desklet tab",
+    "tooltip": "Choose whether Lifeprint opens on the habit Heatmaps, live Google Calendar, or Super Productivity Tasks tab.",
+    "default": "heatmaps",
+    "options": {
+      "Heatmaps": "heatmaps",
+      "Calendar": "schedule",
+      "Tasks": "tasks",
+      "Habits": "habits"
+    }
+  },
   "calendar-mode": {
     "type": "combobox",
     "description": "Default calendar view",
@@ -556,6 +588,45 @@
     "description": "Show Week view button",
     "tooltip": "Show or hide the Week button on the desklet top bar.",
     "default": true
+  },
+  "schedule-view": {
+    "type": "combobox",
+    "description": "Default Calendar tab view",
+    "tooltip": "Choose Month or Week layout inside the Google Calendar tab.",
+    "default": "month",
+    "options": {
+      "Month": "month",
+      "Week": "week"
+    }
+  },
+  "schedule-show-weekends": {
+    "type": "switch",
+    "description": "Show weekends in Calendar tab",
+    "tooltip": "Include Saturday and Sunday columns in the Calendar Month and Week views.",
+    "default": true
+  },
+  "tasks-default-view": {
+    "type": "combobox",
+    "description": "Default Tasks tab filter",
+    "tooltip": "Choose whether the Tasks tab opens on Today, all Open tasks, or completed Done tasks.",
+    "default": "today",
+    "options": {
+      "Today": "today",
+      "Open": "open",
+      "Done": "done"
+    }
+  },
+  "habits-default-view": {
+    "type": "combobox",
+    "description": "Default Habits tab view",
+    "tooltip": "Choose whether the Habits tab opens on Checklist, Week matrix, Streaks, or full Heatmap view.",
+    "default": "checklist",
+    "options": {
+      "Checklist": "checklist",
+      "Week": "week",
+      "Streaks": "streaks",
+      "Heatmap": "heatmap"
+    }
   },
   "auto-hide-header": {
     "type": "switch",
@@ -1014,6 +1085,21 @@
     "description": "Backups folder or full JSON export (blank for automatic)",
     "default": ""
   },
+  "sp-api-url": {
+    "type": "entry",
+    "description": "Local REST API URL (default http://127.0.0.1:3876)",
+    "tooltip": "Loopback URL exposed by Super Productivity desktop when Local REST API is enabled.",
+    "default": "http://127.0.0.1:3876"
+  },
+  "sp-token-setup": {
+    "type": "button",
+    "description": "Set Super Productivity Access Token",
+    "callback": "setSpToken"
+  },
+  "super-productivity-hint": {
+    "type": "label",
+    "description": "Enable Local REST API in Super Productivity → General Settings → Misc Settings, then save its Access Token using the button above."
+  },
   "show-activitywatch": {
     "type": "switch",
     "description": "ActivityWatch",
@@ -1047,6 +1133,31 @@
     "type": "label",
     "description": "Darker squares show more active computer time. Hover over a day to see hours and minutes."
   },
+  "gcal-enabled": {
+    "type": "switch",
+    "description": "Sync Google Calendar",
+    "tooltip": "Fetch events from GNOME Online Accounts (Evolution Data Server) or gcalendar CLI for the Calendar tab.",
+    "default": true
+  },
+  "gcal-hidden-calendars": {
+    "type": "entry",
+    "description": "Hidden calendars (comma-separated names or IDs)",
+    "tooltip": "Calendars excluded from the desktop Calendar tab; click calendar pills on the desktop to toggle anytime.",
+    "default": ""
+  },
+  "gcal-description": {
+    "type": "label",
+    "description": "Reads calendars synced via GNOME Online Accounts (Evolution Data Server) or gcalendar CLI for Month, Week, and Agenda views."
+  },
+  "interval-gcal": {
+    "type": "spinbutton",
+    "description": "Google Calendar",
+    "default": 300,
+    "min": 30,
+    "max": 86400,
+    "step": 1,
+    "units": "s"
+  },
   "grid-columns": {
     "type": "spinbutton",
     "description": "Columns (0 adjusts to rows)",
@@ -1058,7 +1169,7 @@
   },
   "grid-rows": {
     "type": "spinbutton",
-    "description": "Rows (0 shows all)",
+    "description": "Target rows for automatic columns (0 uses one column)",
     "default": 0,
     "min": 0,
     "max": 6,
@@ -1069,6 +1180,12 @@
     "type": "switch",
     "description": "Always fit to screen",
     "tooltip": "Automatically size and clamp Lifeprint within the active monitor workarea on launch and layout updates.",
+    "default": true
+  },
+  "lock-position": {
+    "type": "switch",
+    "description": "Lock widget position on desktop",
+    "tooltip": "Prevent dragging or moving Lifeprint on the desktop by its top bar, edges, or empty space.",
     "default": true
   },
   "allow-desktop-resize": {

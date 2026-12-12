@@ -11,7 +11,7 @@ import re
 import secrets
 import signal
 import threading
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 try:
     import gi
@@ -41,18 +41,26 @@ from .adapters.common import web_link  # noqa: E402
 from .analytics import (  # noqa: E402
     MIN_YEAR,
     clamp_year,
-    compute_analytics,
     compute_dashboard_analytics,
     inspect_day,
     read_desklet_prefs,
 )
-from .config import read_config, theme_bg_rgb  # noqa: E402
+from .adapters.super_productivity_habits import perform_habit_action  # noqa: E402
+from .analytics_engine import clear_analytics_cache  # noqa: E402
+from .config import get_zone, is_light_theme, now, read_config, theme_bg_rgb  # noqa: E402
 from .database import connect, valid_day  # noqa: E402
 from .inputs import decode_json  # noqa: E402
 from .service import enqueue  # noqa: E402
+from .statistics import publish  # noqa: E402
 
 UI_ROOT = Path(__file__).resolve().parent / "ui"
 SAFE_LINK_DOMAINS = frozenset({"github.com", "chess.com", "www.chess.com", "lichess.org"})
+VALID_STATS_TABS = frozenset({"heatmaps", "schedule", "tasks", "habits", "review"})
+
+
+def _norm_tab(tab: str | None) -> str:
+    t = str(tab or "heatmaps").strip().lower()
+    return t if t in VALID_STATS_TABS else "heatmaps"
 
 
 def safe_external_url(url):
@@ -174,12 +182,19 @@ class StatsLocalServer:
                         start_d = query.get("start", [None])[0]
                         end_d = query.get("end", [None])[0]
                         sources = query.get("sources", [None])[0]
+                        tab = _norm_tab(query.get("tab", ["heatmaps"])[0])
+                        calendars = query.get("calendars", [None])[0]
+                        projects = query.get("projects", [None])[0]
+                        habits = query.get("habits", [None])[0]
+                        inc_inactive = (query.get("include_inactive_habits", ["0"])[0] or "0").lower() in ("1", "true", "yes")
                         cfg = read_config(parent.paths, recover=True)
                         demo = parent._effective_demo()
                         with stats_database(parent.paths, demo) as db:
                             payload = compute_dashboard_analytics(
                                 db, parent.paths, cfg, preset=preset, year=year, start_date=start_d,
-                                end_date=end_d, sources=sources, demo=demo,
+                                end_date=end_d, sources=sources, tab=tab, calendars=calendars,
+                                projects=projects, habits=habits, include_inactive_habits=inc_inactive,
+                                demo=demo, compact=True, week=query.get("week", [None])[0],
                             )
                         if demo != parent._effective_demo():
                             self._send_json({"error": "Display mode changed."}, HTTPStatus.CONFLICT)
@@ -250,8 +265,66 @@ class StatsLocalServer:
                     if parent._effective_demo():
                         self._send_json({"error": "Sync is unavailable in Demo mode."}, HTTPStatus.FORBIDDEN)
                         return
-                    enqueue(parent.paths, "all")
-                    self._send_json({"queued": "all"})
+                    target = "all"
+                    if raw_body.strip():
+                        try:
+                            req_obj = decode_json(raw_body)
+                            if isinstance(req_obj, dict):
+                                candidate = str(req_obj.get("target") or "all").strip()
+                                if candidate in ("all", "gcal", "super_productivity", "sp_tasks"):
+                                    target = candidate
+                        except ValueError:
+                            target = "all"
+                    enqueue(parent.paths, target)
+                    self._send_json({"queued": target})
+                    return
+
+                if subpath == "/api/review-link":
+                    if parent._effective_demo():
+                        self._send_json({"error": "Task links are unavailable in Demo mode."}, HTTPStatus.FORBIDDEN)
+                        return
+                    try:
+                        from .analytics_engine.weekly import set_calendar_task_link
+                        payload = decode_json(raw_body)
+                        if not isinstance(payload, dict):
+                            raise ValueError("Choose a calendar event and a synced task.")
+                        with contextlib.closing(connect(parent.paths.db)) as db:
+                            set_calendar_task_link(db, payload.get("event"), payload.get("task_id"))
+                        self._send_json({"saved": True})
+                    except ValueError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+
+                if subpath == "/api/habit":
+                    if parent._effective_demo():
+                        self._send_json({"error": "Habits mutations are unavailable in Demo mode."}, HTTPStatus.FORBIDDEN)
+                        return
+                    try:
+                        payload = decode_json(raw_body) if raw_body.strip() else {}
+                        if not isinstance(payload, dict):
+                            raise ValueError("Invalid habit request.")
+                        act = str(payload.get("action") or "").strip()
+                        cfg = read_config(parent.paths, recover=True)
+                        with contextlib.closing(connect(parent.paths.db)) as db:
+                            res = perform_habit_action(
+                                db,
+                                parent.paths,
+                                cfg,
+                                act,
+                                habit_id=payload.get("habit_id"),
+                                title=payload.get("title"),
+                                habit_type=payload.get("type") or "ClickCounter",
+                                streak_min_value=payload.get("goal") or 1,
+                                day=payload.get("day"),
+                                delta=payload.get("delta"),
+                                value=payload.get("value"),
+                                enabled=payload.get("enabled"),
+                            )
+                            publish(db, parent.paths, cfg)
+                        clear_analytics_cache()
+                        self._send_json(res)
+                    except (ValueError, KeyError, TypeError) as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                     return
 
                 if subpath == "/api/open-url":
@@ -307,11 +380,13 @@ class StatsWindow:
     Gracefully degrades in headless test environments where Gtk.init_check() is False.
     """
 
-    def __init__(self, app, paths, year=0, preset="", demo=False):
+    def __init__(self, app, paths, year=0, preset="", demo=False, tab="heatmaps", week=None):
         self.paths = paths
         self.requested_year = year
         self._explicit_preset = preset
         self.requested_preset = preset or "30d"
+        self.requested_tab = _norm_tab(tab)
+        self.requested_week = week
         self.forced_demo = bool(demo)
         self.data = None
         self.server = None
@@ -319,6 +394,7 @@ class StatsWindow:
         self.gtk_win = None
         self.monitors = []
         self.reload_timer = 0
+        self.last_revision = None
 
         # Backward-compatible controls for existing unit tests
         self.year_btn = _HeadlessControlStub(str(MIN_YEAR))
@@ -352,7 +428,9 @@ class StatsWindow:
             return
         gtk_settings = Gtk.Settings.get_default()
         if gtk_settings is not None and self.data:
-            light = (self.data.get("preferences") or {}).get("theme") == "light"
+            prefs = self.data.get("preferences") or {}
+            raw_theme = prefs.get("raw_theme") or prefs.get("theme") or "dark"
+            light = is_light_theme(raw_theme)
             gtk_settings.set_property("gtk-application-prefer-dark-theme", not light)
 
     def _load_window_icon(self):
@@ -397,10 +475,12 @@ class StatsWindow:
         self.webview.set_background_color(bg_rgba)
         self.webview.connect("decide-policy", self._on_decide_policy)
 
-        query = f"?preset={self.requested_preset}"
+        query = {"preset": self.requested_preset, "tab": self.requested_tab}
         if self.requested_year:
-            query += f"&year={self.data['selected_year']}"
-        self.webview.load_uri(f"{self.server.base_url}/index.html{query}")
+            query["year"] = self.data["selected_year"]
+        if self.requested_week:
+            query["week"] = self.requested_week
+        self.webview.load_uri(f"{self.server.base_url}/index.html?{urlencode(query)}")
         self.gtk_win.add(self.webview)
 
     def _on_decide_policy(self, webview, decision, decision_type):
@@ -428,7 +508,7 @@ class StatsWindow:
             self.webview.run_javascript(js, None, None, None)
         return False
 
-    def refresh_data(self):
+    def refresh_data(self, *, navigate=False, domains=None):
         demo = self.forced_demo or read_desklet_prefs(self.paths, default_demo=bool(self.data and self.data["demo"]))["demo"]
         replace_view = self.webview is not None and demo != self.data["demo"]
         if replace_view:
@@ -438,8 +518,13 @@ class StatsWindow:
             self.server.stop()
             self.server = None
         cfg = read_config(self.paths, recover=True)
-        with stats_database(self.paths, demo) as db:
-            self.data = compute_analytics(db, self.paths, cfg, year=self.requested_year, demo=demo)
+        prefs = read_desklet_prefs(self.paths)
+        current = max(MIN_YEAR, now().astimezone(get_zone(cfg["timezone"])).year)
+        self.data = {
+            "demo": demo, "current_year": current,
+            "selected_year": clamp_year(self.requested_year or prefs["display-year"], current),
+            "preferences": {"raw_theme": prefs["theme"]},
+        }
         sel_y = self.data["selected_year"]
         cur_y = self.data["current_year"]
         self.year_btn.set_label(str(sel_y))
@@ -450,7 +535,18 @@ class StatsWindow:
             self._mount_webview()
             self.webview.show()
         elif self.webview is not None:
-            self.webview.run_javascript("window.LP_APP && window.LP_APP.reloadFromBackend();", None, None, None)
+            prefs = (self.data.get("preferences") or {})
+            raw_theme = prefs.get("raw_theme") or prefs.get("theme") or "dark"
+            r, g, b = theme_bg_rgb(raw_theme)
+            self.webview.set_background_color(Gdk.RGBA(r, g, b, 1.0))
+            action = ("navigate(" + json.dumps(self.requested_tab) + "," + json.dumps(self.requested_week) + ")"
+                      if navigate else "reloadFromBackend(" + json.dumps(domains) + ")")
+            self.webview.run_javascript(
+                f"if (window.LP_APP) window.LP_APP.{action};",
+                None,
+                None,
+                None,
+            )
 
     def _step_year(self, delta):
         if not self.data:
@@ -484,7 +580,7 @@ class StatsWindow:
     def _setup_monitors(self):
         spices_dir = self.paths.config.parent / "cinnamon/spices/lifeprint@phu"
         targets = (
-            (self.paths.cache, "snapshot.json"),
+            (self.paths.cache, "analytics-revision.json"),
             (self.paths.config, "config.json"),
             (spices_dir, "lifeprint@phu.json"),
         )
@@ -507,12 +603,26 @@ class StatsWindow:
                 ) != self.data["demo"]:
                     self.refresh_data()
                     return
+                if target_name != "analytics-revision.json":
+                    self.last_revision = None
                 self.reload_timer = GLib.timeout_add(180, self._debounced_reload)
         return handler
 
     def _debounced_reload(self):
         self.reload_timer = 0
-        self.refresh_data()
+        marker = self.paths.cache / "analytics-revision.json"
+        try:
+            revision = decode_json(read_input(marker, 4096))
+        except (OSError, ValueError):
+            revision = None
+        domains = None
+        if revision and self.last_revision and all(
+            revision.get(key) == self.last_revision.get(key) for key in ("today", "timezone")
+        ):
+            old = self.last_revision["domains"]
+            domains = [key for key, value in revision["domains"].items() if old.get(key) != value]
+        self.last_revision = revision
+        self.refresh_data(domains=domains)
         return GLib.SOURCE_REMOVE
 
     def _cleanup(self):
@@ -537,7 +647,7 @@ _AppBase = Gtk.Application if Gtk is not None else object
 class LifeprintStatsApp(_AppBase):
     """Single-instance GTK3 application for Lifeprint Statistics."""
 
-    def __init__(self, paths, year=0, preset="", demo=False, self_test=False):
+    def __init__(self, paths, year=0, preset="", demo=False, tab="heatmaps", self_test=False, week=None):
         flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE
         if self_test:
             flags |= Gio.ApplicationFlags.NON_UNIQUE
@@ -546,7 +656,9 @@ class LifeprintStatsApp(_AppBase):
         self.year = year
         self.preset = preset
         self.demo = demo
+        self.tab = _norm_tab(tab)
         self.self_test = self_test
+        self.week = week
         self.win = None
 
     def do_command_line(self, command_line):
@@ -554,9 +666,13 @@ class LifeprintStatsApp(_AppBase):
         p = argparse.ArgumentParser(add_help=False)
         p.add_argument("--year", type=int, default=0)
         p.add_argument("--preset", default="")
+        p.add_argument("--tab", default="heatmaps")
         p.add_argument("--demo", action="store_true")
+        p.add_argument("--week", type=valid_day)
         p.add_argument("--self-test", action="store_true")
         args, _ = p.parse_known_args(argv)
+        self.tab = _norm_tab(args.tab)
+        self.week = args.week
         if command_line.get_is_remote():
             if args.year:
                 self.year = clamp_year(args.year, 9999)
@@ -566,14 +682,18 @@ class LifeprintStatsApp(_AppBase):
             if self.win:
                 self.win.requested_year = self.year
                 self.win.requested_preset = self.preset or ("year" if self.year else "30d")
+                self.win.requested_tab = self.tab
                 self.win.forced_demo = self.demo
-                self.win.refresh_data()
+                self.win.requested_week = self.week
+                self.win.refresh_data(navigate=True)
         self.activate()
         return 0
 
     def do_activate(self):
         if not self.win:
-            self.win = StatsWindow(self, self.paths, year=self.year, preset=self.preset, demo=self.demo)
+            self.win = StatsWindow(
+                self, self.paths, year=self.year, preset=self.preset, demo=self.demo, tab=self.tab, week=self.week
+            )
             for sig in (signal.SIGTERM, signal.SIGINT):
                 try:
                     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_unix_signal)
@@ -592,9 +712,12 @@ class LifeprintStatsApp(_AppBase):
         return GLib.SOURCE_REMOVE
 
 
-def run_stats_ui(paths, year=0, preset="", demo=False, self_test=False):
-    app = LifeprintStatsApp(paths, year=year, preset=preset, demo=demo, self_test=self_test)
-    cmd = ["lifeprint-stats", "--year", str(year)]
+def run_stats_ui(paths, year=0, preset="", demo=False, tab="heatmaps", self_test=False, week=None):
+    norm_tab = _norm_tab(tab)
+    app = LifeprintStatsApp(paths, year=year, preset=preset, demo=demo, tab=norm_tab, self_test=self_test, week=week)
+    cmd = ["lifeprint-stats", "--year", str(year), "--tab", norm_tab]
+    if week:
+        cmd += ["--week", week]
     if preset:
         cmd += ["--preset", preset]
     if demo:

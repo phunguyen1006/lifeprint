@@ -13,12 +13,19 @@
     <div class="topbar">
       <div class="brand-group">
         <h1 class="page-title">Statistics</h1>
+        <div id="domain-tabs" class="domain-tabs" role="tablist" aria-label="Statistics domain">
+          <button type="button" class="domain-tab is-active" role="tab" data-domain="heatmaps" aria-selected="true">Heatmaps</button>
+          <button type="button" class="domain-tab" role="tab" data-domain="schedule" aria-selected="false">Calendar</button>
+          <button type="button" class="domain-tab" role="tab" data-domain="tasks" aria-selected="false">Tasks</button>
+          <button type="button" class="domain-tab" role="tab" data-domain="habits" aria-selected="false">Habits</button>
+          <button type="button" class="domain-tab" role="tab" data-domain="review" aria-selected="false">Weekly Review</button>
+        </div>
         <span id="period-caption" class="period-caption tnum">Loading…</span>
         <span id="demo-badge" class="badge-neutral" style="display:none">Demo Data</span>
       </div>
 
       <div class="global-controls" role="toolbar" aria-label="Global statistics controls">
-        <div class="seg-group" role="group" aria-label="Date range presets">
+        <div id="date-presets" class="seg-group" role="group" aria-label="Date range presets">
           <button type="button" class="seg-btn js-date-preset" data-preset="7d" aria-pressed="false">7 Days</button>
           <button type="button" class="seg-btn js-date-preset" data-preset="30d" aria-pressed="true">30 Days</button>
           <button type="button" class="seg-btn js-date-preset" data-preset="90d" aria-pressed="false">90 Days</button>
@@ -45,23 +52,41 @@
 
     <div class="subbar">
       <div class="subbar-inner">
-        <nav class="section-nav" aria-label="Statistics sections">
-          <a href="#sec-overview" class="nav-link js-nav-section is-active">Overview</a>
-          <a href="#sec-trends" class="nav-link js-nav-section">Trends</a>
-          <a href="#sec-breakdown" class="nav-link js-nav-section">Breakdown</a>
-          <a href="#sec-patterns" class="nav-link js-nav-section">Patterns</a>
-          <a href="#sec-correlations" class="nav-link js-nav-section">Correlations</a>
-          <a href="#sec-records" class="nav-link js-nav-section">Records</a>
-          <a href="#sec-sources" class="nav-link js-nav-section">Sources</a>
-          <a href="#sec-xp" class="nav-link js-nav-section">XP</a>
+        <nav id="subview-nav" class="section-nav" aria-label="Statistics sections">
+          <!-- Heatmaps sub-views -->
+          <button type="button" class="nav-link js-subview-btn is-active" data-domain="heatmaps" data-subview="sec-overview">Overview</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="heatmaps" data-subview="sec-trends">Trends</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="heatmaps" data-subview="sec-breakdown">Breakdown</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="heatmaps" data-subview="sec-patterns">Patterns</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="heatmaps" data-subview="sec-correlations">Correlations</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="heatmaps" data-subview="sec-records">Records</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="heatmaps" data-subview="sec-sources">Sources</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="heatmaps" data-subview="sec-xp">XP</button>
+
+          <!-- Calendar sub-views -->
+          <button type="button" class="nav-link js-subview-btn is-active" data-domain="schedule" data-subview="sec-sched-overview" hidden>Overview</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="schedule" data-subview="sec-sched-patterns" hidden>Patterns</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="schedule" data-subview="sec-sched-calendars" hidden>Calendars</button>
+
+          <!-- Tasks sub-views -->
+          <button type="button" class="nav-link js-subview-btn is-active" data-domain="tasks" data-subview="sec-tasks-overview" hidden>Overview</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="tasks" data-subview="sec-tasks-projects" hidden>Projects &amp; Focus</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="tasks" data-subview="sec-tasks-backlog" hidden>Backlog</button>
+
+          <!-- Habits sub-views -->
+          <button type="button" class="nav-link js-subview-btn is-active" data-domain="habits" data-subview="sec-habits-overview" hidden>Overview</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="habits" data-subview="sec-habits-trends" hidden>Trends</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="habits" data-subview="sec-habits-streaks" hidden>Streaks</button>
+          <button type="button" class="nav-link js-subview-btn" data-domain="habits" data-subview="sec-habits-consistency" hidden>Matrix &amp; Heatmap</button>
         </nav>
 
-        <div id="global-source-chips" class="source-filter-strip" role="group" aria-label="Filter activity sources"></div>
+        <div id="global-source-chips" class="source-filter-strip" role="group" aria-label="Filter items"></div>
       </div>
     </div>
   </header>
 
   <main class="dashboard-main">
+    <div id="workspace-heatmaps" class="domain-workspace">
     <div id="no-sources-banner" style="display:none;margin-bottom:20px">
       <div class="empty-state">
         <p class="empty-state-title">Connect an activity source to view analytics.</p>
@@ -591,11 +616,588 @@
         </div>
       </div>
     </section>
+    </div><!-- /#workspace-heatmaps -->
+
+    <!-- ====================================================================
+         CALENDAR (SCHEDULE) WORKSPACE
+         ==================================================================== -->
+    <div id="workspace-schedule" class="domain-workspace" hidden>
+      <div id="sched-empty-banner" style="display:none;margin-bottom:20px">
+        <div class="empty-state">
+          <p class="empty-state-title">No calendar events found.</p>
+          <p class="empty-state-desc">Configure Google Calendar or an ICS feed in Lifeprint Desklet Settings → Calendar, or run a sync.</p>
+        </div>
+      </div>
+
+      <section id="sec-sched-overview" class="dash-section is-active-view">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Calendar Overview</h2>
+            <p class="section-desc">Scheduled volume, time allocation by calendar, and upcoming events.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div id="sched-kpi-strip" class="kpi-strip"></div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Daily Scheduled Load</h3>
+                <p class="panel-subtitle">Click any bar to inspect all activity recorded on that day</p>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" role="group" aria-label="Schedule timeline metric">
+                  <button type="button" class="seg-btn js-sched-tl-mode is-active" data-mode="hours" aria-pressed="true">Hours</button>
+                  <button type="button" class="seg-btn js-sched-tl-mode" data-mode="events" aria-pressed="false">Events</button>
+                </div>
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-sched-timeline" data-chart-title="Daily Scheduled Load" title="Expand chart" aria-label="Expand Daily Scheduled Load"></button>
+              </div>
+            </div>
+            <div id="chart-sched-timeline" class="chart-box chart-box-lg"></div>
+          </div>
+
+          <div class="grid-asym-7-5" style="margin-bottom:16px">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Share by Calendar</h3>
+                  <p class="panel-subtitle">Event distribution across active calendars</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-sched-cal-bars" data-chart-title="Share by Calendar" title="Expand chart" aria-label="Expand Share by Calendar"></button>
+                </div>
+              </div>
+              <div id="chart-sched-cal-bars" class="chart-box"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Upcoming Schedule</h3>
+                  <p class="panel-subtitle">Next 14 days</p>
+                </div>
+              </div>
+              <div id="sched-upcoming-list"></div>
+            </div>
+          </div>
+
+          <div id="sched-insights" class="insights-list"></div>
+        </div>
+      </section>
+
+      <section id="sec-sched-patterns" class="dash-section" hidden>
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Scheduling Patterns</h2>
+            <p class="section-desc">Start-hour rhythm, weekday commitment profile, duration distribution, and peak days.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div class="grid-2" style="margin-bottom:16px">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Event Start Hours</h3>
+                  <p class="panel-subtitle">Distribution across 24 local hours</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-sched-hourly" data-chart-title="Event Start Hours" title="Expand chart" aria-label="Expand Event Start Hours"></button>
+                </div>
+              </div>
+              <div id="chart-sched-hourly" class="chart-box"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Weekday Load</h3>
+                  <p class="panel-subtitle">Average scheduled hours and total events per weekday</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-sched-weekday" data-chart-title="Weekday Schedule Load" title="Expand chart" aria-label="Expand Weekday Load"></button>
+                </div>
+              </div>
+              <div id="chart-sched-weekday" class="chart-box"></div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Block Duration Mix</h3>
+                  <p class="panel-subtitle">Timed event lengths vs all-day milestones</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-sched-duration" data-chart-title="Block Duration Mix" title="Expand chart" aria-label="Expand Block Duration Mix"></button>
+                </div>
+              </div>
+              <div id="chart-sched-duration" class="chart-box chart-box-sm"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Busiest Days</h3>
+                  <p class="panel-subtitle">Highest timed commitment in window (click to inspect)</p>
+                </div>
+              </div>
+              <div id="sched-busiest-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="sec-sched-calendars" class="dash-section" hidden>
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Calendars &amp; Weekly Cadence</h2>
+            <p class="section-desc">Week-by-week time volume and per-calendar statistics.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Weekly Schedule Cadence</h3>
+                <p class="panel-subtitle">Timed hours and event count aggregated by ISO week</p>
+              </div>
+              <div class="panel-controls">
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-sched-weekly" data-chart-title="Weekly Schedule Cadence" title="Expand chart" aria-label="Expand Weekly Schedule Cadence"></button>
+              </div>
+            </div>
+            <div id="chart-sched-weekly" class="chart-box"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Calendar Directory</h3>
+                <p class="panel-subtitle">Breakdown across selected calendars in the active period</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Calendar</th>
+                    <th class="num">Total Events</th>
+                    <th class="num">Timed</th>
+                    <th class="num">All-Day</th>
+                    <th class="num">Timed Duration</th>
+                    <th class="num">Event Share</th>
+                  </tr>
+                </thead>
+                <tbody id="sched-cal-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div><!-- /#workspace-schedule -->
+
+    <!-- ====================================================================
+         TASKS WORKSPACE
+         ==================================================================== -->
+    <div id="workspace-tasks" class="domain-workspace" hidden>
+      <div id="tasks-empty-banner" style="display:none;margin-bottom:20px">
+        <div class="empty-state">
+          <p class="empty-state-title">No tasks found.</p>
+          <p class="empty-state-desc">Open Super Productivity to sync your projects and tasks, or switch to Demo mode.</p>
+        </div>
+      </div>
+
+      <section id="sec-tasks-overview" class="dash-section is-active-view">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Tasks Overview</h2>
+            <p class="section-desc">Completion velocity, logged focus time, and current open backlog health.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div id="tasks-kpi-strip" class="kpi-strip"></div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Daily Task Velocity &amp; Focus Time</h3>
+                <p class="panel-subtitle">Completed vs created tasks with cumulative progress</p>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" role="group" aria-label="Task velocity metric">
+                  <button type="button" class="seg-btn js-tasks-vel-mode is-active" data-mode="count" aria-pressed="true">Tasks</button>
+                  <button type="button" class="seg-btn js-tasks-vel-mode" data-mode="focus" aria-pressed="false">Focus Min</button>
+                </div>
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-tasks-velocity" data-chart-title="Daily Task Velocity" title="Expand chart" aria-label="Expand Daily Task Velocity"></button>
+              </div>
+            </div>
+            <div id="chart-tasks-velocity" class="chart-box chart-box-lg"></div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:16px">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Open Backlog Status</h3>
+                  <p class="panel-subtitle">Live snapshot of uncompleted tasks by schedule status</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-tasks-status" data-chart-title="Open Backlog Status" title="Expand chart" aria-label="Expand Open Backlog Status"></button>
+                </div>
+              </div>
+              <div id="chart-tasks-status" class="chart-box chart-box-sm"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Open Backlog Age</h3>
+                  <p class="panel-subtitle">Age since task creation</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-tasks-age" data-chart-title="Open Backlog Age" title="Expand chart" aria-label="Expand Open Backlog Age"></button>
+                </div>
+              </div>
+              <div id="chart-tasks-age" class="chart-box chart-box-sm"></div>
+            </div>
+          </div>
+
+          <div id="tasks-insights" class="insights-list"></div>
+        </div>
+      </section>
+
+      <section id="sec-tasks-projects" class="dash-section" hidden>
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Projects &amp; Focus Time</h2>
+            <p class="section-desc">Per-project throughput, weekday completion cadence, and estimate calibration.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div class="grid-2" style="margin-bottom:16px">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Output by Project</h3>
+                  <p class="panel-subtitle">Completed tasks in window vs remaining open backlog</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-tasks-projects" data-chart-title="Output by Project" title="Expand chart" aria-label="Expand Output by Project"></button>
+                </div>
+              </div>
+              <div id="chart-tasks-projects" class="chart-box"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Weekday Completion Profile</h3>
+                  <p class="panel-subtitle">Completed root tasks and focus minutes by day of week</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-tasks-weekday" data-chart-title="Weekday Completion Profile" title="Expand chart" aria-label="Expand Weekday Completion Profile"></button>
+                </div>
+              </div>
+              <div id="chart-tasks-weekday" class="chart-box"></div>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Project Breakdown Table</h3>
+                <p class="panel-subtitle">Active root tasks and completed focus time per project</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Project</th>
+                    <th class="num">Open</th>
+                    <th class="num">Overdue</th>
+                    <th class="num">Due Today</th>
+                    <th class="num">Completed</th>
+                    <th class="num">Focus Time</th>
+                    <th class="num">Output Share</th>
+                  </tr>
+                </thead>
+                <tbody id="tasks-proj-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Estimated vs Actual Focus Time</h3>
+                <p class="panel-subtitle">Tasks with both estimate and logged time (dashed line indicates 1:1 calibration)</p>
+              </div>
+              <div class="panel-controls">
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-tasks-est-scatter" data-chart-title="Estimated vs Actual Focus Time" title="Expand chart" aria-label="Expand Estimated vs Actual Focus Time"></button>
+              </div>
+            </div>
+            <div id="tasks-est-scatter-wrap">
+              <div id="chart-tasks-est-scatter" class="chart-box"></div>
+            </div>
+            <div id="tasks-est-empty" style="display:none">
+              <p class="panel-note">No completed tasks in this window include both time estimates and tracked focus time.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="sec-tasks-backlog" class="dash-section" hidden>
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Backlog &amp; Activity Log</h2>
+            <p class="section-desc">Priority overdue / today items alongside recent completed work.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Overdue &amp; Due Today</h3>
+                  <p class="panel-subtitle">Oldest scheduled items needing attention</p>
+                </div>
+              </div>
+              <div id="tasks-overdue-list"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Recent Completions</h3>
+                  <p class="panel-subtitle">Latest finished tasks within active window</p>
+                </div>
+              </div>
+              <div id="tasks-recent-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div><!-- /#workspace-tasks -->
+
+    <!-- ====================================================================
+         HABITS WORKSPACE
+         ==================================================================== -->
+    <div id="workspace-habits" class="domain-workspace" hidden>
+      <div id="habits-empty-banner" style="display:none;margin-bottom:20px">
+        <div class="empty-state">
+          <p class="empty-state-title">No habits found.</p>
+          <p class="empty-state-desc">Add a custom habit below, enable Simple Habits in Super Productivity, or toggle Demo Mode.</p>
+        </div>
+      </div>
+
+      <section id="sec-habits-overview" class="dash-section is-active-view">
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Habits Overview</h2>
+            <p class="section-desc">Interactive daily check-in, 14-day per-habit execution ribbons, and overall adherence.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div id="habits-kpi-strip" class="kpi-strip"></div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Daily Check-in &amp; 14-Day Strip</h3>
+                <p class="panel-subtitle">Click checkboxes, step buttons (+ / −), or any day dot in the strip to log progress directly</p>
+              </div>
+              <div class="panel-controls">
+                <button id="btn-habits-add-toggle" type="button" class="ctrl-btn" aria-expanded="false">+ New Habit</button>
+              </div>
+            </div>
+            <div id="habits-add-bar" class="habit-add-bar" hidden>
+              <input id="input-habit-title" type="text" class="ctrl-input" placeholder="Habit title..." aria-label="New habit title" style="flex:1;min-width:180px" />
+              <div class="seg-group" role="group" aria-label="Habit type">
+                <button type="button" class="seg-btn js-habit-new-type is-active" data-type="ClickCounter" aria-pressed="true">Counter</button>
+                <button type="button" class="seg-btn js-habit-new-type" data-type="StopWatch" aria-pressed="false">Timer (min)</button>
+              </div>
+              <input id="input-habit-goal" type="number" class="ctrl-input tnum" min="1" max="1440" value="1" aria-label="Daily goal target" style="width:76px" />
+              <button id="btn-habit-create" type="button" class="ctrl-btn" style="background-color:var(--active-bg);color:var(--active-fg);border-color:var(--active-bg)">Add Habit</button>
+            </div>
+            <div id="habits-breakdown-list"></div>
+          </div>
+
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Daily Habit Adherence</h3>
+                <p class="panel-subtitle">Percentage of active habit goals satisfied each elapsed day</p>
+              </div>
+              <div class="panel-controls">
+                <div class="seg-group" role="group" aria-label="Habit adherence metric">
+                  <button type="button" class="seg-btn js-habits-mode is-active" data-mode="pct" aria-pressed="true">Adherence %</button>
+                  <button type="button" class="seg-btn js-habits-mode" data-mode="count" aria-pressed="false">Check-ins</button>
+                </div>
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-habits-adherence" data-chart-title="Daily Habit Adherence" title="Expand chart" aria-label="Expand Daily Habit Adherence"></button>
+              </div>
+            </div>
+            <div id="chart-habits-adherence" class="chart-box chart-box-lg"></div>
+          </div>
+
+          <div id="habits-insights" class="insights-list"></div>
+        </div>
+      </section>
+
+      <section id="sec-habits-trends" class="dash-section" hidden>
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Habit Trends &amp; Cadence</h2>
+            <p class="section-desc">Per-habit 7-day rolling trajectory, weekly consistency, and weekday stability.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Per-Habit 7-Day Rolling Adherence</h3>
+                <p class="panel-subtitle">7-day moving completion rate (%) across up to 6 active habits</p>
+              </div>
+              <div class="panel-controls">
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-habits-lines" data-chart-title="Per-Habit Rolling Adherence" title="Expand chart" aria-label="Expand Per-Habit Rolling Adherence"></button>
+              </div>
+            </div>
+            <div id="chart-habits-lines" class="chart-box chart-box-lg"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Weekly Completion Volume</h3>
+                  <p class="panel-subtitle">Completed vs missed check-ins and adherence rate by ISO week</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-habits-weekly" data-chart-title="Weekly Completion Volume" title="Expand chart" aria-label="Expand Weekly Completion Volume"></button>
+                </div>
+              </div>
+              <div id="chart-habits-weekly" class="chart-box chart-box-sm"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Weekday Adherence</h3>
+                  <p class="panel-subtitle">Average completion % by day of week</p>
+                </div>
+                <div class="panel-controls">
+                  <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-habits-weekday" data-chart-title="Weekday Adherence" title="Expand chart" aria-label="Expand Weekday Adherence"></button>
+                </div>
+              </div>
+              <div id="chart-habits-weekday" class="chart-box chart-box-sm"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="sec-habits-streaks" class="dash-section" hidden>
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Streaks &amp; Leaderboard</h2>
+            <p class="section-desc">Current streaks versus all-time personal records and full period compliance table.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Active vs Longest Streak</h3>
+                <p class="panel-subtitle">Side-by-side comparison of live streaks against historical peaks</p>
+              </div>
+              <div class="panel-controls">
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-habits-streak-bars" data-chart-title="Active vs Longest Streak" title="Expand chart" aria-label="Expand Active vs Longest Streak"></button>
+              </div>
+            </div>
+            <div id="chart-habits-streak-bars" class="chart-box"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Habit Streaks &amp; Period Totals</h3>
+                <p class="panel-subtitle">Goal threshold, today progress, streaks, and adherence rate across all selected habits</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Habit</th>
+                    <th class="num">Goal</th>
+                    <th class="num">Today</th>
+                    <th class="num">Streak</th>
+                    <th class="num">Best</th>
+                    <th class="num">Done Days</th>
+                    <th class="num">Adherence</th>
+                  </tr>
+                </thead>
+                <tbody id="habits-table-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="sec-habits-consistency" class="dash-section" hidden>
+        <div class="section-header">
+          <div class="section-title-group">
+            <h2 class="section-title">Habit Matrix &amp; Calendar</h2>
+            <p class="section-desc">Side-by-side habit completion matrix (click any cell to toggle) and long-horizon adherence calendar.</p>
+          </div>
+        </div>
+        <div class="section-body">
+          <div class="panel" style="margin-bottom:16px">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Habit × Day Completion Matrix</h3>
+                <p class="panel-subtitle">Last 35 elapsed days across every active habit — click a square to toggle check-in</p>
+              </div>
+              <div class="panel-controls">
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-habits-matrix" data-chart-title="Habit Completion Matrix" title="Expand chart" aria-label="Expand Habit Completion Matrix"></button>
+              </div>
+            </div>
+            <div id="chart-habits-matrix" class="chart-box"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title">Adherence Calendar</h3>
+                <p class="panel-subtitle">Daily completion tier (up to trailing 12 months; click a day to inspect)</p>
+              </div>
+              <div class="panel-controls">
+                <button type="button" class="ctrl-btn ctrl-icon-only js-expand-chart" data-chart-key="chart-habits-calendar" data-chart-title="Adherence Calendar" title="Expand chart" aria-label="Expand Adherence Calendar"></button>
+              </div>
+            </div>
+            <div id="chart-habits-calendar" class="chart-box" style="min-height:175px;height:175px"></div>
+          </div>
+        </div>
+      </section>
+    </div><!-- /#workspace-habits -->
+    <div id="workspace-review" class="domain-workspace" hidden>
+      <section id="sec-review" class="dash-section">
+        <div class="review-toolbar">
+          <button id="review-prev" class="ctrl-btn" type="button">Previous week</button>
+          <h2 id="review-title">Weekly Review</h2>
+          <button id="review-next" class="ctrl-btn" type="button">Next week</button>
+        </div>
+        <div id="review-week" class="review-week"></div>
+        <p id="review-status" class="muted" role="status"></p>
+        <div id="review-day"></div>
+      </section>
+    </div>
+    <p id="dashboard-load-error" role="status" hidden>Could not load Lifeprint Statistics. Try changing the date range or reopening Statistics.</p>
+
   </main>
 
   <!-- Slide-Over Daily Detail Drill-Down Drawer -->
   <div id="day-drawer-backdrop" class="drawer-backdrop"></div>
-  <aside id="day-detail-drawer" class="detail-drawer" aria-hidden="true" aria-label="Daily activity detail">
+  <aside id="day-detail-drawer" class="detail-drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Daily activity detail" inert>
     <div class="drawer-head">
       <div>
         <div style="font-size:11px;color:var(--text-secondary)">Daily Detail</div>
@@ -608,7 +1210,7 @@
 
   <!-- Expanded Chart Modal -->
   <div id="expand-modal-backdrop" class="drawer-backdrop"></div>
-  <div id="expand-chart-modal" class="expand-modal" role="dialog" aria-modal="true" aria-labelledby="expand-modal-title">
+  <div id="expand-chart-modal" class="expand-modal" role="dialog" aria-modal="true" aria-labelledby="expand-modal-title" inert>
     <div class="panel-header">
       <h3 id="expand-modal-title" class="panel-title" style="font-size:15px"></h3>
       <button id="btn-close-expand" type="button" class="ctrl-btn ctrl-icon-only" aria-label="Close expanded chart"></button>
@@ -627,6 +1229,10 @@
   <script src="js/section-cross.js"></script>
   <script src="js/section-records.js"></script>
   <script src="js/section-sources.js"></script>
+  <script src="js/tab-schedule.js"></script>
+  <script src="js/tab-tasks.js"></script>
+  <script src="js/tab-habits.js"></script>
+  <script src="js/tab-review.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

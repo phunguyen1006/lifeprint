@@ -10,7 +10,7 @@ from .analytics_engine.sources import load_effective_events
 from .config import CORE, SOURCES, VALID_THEMES, get_zone, is_light_theme, now
 from .database import anki_days, effective, iso_time, productivity_days
 from .inputs import decode_json, read_input
-from .statistics import COMPUTER_TIME_CUTS, auto_cuts, intensity, snapshot
+from .statistics import COMPUTER_TIME_CUTS, auto_cuts, heatmaps_snapshot, intensity, snapshot
 from .analytics_engine import (
     DAILY_METRIC_DEFS,
     PRESET_KEYS,
@@ -26,11 +26,14 @@ from .analytics_engine import (
     build_daily_matrix,
     build_day_inspector,
     build_descriptive_insights,
+    build_habits_analytics,
     build_kpis,
     build_long_term_trends,
     build_patterns,
     build_period_comparisons,
     build_personal_records,
+    build_schedule_analytics,
+    build_tasks_analytics,
     build_time_distribution,
     build_unified_timeline,
     build_variability,
@@ -108,6 +111,7 @@ def read_desklet_prefs(paths, *, default_demo=False):
         "colors": dict(DEFAULT_COLORS),
         "visible": {s: s != "local_git" and s != "combined" for s in (*SOURCES, "combined")},
         "order": [*SOURCES, "combined"],
+        "hidden_calendars": [],
     }
     spices = paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
     try:
@@ -152,6 +156,11 @@ def read_desklet_prefs(paths, *, default_demo=False):
             if src not in seen:
                 ordered.append(src)
         prefs["order"] = ordered
+    raw_hidden_cals = val("gcal-hidden-calendars", "")
+    if isinstance(raw_hidden_cals, str) and raw_hidden_cals.strip():
+        prefs["hidden_calendars"] = [p.strip() for p in raw_hidden_cals.split(",") if p.strip()]
+    elif isinstance(raw_hidden_cals, list):
+        prefs["hidden_calendars"] = [str(p).strip() for p in raw_hidden_cals if str(p).strip()]
     return prefs
 
 
@@ -1123,17 +1132,32 @@ def _load_base_state(db, paths, cfg, *, demo=False, moment=None):
             s_data, _, _, _ = _demo_sources_and_details(max(MIN_YEAR, today_date.year), today_date, zone)
             s_states = {s: {"status": "demo", "last_success": instant.isoformat()} for s in SOURCES}
         else:
-            snap = snapshot(db, cfg, instant)
+            snap = heatmaps_snapshot(db, cfg, instant)
             s_data = snap["sources"]
             s_states = {
                 s: {"status": s_data[s].get("status", "cached"), "last_success": s_data[s].get("last_success")}
                 for s in SOURCES
             }
-        d_matrix = build_daily_matrix(s_data, today_date)
+        d_matrix = build_daily_matrix(s_data, today_date, demo=demo)
         return s_data, s_states, d_matrix
 
     sources_data, sync_states, daily_matrix = cached_call(("base_state", fp, today_date.isoformat()), _build)
     return instant, zone, today_date, prefs, fp, sources_data, sync_states, daily_matrix
+
+
+def _parse_filter_ids(raw) -> list[str] | None:
+    if raw is None:
+        return None
+    if isinstance(raw, (list, tuple, set)):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    if isinstance(raw, str):
+        txt = raw.strip()
+        if not txt:
+            return None
+        if txt == "__none__":
+            return []
+        return [part.strip() for part in txt.split(",") if part.strip()]
+    return None
 
 
 def compute_dashboard_analytics(
@@ -1146,35 +1170,58 @@ def compute_dashboard_analytics(
     start_date=None,
     end_date=None,
     sources=None,
+    tab="heatmaps",
+    calendars=None,
+    projects=None,
+    habits=None,
+    include_inactive_habits=False,
     demo=False,
     moment=None,
+    compact=False,
+    week=None,
 ):
     """
     Compute the complete Personal Analytics Dashboard payload for any date preset,
     custom range, or activity source filter, backed by fingerprint memoization.
     """
-    instant, zone, today_date, prefs, fp, sources_data, sync_states, daily_matrix = _load_base_state(
-        db, paths, cfg, demo=demo, moment=moment
-    )
+    active_tab = tab if tab in ("heatmaps", "schedule", "tasks", "habits", "review") else "heatmaps"
+    calculate_heatmaps = not compact or active_tab == "heatmaps"
+    instant = moment or now()
+    zone = get_zone(cfg["timezone"])
+    today_date = instant.astimezone(zone).date()
+    today_iso = today_date.isoformat()
+    prefs = read_desklet_prefs(paths)
     selected_sources = resolve_selected_sources(sources, prefs.get("visible"))
+    if calculate_heatmaps:
+        _, _, _, _, heat_fp, sources_data, _, daily_matrix = _load_base_state(
+            db, paths, cfg, demo=demo, moment=instant
+        )
+    else:
+        sources_data = {}
     window = resolve_date_window(
-        today_date,
-        preset=preset,
-        year=year,
-        start_str=start_date,
-        end_str=end_date,
-        sources_data=sources_data,
-        selected_sources=selected_sources,
+        today_date, preset=preset, year=year, start_str=start_date, end_str=end_date,
+        sources_data=sources_data, selected_sources=selected_sources,
     )
-    cache_key = (
-        "dashboard_v2",
-        fp,
-        today_date.isoformat(),
-        window.preset,
-        window.start.isoformat(),
-        window.end.isoformat(),
-        tuple(selected_sources),
-    )
+    if window.preset == "all" and not demo and active_tab in ("schedule", "tasks", "habits"):
+        query = {
+            "schedule": "SELECT min(start_date) FROM calendar_events",
+            "tasks": """SELECT min(day) FROM (
+                SELECT min(day) AS day FROM sp_task_work UNION ALL
+                SELECT date(min(created)/1000, 'unixepoch') FROM sp_tasks WHERE created>0)""",
+            "habits": "SELECT min(day) FROM sp_habit_days",
+        }[active_tab]
+        earliest = db.execute(query).fetchone()[0]
+        if earliest:
+            from dataclasses import replace
+            start = min(today_date, max(date(1970, 1, 1), date.fromisoformat(earliest)))
+            window = replace(window, start=start, days=(today_date - start).days + 1)
+
+    def domain_cache(domain, filters, compute):
+        return cached_call(
+            ("dashboard", domain, db_fingerprint(db, paths, cfg, demo, (domain,)),
+             today_iso, window, filters),
+            compute,
+        )
 
     def _compute():
         curr_dates = iter_dates(window.start, window.end)
@@ -1197,7 +1244,6 @@ def compute_dashboard_analytics(
             daily_matrix, patterns, correlations, time_dist, overlap, selected_sources, window
         )
         records = build_personal_records(daily_matrix, selected_sources, window, today_date)
-
         all_source_meta = []
         for s in SOURCES:
             cap = get_capability(s)
@@ -1212,22 +1258,12 @@ def compute_dashboard_analytics(
                 "configured": s in daily_matrix["configured_sources"],
                 "selected": s in selected_sources,
                 "total_active_days": len(daily_matrix["active_sets"][s]),
-                "status": sync_states.get(s, {}).get("status", "cached"),
+
             })
 
         return {
-            "schema_version": 2,
-            "generated_at": instant.isoformat(),
-            "timezone": str(zone),
-            "today": today_date.isoformat(),
-            "demo": bool(demo),
-            "min_year": MIN_YEAR,
-            "current_year": max(MIN_YEAR, today_date.year),
-            "available_years": list(range(MIN_YEAR, max(MIN_YEAR, today_date.year) + 1)),
-            "window": window.to_dict(),
             "selected_sources": selected_sources,
             "sources_catalog": all_source_meta,
-            "sync_states": sync_states,
             "has_any_data": len(daily_matrix["configured_sources"]) > 0 or any(
                 len(daily_matrix["active_sets"][s]) > 0 for s in SOURCES
             ),
@@ -1260,7 +1296,61 @@ def compute_dashboard_analytics(
             "xp": xp_analytics,
         }
 
-    payload = cached_call(cache_key, _compute)
+    payload = {
+        "schema_version": 2,
+        "generated_at": instant.isoformat(),
+        "timezone": str(zone),
+        "today": today_iso,
+        "demo": bool(demo),
+        "min_year": MIN_YEAR,
+        "current_year": max(MIN_YEAR, today_date.year),
+        "available_years": list(range(MIN_YEAR, max(MIN_YEAR, today_date.year) + 1)),
+        "window": window.to_dict(),
+        "active_tab": active_tab,
+    }
+    if calculate_heatmaps:
+        payload.update(cached_call(("dashboard_heatmaps", heat_fp, today_iso, window, tuple(selected_sources)), _compute))
+    if not compact or active_tab == "schedule":
+        hidden = tuple(sorted(prefs.get("hidden_calendars") or ()))
+        ids = _parse_filter_ids(calendars)
+        schedule = domain_cache("schedule", (hidden, tuple(ids) if ids is not None else None),
+                                lambda: build_schedule_analytics(db, window, today_iso, zone,
+                                                                 hidden_calendars=hidden, selected_calendars=ids, demo=demo))
+        if not demo:
+            latest = dict(db.execute("SELECT id,updated_at FROM calendar_sources"))
+            schedule = {**schedule, "calendars_catalog": [
+                {**c, "last_synced": latest.get(c["id"])} for c in schedule["calendars_catalog"]
+            ]}
+        payload["schedule_analytics"] = schedule
+    if not compact or active_tab == "tasks":
+        ids = _parse_filter_ids(projects)
+        payload["tasks_analytics"] = domain_cache(
+            "tasks", tuple(ids) if ids is not None else None,
+            lambda: build_tasks_analytics(db, window, today_iso, zone, selected_projects=ids, demo=demo),
+        )
+    if not compact or active_tab == "habits":
+        ids = _parse_filter_ids(habits)
+        payload["habits_analytics"] = domain_cache(
+            "habits", (tuple(ids) if ids is not None else None, bool(include_inactive_habits)),
+            lambda: build_habits_analytics(db, window, today_iso, selected_habits=ids,
+                                           include_inactive=include_inactive_habits, demo=demo),
+        )
+    if active_tab == "review":
+        from .analytics_engine.weekly import build_weekly_review
+        payload["weekly_review"] = build_weekly_review(
+            db, today_date, zone, week, prefs.get("hidden_calendars") or (), demo=demo,
+            schedule_enabled=cfg.get("gcal-enabled", True),
+        )
+    sync_states = {} if demo else {r["source"]: dict(r) for r in db.execute(
+        """SELECT s.source,s.status,h.last_success FROM sync_state s
+           LEFT JOIN source_config c USING(source) LEFT JOIN history h ON h.stream=c.stream"""
+    )}
+    payload["sync_states"] = sync_states
+    if calculate_heatmaps:
+        payload["sources_catalog"] = [
+            {**src, "status": "demo" if demo else sync_states.get(src["key"], {}).get("status", "cached")}
+            for src in payload["sources_catalog"]
+        ]
     return {**payload, "preferences": {
         "theme": "light" if is_light_theme(prefs["theme"]) else "dark",
         "raw_theme": prefs["theme"],
@@ -1268,6 +1358,7 @@ def compute_dashboard_analytics(
         "display_year": prefs["display-year"],
         "visible": prefs["visible"],
         "order": prefs["order"],
+        "hidden_calendars": sorted(prefs.get("hidden_calendars") or ()),
     }}
 
 

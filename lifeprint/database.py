@@ -9,7 +9,7 @@ from pathlib import Path
 from .config import file_lock, get_zone, now
 from .english_migration import migrate_text
 
-VERSION = 3
+VERSION = 9
 BASE = """
 CREATE TABLE activity_events (
   id INTEGER PRIMARY KEY, stream TEXT NOT NULL, external_id TEXT NOT NULL,
@@ -48,6 +48,98 @@ DELETE FROM daily_counts WHERE stream=OLD.stream AND date=OLD.local_date AND kin
 for op, body in (("INSERT", ADD), ("UPDATE", SUB + ADD), ("DELETE", SUB)):
     CACHE += f"CREATE TRIGGER daily_{op} AFTER {op} ON activity_events BEGIN {body} END;\n"
 
+SCHEDULE = """
+CREATE TABLE IF NOT EXISTS calendar_sources (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  backend TEXT NOT NULL,
+  account TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calendar_events (
+  id TEXT NOT NULL,
+  calendar_id TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  start_utc TEXT NOT NULL,
+  end_utc TEXT NOT NULL,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  start_time TEXT NOT NULL DEFAULT '',
+  end_time TEXT NOT NULL DEFAULT '',
+  all_day INTEGER NOT NULL DEFAULT 0,
+  location TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (calendar_id, id, start_utc, start_date)
+);
+CREATE INDEX IF NOT EXISTS calendar_events_range ON calendar_events(start_date, end_date);
+"""
+TASKS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sp_projects (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '',
+  task_order_json TEXT NOT NULL DEFAULT '[]',
+  is_archived INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sp_tasks (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  parent_id TEXT NOT NULL DEFAULT '',
+  due_day TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  is_done INTEGER NOT NULL DEFAULT 0,
+  done_on INTEGER,
+  time_spent INTEGER NOT NULL DEFAULT 0,
+  time_estimate INTEGER NOT NULL DEFAULT 0,
+  tag_ids_json TEXT NOT NULL DEFAULT '[]',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created INTEGER NOT NULL DEFAULT 0,
+  modified INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS sp_tasks_proj_done ON sp_tasks(project_id, is_done, sort_order);
+CREATE TABLE IF NOT EXISTS sp_pending_ops (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  op TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+"""
+
+HABITS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS sp_habits (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'ClickCounter',
+  is_enabled INTEGER NOT NULL DEFAULT 1,
+  is_on INTEGER NOT NULL DEFAULT 0,
+  is_track_streaks INTEGER NOT NULL DEFAULT 1,
+  streak_min_value INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'super_productivity'
+);
+CREATE TABLE IF NOT EXISTS sp_habit_days (
+  habit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  value INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (habit_id, day)
+);
+CREATE INDEX IF NOT EXISTS sp_habit_days_day ON sp_habit_days(day);
+CREATE TABLE IF NOT EXISTS sp_habit_overrides (
+  habit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  value INTEGER NOT NULL DEFAULT 0,
+  base_value INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (habit_id, day)
+);
+"""
+
 COLUMNS = "external_id,occurred_at_utc,local_date,activity_count,kind,title,url,metadata_json"
 UPSERT = """ ON CONFLICT(stream,external_id) DO UPDATE SET
   occurred_at_utc=excluded.occurred_at_utc, local_date=excluded.local_date,
@@ -82,6 +174,76 @@ def connect(path):
                 with transaction(db):
                     migrate_text(db)
                     db.execute("PRAGMA user_version=3")
+            if version < 4:
+                db.executescript(f"BEGIN IMMEDIATE;\n{SCHEDULE}\nPRAGMA user_version=4;\nCOMMIT;")
+            if version < 5:
+                db.executescript(f"BEGIN IMMEDIATE;\n{TASKS_SCHEMA}\nPRAGMA user_version=5;\nCOMMIT;")
+            if version < 6:
+                db.executescript(f"BEGIN IMMEDIATE;\n{HABITS_SCHEMA}\nPRAGMA user_version=6;\nCOMMIT;")
+            if version < 7:
+                with transaction(db):
+                    cols = {r[1] for r in db.execute("PRAGMA table_info(calendar_events)")}
+                    if "description" not in cols:
+                        db.execute("ALTER TABLE calendar_events ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+                    if "meta_json" not in cols:
+                        db.execute("ALTER TABLE calendar_events ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'")
+                    db.execute("PRAGMA user_version=7")
+            if version < 8:
+                with transaction(db):
+                    h_cols = {r[1] for r in db.execute("PRAGMA table_info(sp_habits)")}
+                    if "source" not in h_cols:
+                        db.execute("ALTER TABLE sp_habits ADD COLUMN source TEXT NOT NULL DEFAULT 'super_productivity'")
+                    db.execute(
+                        """CREATE TABLE IF NOT EXISTS sp_habit_overrides (
+                             habit_id TEXT NOT NULL,
+                             day TEXT NOT NULL,
+                             value INTEGER NOT NULL DEFAULT 0,
+                             base_value INTEGER NOT NULL DEFAULT 0,
+                             updated_at TEXT NOT NULL,
+                             PRIMARY KEY (habit_id, day)
+                           )"""
+                    )
+                    db.execute("PRAGMA user_version=8")
+            if version < 9:
+                with transaction(db):
+                    db.execute("ALTER TABLE sp_pending_ops ADD COLUMN state TEXT NOT NULL DEFAULT 'pending'")
+                    db.execute("ALTER TABLE sp_pending_ops ADD COLUMN target_url TEXT NOT NULL DEFAULT ''")
+                    db.execute("ALTER TABLE sp_pending_ops ADD COLUMN error TEXT NOT NULL DEFAULT ''")
+                    db.execute("ALTER TABLE sp_pending_ops ADD COLUMN baseline_json TEXT NOT NULL DEFAULT '[]'")
+                    db.execute("""CREATE TABLE sp_task_id_map (
+                        local_id TEXT PRIMARY KEY, remote_id TEXT NOT NULL, target_url TEXT NOT NULL
+                    )""")
+                    db.execute("ALTER TABLE calendar_sources ADD COLUMN sync_error TEXT NOT NULL DEFAULT ''")
+                    db.execute("ALTER TABLE calendar_sources ADD COLUMN covered_from TEXT NOT NULL DEFAULT ''")
+                    db.execute("ALTER TABLE calendar_sources ADD COLUMN covered_through TEXT NOT NULL DEFAULT ''")
+                    db.execute("""CREATE TABLE sp_task_work (
+                        task_id TEXT NOT NULL, day TEXT NOT NULL, milliseconds INTEGER NOT NULL,
+                        project_id TEXT NOT NULL,
+                        PRIMARY KEY(task_id, day)
+                    )""")
+                    db.execute("CREATE INDEX sp_task_work_day ON sp_task_work(day)")
+                    db.execute("""CREATE TABLE calendar_task_links (
+                        calendar_id TEXT NOT NULL, event_id TEXT NOT NULL, start_utc TEXT NOT NULL,
+                        task_id TEXT NOT NULL,
+                        PRIMARY KEY(calendar_id, event_id, start_utc)
+                    )""")
+                    db.execute("CREATE TABLE analytics_revisions(domain TEXT PRIMARY KEY, revision INTEGER NOT NULL)")
+                    for domain, tables in {
+                        "heatmaps": ("activity_events", "source_config"),
+                        "schedule": ("calendar_events", "calendar_sources"),
+                        "tasks": ("sp_tasks", "sp_projects", "sp_task_work"),
+                        "habits": ("sp_habits", "sp_habit_days"),
+                    }.items():
+                        db.execute("INSERT INTO analytics_revisions VALUES (?,0)", (domain,))
+                        for table in tables:
+                            for event in ("INSERT", "UPDATE", "DELETE"):
+                                condition = ""
+                                if table == "calendar_sources" and event == "UPDATE":
+                                    columns = ("name", "color", "enabled", "sync_error", "covered_from", "covered_through")
+                                    condition = "WHEN " + " OR ".join(f"OLD.{c} IS NOT NEW.{c}" for c in columns)
+                                db.execute(f"""CREATE TRIGGER revision_{table}_{event} AFTER {event} ON {table} {condition}
+                                    BEGIN UPDATE analytics_revisions SET revision=revision+1 WHERE domain='{domain}'; END""")
+                    db.execute("PRAGMA user_version=9")
         return db
     except BaseException:
         db.close()
@@ -168,6 +330,20 @@ class Event:
                 self.url[:2000], json.dumps(self.meta, ensure_ascii=False, allow_nan=False))
 
 
+def local_schedule_bounds(start_utc, end_utc, zone):
+    start_local = iso_time(start_utc).astimezone(zone)
+    end_local = iso_time(end_utc).astimezone(zone)
+    start_date = start_local.date().isoformat()
+    start_time = start_local.strftime("%H:%M")
+    if end_local > start_local and end_local.hour == 0 and end_local.minute == 0 and end_local.second == 0:
+        end_date = (end_local.date() - timedelta(days=1)).isoformat()
+        end_time = "24:00"
+    else:
+        end_date = max(start_date, end_local.date().isoformat())
+        end_time = end_local.strftime("%H:%M")
+    return start_date, end_date, start_time, end_time
+
+
 def redate(db, cfg):
     zone = get_zone(cfg["timezone"])
     key = json.dumps([str(zone), cfg["anki-rollover"]])
@@ -181,6 +357,13 @@ def redate(db, cfg):
             day = local_day(iso_time(r["occurred_at_utc"]), zone, roll)
             if day != r["local_date"]:
                 db.execute("UPDATE activity_events SET local_date=? WHERE id=?", (day, r["id"]))
+        for r in db.execute("SELECT rowid,start_utc,end_utc,start_date,end_date,start_time,end_time FROM calendar_events WHERE all_day=0"):
+            sd, ed, st, et = local_schedule_bounds(r["start_utc"], r["end_utc"], zone)
+            if (sd, ed, st, et) != (r["start_date"], r["end_date"], r["start_time"], r["end_time"]):
+                db.execute(
+                    "UPDATE calendar_events SET start_date=?,end_date=?,start_time=?,end_time=? WHERE rowid=?",
+                    (sd, ed, st, et, r["rowid"]),
+                )
         db.execute("INSERT OR REPLACE INTO app_state VALUES ('dates',?)", (key,))
 
 
@@ -276,15 +459,20 @@ def anki_days(db, day=None):
     return totals
 
 
-def productivity_days(db, day=None):
+def productivity_days(db, day=None, *, start=None, end=None):
     """Get minutes and task counts from the same summary, preferring the selected live stream."""
     sql = """SELECT local_date, activity_count, json_extract(metadata_json, '$.task_count')
              FROM activity_events WHERE kind='summary' AND stream IN ('import:super_productivity',
                  (SELECT stream FROM source_config WHERE source='super_productivity'))"""
+    params = ()
     if day is not None:
         sql += " AND local_date=?"
+        params = (day,)
+    elif start and end:
+        sql += " AND local_date BETWEEN ? AND ?"
+        params = (start, end)
     sql += " ORDER BY stream='import:super_productivity' DESC"
-    return {date: (minutes, tasks) for date, minutes, tasks in db.execute(sql, () if day is None else (day,))}
+    return {date: (minutes, tasks) for date, minutes, tasks in db.execute(sql, params)}
 
 
 def detail(db, source, day, limit=24):

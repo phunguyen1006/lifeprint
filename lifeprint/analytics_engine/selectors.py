@@ -165,7 +165,7 @@ def resolve_date_window(
             if c_start > c_end:
                 c_start, c_end = c_end, c_start
             end = min(c_end, today)
-            start = min(c_start, end)
+            start = min(max(date(1970, 1, 1), c_start), end)
         length = max(1, (end - start).days + 1)
         prev_end = start - timedelta(days=1)
         prev_start = prev_end - timedelta(days=length - 1)

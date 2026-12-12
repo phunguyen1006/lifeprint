@@ -20,6 +20,11 @@ from .correlations import (
     pearson_r,
     spearman_rho,
 )
+from .domains import (
+    build_habits_analytics,
+    build_schedule_analytics,
+    build_tasks_analytics,
+)
 from .insights import build_descriptive_insights
 from .metrics import (
     build_kpis,
@@ -88,11 +93,14 @@ __all__ = [
     "build_daily_matrix",
     "build_day_inspector",
     "build_descriptive_insights",
+    "build_habits_analytics",
     "build_kpis",
     "build_long_term_trends",
     "build_patterns",
     "build_period_comparisons",
     "build_personal_records",
+    "build_schedule_analytics",
+    "build_tasks_analytics",
     "build_time_distribution",
     "build_unified_timeline",
     "build_variability",

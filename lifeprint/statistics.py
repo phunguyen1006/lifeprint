@@ -1,3 +1,4 @@
+import json
 import math
 from datetime import date, timedelta
 
@@ -50,7 +51,218 @@ def summarize(days, year, today, active_days=None):
             "month": sum(n for d, n in selected.items() if d[:7] == end.isoformat()[:7])}
 
 
-def snapshot(db, cfg, moment=None):
+def schedule_snapshot(db, cfg, today):
+    win_start = (today - timedelta(days=90)).isoformat()
+    win_end = (today + timedelta(days=120)).isoformat()
+    gcal_state = db.execute("SELECT status,last_sync_completed,last_error,note FROM sync_state WHERE source='gcal'").fetchone()
+    sync_info = dict(gcal_state) if gcal_state else {"status": "pending", "last_sync_completed": None, "last_error": "", "note": ""}
+    rows = db.execute(
+        """SELECT id,calendar_id,summary,start_date,end_date,start_time,end_time,all_day,location,url,description,meta_json
+           FROM calendar_events
+           WHERE end_date >= ? AND start_date <= ?
+           ORDER BY start_date, all_day DESC, start_time, summary""",
+        (win_start, win_end),
+    ).fetchall()
+    counts = {}
+    events = []
+    for r in rows:
+        counts[r["calendar_id"]] = counts.get(r["calendar_id"], 0) + 1
+        meta = {}
+        raw_meta = r["meta_json"] if "meta_json" in r.keys() else "{}"
+        if raw_meta:
+            try:
+                parsed = json.loads(raw_meta)
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except ValueError:
+                pass
+        ev_obj = {
+            "id": r["id"],
+            "cal": r["calendar_id"],
+            "title": r["summary"],
+            "startDate": r["start_date"],
+            "endDate": r["end_date"],
+            "startTime": r["start_time"],
+            "endTime": r["end_time"],
+            "allDay": bool(r["all_day"]),
+            "loc": r["location"],
+            "url": r["url"],
+            "desc": r["description"] if "description" in r.keys() else "",
+        }
+        for k in ("links", "recurrence", "status", "organizer", "attendees", "htmlLink"):
+            if k in meta and meta[k]:
+                ev_obj[k] = meta[k]
+        events.append(ev_obj)
+    cal_rows = db.execute(
+        """SELECT id,name,color,backend,account,enabled,updated_at,sync_error,covered_from,covered_through FROM calendar_sources
+           ORDER BY CASE backend WHEN 'caldav' THEN 0 WHEN 'local' THEN 1 ELSE 2 END, lower(name)"""
+    ).fetchall()
+    calendars = [{
+        "id": r["id"],
+        "name": r["name"],
+        "color": r["color"],
+        "backend": r["backend"],
+        "account": r["account"] or "",
+        "enabled": bool(r["enabled"]),
+        "count": counts.get(r["id"], 0),
+        "lastSynced": r["updated_at"],
+        "syncError": r["sync_error"],
+        "coveredFrom": r["covered_from"],
+        "coveredThrough": r["covered_through"],
+    } for r in cal_rows]
+    return {
+        "enabled": bool(cfg.get("gcal-enabled", True)),
+        "sync": sync_info,
+        "calendars": calendars,
+        "events": events,
+    }
+
+
+def tasks_snapshot(db, cfg, today):
+    api_row = db.execute("SELECT value FROM app_state WHERE key='sp_api_state'").fetchone()
+    api_state = {"connected": False, "error": "", "current_task_id": "", "mode": "backup"}
+    if api_row:
+        try:
+            parsed = json.loads(api_row[0])
+            if isinstance(parsed, dict):
+                api_state.update(parsed)
+        except ValueError:
+            pass
+    pending_rows = db.execute("SELECT seq, task_id, op, state, error, target_url FROM sp_pending_ops ORDER BY seq").fetchall()
+    pending_ids = {r["task_id"] for r in pending_rows}
+    pending_count = len(pending_rows)
+    attention = []
+    for row in pending_rows:
+        mismatched = row["target_url"] not in ("", cfg["sp-api-url"])
+        if row["state"] == "attention" or mismatched:
+            attention.append({"seq": row["seq"], "task_id": row["task_id"], "op": row["op"],
+                              "error": "This change belongs to another Super Productivity URL."
+                              if mismatched else row["error"]})
+
+    proj_rows = db.execute(
+        "SELECT id,title,color FROM sp_projects WHERE is_archived=0 ORDER BY (id != 'INBOX_PROJECT'), lower(title)"
+    ).fetchall()
+    open_tasks = db.execute(
+        """SELECT id,title,project_id,parent_id,due_day,is_done,done_on,time_spent,time_estimate
+           FROM sp_tasks WHERE is_done=0
+           ORDER BY sort_order ASC, created DESC"""
+    ).fetchall()
+    done_tasks = db.execute(
+        """SELECT id,title,project_id,parent_id,due_day,is_done,done_on,time_spent,time_estimate
+           FROM sp_tasks WHERE is_done=1
+           ORDER BY coalesce(done_on, modified, 0) DESC, sort_order ASC LIMIT 120"""
+    ).fetchall()
+
+    counts = {}
+    for t in (*open_tasks, *done_tasks):
+        if t["parent_id"]:
+            continue
+        pid = t["project_id"] or "INBOX_PROJECT"
+        c = counts.setdefault(pid, [0, 0])
+        c[1] += 1
+        if not t["is_done"]:
+            c[0] += 1
+
+    projects = [{
+        "id": p["id"],
+        "title": p["title"],
+        "color": p["color"] or "#90BBA5",
+        "openCount": counts.get(p["id"], [0, 0])[0],
+        "totalCount": counts.get(p["id"], [0, 0])[1],
+    } for p in proj_rows]
+
+    items = [{
+        "id": t["id"],
+        "title": t["title"],
+        "projectId": t["project_id"] or "INBOX_PROJECT",
+        "parentId": t["parent_id"] or "",
+        "dueDay": t["due_day"] or "",
+        "isDone": bool(t["is_done"]),
+        "doneOn": t["done_on"],
+        "timeSpent": t["time_spent"] or 0,
+        "timeEstimate": t["time_estimate"] or 0,
+        "pending": t["id"] in pending_ids,
+    } for t in (*open_tasks, *done_tasks)]
+
+    return {
+        "apiConfigured": bool(api_state.get("configured")),
+        "apiConnected": bool(api_state.get("connected")),
+        "apiError": api_state.get("error") or "",
+        "mode": api_state.get("mode") or "backup",
+        "pendingOps": pending_count,
+        "retryingOps": sum(r["state"] == "retrying" for r in pending_rows),
+        "attention": attention,
+        "currentTaskId": api_state.get("current_task_id") or "",
+        "projects": projects,
+        "items": items,
+    }
+
+
+def habits_snapshot(db, cfg, today):
+    today_iso = today.isoformat()
+    habit_rows = db.execute(
+        """SELECT id,title,type,is_enabled,is_on,is_track_streaks,streak_min_value,source
+           FROM sp_habits WHERE is_enabled=1 ORDER BY sort_order ASC, lower(title)"""
+    ).fetchall()
+    day_rows = db.execute("SELECT habit_id,day,value FROM sp_habit_days WHERE value>0").fetchall()
+    day_map = {}
+    for row in day_rows:
+        day_map.setdefault(row["habit_id"], {})[row["day"]] = int(row["value"])
+
+    items = []
+    completed_today = 0
+    for h in habit_rows:
+        hid = h["id"]
+        min_val = max(1, int(h["streak_min_value"] or 1))
+        days = day_map.get(hid, {})
+        today_val = int(days.get(today_iso, 0))
+        if today_val >= min_val:
+            completed_today += 1
+        cursor_day = today if today_val >= min_val else (today - timedelta(days=1))
+        cur_streak = 0
+        while int(days.get(cursor_day.isoformat(), 0)) >= min_val:
+            cur_streak += 1
+            cursor_day -= timedelta(days=1)
+        completed_sorted = sorted(d for d, v in days.items() if v >= min_val and d <= today_iso)
+        best_streak = 0
+        if completed_sorted:
+            run = 1
+            prev_dt = date.fromisoformat(completed_sorted[0])
+            best_streak = 1
+            for s in completed_sorted[1:]:
+                cur_dt = date.fromisoformat(s)
+                run = run + 1 if (cur_dt - prev_dt).days == 1 else 1
+                if run > best_streak:
+                    best_streak = run
+                prev_dt = cur_dt
+        total_days = sum(1 for v in days.values() if v >= min_val)
+        items.append({
+            "id": hid,
+            "title": h["title"],
+            "type": h["type"],
+            "source": h["source"] or "super_productivity",
+            "isOn": bool(h["is_on"]),
+            "isTrackStreaks": bool(h["is_track_streaks"]),
+            "streakMinValue": min_val,
+            "todayValue": today_val,
+            "currentStreak": cur_streak,
+            "longestStreak": best_streak,
+            "totalDays": total_days,
+            "days": days,
+        })
+    return {
+        "summary": {
+            "enabledCount": len(items),
+            "completedTodayCount": completed_today,
+        },
+        "items": items,
+        "archived": [dict(row) for row in db.execute(
+            "SELECT id,title FROM sp_habits WHERE is_enabled=0 AND source='local' ORDER BY lower(title)"
+        )],
+    }
+
+
+def heatmaps_snapshot(db, cfg, moment=None):
     instant = moment or now()
     zone = get_zone(cfg["timezone"])
     today = instant.astimezone(zone).date()
@@ -97,18 +309,38 @@ def snapshot(db, cfg, moment=None):
                                   "cuts": manual or auto_cuts(n for d, n in days.items() if int(d[:4]) == y)}
                          for y in sorted(years)}
     return {"schema_version": 1, "generated_at": instant.isoformat(), "timezone": str(zone),
-            "today": today.isoformat(), "years": sorted(years), "sources": sources,
+            "today": today.isoformat(), "years": sorted(years), "sources": sources}
+
+
+def snapshot(db, cfg, moment=None):
+    data = heatmaps_snapshot(db, cfg, moment)
+    today = date.fromisoformat(data["today"])
+    return {**data,
+            "schedule": schedule_snapshot(db, cfg, today),
+            "tasks": tasks_snapshot(db, cfg, today),
+            "habits": habits_snapshot(db, cfg, today),
             "auto_sync": cfg["auto-sync"], "enabled": cfg["enabled"]}
 
 
-def publish(db, paths, cfg):
+def publish(db, paths, cfg, *, data_changed=True):
     with file_lock(paths.cache / "snapshot.lock"):
         db.execute("BEGIN")
         try:
             obj = snapshot(db, cfg)
+            revisions = dict(db.execute("SELECT domain,revision FROM analytics_revisions"))
         finally:
             db.rollback()
         write_json(paths.cache / "snapshot.json", obj)
+        if data_changed:
+            marker = paths.cache / "analytics-revision.json"
+            revision = {"domains": revisions, "today": obj["today"], "timezone": obj["timezone"]}
+            try:
+                previous = json.loads(marker.read_text())
+            except (OSError, ValueError):
+                previous = None
+            if revision != previous:
+                write_json(marker, revision)
         diagnostics = {s: {k: v for k, v in obj["sources"][s].items()
                             if k not in ("days", "task_counts", "study_minutes", "years")} for s in SOURCES}
+        diagnostics["gcal"] = dict(obj["schedule"]["sync"])
         write_json(paths.cache / "diagnostics.json", {"generated_at": obj["generated_at"], "sources": diagnostics})

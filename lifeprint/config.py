@@ -72,9 +72,10 @@ DEFAULTS = {
     "journal-vault": "", "interval-journal": 60,
     "readest-path": "", "interval-readest": 60,
     "super-productivity-path": "", "interval-super_productivity": 60,
+    "sp-api-url": "http://127.0.0.1:3876", "sp-api-token": "",
     "activitywatch-path": "", "interval-activitywatch": 60,
     "local-repos": "", "local-email": "", "interval-chess": 900, "interval-anki": 60,
-    "interval-github": 1800, "interval-local_git": 300, "retry-max": 21600,
+    "interval-github": 1800, "interval-local_git": 300, "interval-gcal": 300, "gcal-enabled": True, "retry-max": 21600,
 }
 for src in SOURCES:
     DEFAULTS["thresholds-" + src] = ""
@@ -187,12 +188,26 @@ def validate(cfg):
     except (ValueError, FileNotFoundError, ZoneInfoNotFoundError) as err:
         raise ValueError("Invalid IANA time zone.") from err
     for k, low, high in (("anki-rollover", 0, 23), ("anki-port", 1, 65535),
-                         ("retry-max", 60, 86400),
+                         ("retry-max", 60, 86400), ("interval-gcal", 30, 86400),
                          *(("interval-" + s, 30, 86400) for s in SOURCES)):
         if not low <= cfg[k] <= high:
             raise ValueError(f"{k} must be between {low} and {high}.")
     for s in SOURCES:
         thresholds(cfg["thresholds-" + s])
+    raw_sp_url = cfg["sp-api-url"].strip()
+    if raw_sp_url:
+        sp_u = urlsplit(raw_sp_url)
+        if (sp_u.scheme.lower() != "http" or (sp_u.hostname or "").lower() not in ("127.0.0.1", "localhost")
+                or not sp_u.port or sp_u.path not in ("", "/") or sp_u.query or sp_u.fragment
+                or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in raw_sp_url)):
+            raise ValueError("Use a local http://127.0.0.1:<port> URL for Super Productivity.")
+        cfg["sp-api-url"] = f"http://{sp_u.hostname}:{sp_u.port}"
+    else:
+        cfg["sp-api-url"] = "http://127.0.0.1:3876"
+    raw_token = cfg["sp-api-token"].strip()
+    if any(ord(c) < 32 or ord(c) == 127 for c in raw_token):
+        raise ValueError("Invalid characters in Super Productivity Access Token.")
+    cfg["sp-api-token"] = raw_token
     return cfg
 
 
@@ -255,10 +270,13 @@ def restore_cinnamon_chess(paths, cfg):
 
 
 def configure(paths, updates, *, restore_chess=False):
+    if "sp-api-token" in updates:
+        raise ValueError("Store the Super Productivity token in Secret Service.")
     with file_lock(paths.config / "config.lock"):
         cfg = validate({**read_config(paths, recover=True), **updates})
         if restore_chess:
             cfg = restore_cinnamon_chess(paths, cfg)
-        write_json(paths.settings, cfg)
-        write_json(paths.config / "last-valid.json", cfg)
+        saved = {key: value for key, value in cfg.items() if key != "sp-api-token" or value}
+        write_json(paths.settings, saved)
+        write_json(paths.config / "last-valid.json", saved)
         return cfg

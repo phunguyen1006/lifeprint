@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Made Tasks sync independent of backups and durable across restarts. Ambiguous creation stays in **Needs attention** while unrelated edits continue. Super Productivity credentials migrate to Secret Service.
+- Calendar sync retains the last good data for an unavailable calendar and shows the last successful sync. Statistics uses recorded work dates and reports incomplete period coverage.
+- Added **Weekly Review** with day details and local task-to-event links. Statistics loads the active domain, and CI exercises Cinnamon and WebKit.
+
+- **Desktop Super Productivity Tasks Tab (`desklet/lifeprint@phu/tasks.js`, `desklet.js`, `demo.js`, `lifeprint/adapters/super_productivity_tasks.py`, `database.py`, `statistics.py`, `__main__.py`)**:
+  - Added **Tasks** as the third desktop workspace tab (`Heatmaps | Calendar | Tasks`) with `Today | Open | Done` view modes, project sidebar (`All projects` plus each SP project preserving its normalized `#RRGGBB`/`rgb()` color), desktop keyboard-enabled Quick Add input + project picker + `Today` toggle, one-click completion checkboxes, project reassignment, and focus timer toggle (`▶` / `■`).
+  - Integrated Super Productivity v20+ Local REST API (`http://127.0.0.1:3876`) with automatic offline fallback to SP `backups/*.json`, SQLite schema `v5` (`sp_projects`, `sp_tasks`, `sp_pending_ops`), optimistic offline overlays with FIFO ID-remapping replay on reconnect, `lifeprintctl task {add,toggle,move,track,stop,sync}`, token redaction guarantees, and strict Demo isolation.
+- **Desktop Google Calendar Tab (`desklet/lifeprint@phu/schedule.js`, `desklet.js`, `demo.js`, `lifeprint/adapters/gcal.py`, `database.py`, `statistics.py`)**:
+  - Added a direct **Heatmaps | Calendar** tab switcher on the desklet top bar with **Month** (Cairo grid + Day Inspector & Upcoming sidebar), **Week** (7-day timed grid with overlap layout & current-time line), and **Agenda** (14-day schedule stream) views inside the Calendar tab.
+  - Designed a minimalist black-and-white UI matching all themes (including **Seamless Black** and **Seamless White**) while keeping each Google Calendar's authentic hex color accents, markers, and clickable live filter pills.
+  - Added backend `gcal` sync via GNOME Online Accounts / Evolution Data Server (`EDataServer`/`ECal`/`ICalGLib`) with `/usr/bin/gcalendar` CLI JSON fallback, SQLite schema `v4` (`calendar_sources`, `calendar_events`), timezone redating, pinned-day Google Calendar event previews in Heatmaps, and strict Demo schedule isolation.
+
 ## 1.6.0 · 2026-12-02
 
 - **Seamless Wallpaper Themes & Host Chrome Isolation (`themes.js`, `desklet.js`, `stylesheet.css`, `previews/seamless_*.png`)**:

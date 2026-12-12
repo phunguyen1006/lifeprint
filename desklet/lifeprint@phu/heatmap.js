@@ -3,11 +3,27 @@
 const St = imports.gi.St;
 const Clutter = imports.gi.Clutter;
 const Cal = require('./calendar');
+const spokenDate = new Intl.DateTimeFormat('en-US',{dateStyle:'full',timeZone:'UTC'});
+
+function keyboardDay(grid, current, today, key) {
+    const index = date => Math.round((Date.parse(date + 'T00:00:00Z') - grid.start) / 86400000);
+    const clamp = value => Math.min(grid.length - 1, Math.max(0, value));
+    const selected = current ? index(current) : index(today);
+    const year = grid.mode === 'year';
+    const steps = {
+        [Clutter.KEY_Left]: year ? -7 : -1, [Clutter.KEY_Right]: year ? 7 : 1,
+        [Clutter.KEY_Up]: year ? -1 : -grid.columns, [Clutter.KEY_Down]: year ? 1 : grid.columns,
+    };
+    if (key === Clutter.KEY_Home) return Cal.iso(grid,clamp(index(today)));
+    if (key === Clutter.KEY_End) return Cal.iso(grid,grid.length - 1);
+    return steps[key] ? Cal.iso(grid,clamp(clamp(selected) + steps[key])) : null;
+}
+
 
 class Heatmap {
-    constructor(onHover, onSelect) {
+    constructor(onHover, onSelect, sourceLabel = 'Activity') {
         this.actor = new St.Widget({layout_manager:new Clutter.BinLayout(),reactive:true,track_hover:true,
-            clip_to_allocation:true,can_focus:true});
+            clip_to_allocation:true,can_focus:true,accessible_name:sourceLabel + ' heatmap'});
         this.canvas = new St.DrawingArea({x_expand:true,y_expand:true});
         this.actor.add_child(this.canvas);
         const marks = new St.Widget({layout_manager:new Clutter.FixedLayout(),x_expand:true,y_expand:true});
@@ -16,6 +32,17 @@ class Heatmap {
         this.pinMark = new St.Widget({style_class:'lp-day-pin',visible:false});
         marks.add_child(this.hoverMark);
         marks.add_child(this.pinMark);
+        this.keyMark = new St.Widget({style_class:'lp-day-key',visible:false});
+        marks.add_child(this.keyMark);
+        this.keyDay = null;
+        const focusDate = day => {
+            this.keyDay = day;
+            this._place(this.keyMark,day);
+            const count = this.view.days?.[day];
+            const status = day > this.view.today ? 'future date'
+                : this.view.values?.[day]?.text || (count === undefined ? 'no recorded activity' : String(count));
+            this.actor.accessible_name = `${sourceLabel} · ${spokenDate.format(new Date(day + 'T00:00:00Z'))} · ${status}`;
+        };
         this.view = null;
         this.key = '';
         this.selected = null;
@@ -30,6 +57,22 @@ class Heatmap {
             }
         });
         this.ids = [
+            this.actor.connect('key-focus-in', () => {
+                if (this.grid && this.view) focusDate(this.selected || this.keyDay || keyboardDay(this.grid, null, this.view.today, Clutter.KEY_Home));
+            }),
+            this.actor.connect('key-focus-out', () => { this.keyMark.hide(); }),
+            this.actor.connect('key-press-event', (_actor, event) => {
+                if (!this.grid || !this.view) return Clutter.EVENT_PROPAGATE;
+                const key = event.get_key_symbol();
+                if ((key === Clutter.KEY_Return || key === Clutter.KEY_KP_Enter || key === Clutter.KEY_space) && this.keyDay) {
+                    onSelect(this.keyDay);
+                    return Clutter.EVENT_STOP;
+                }
+                const day = keyboardDay(this.grid,this.keyDay,this.view.today,key);
+                if (!day) return Clutter.EVENT_PROPAGATE;
+                focusDate(day);
+                return Clutter.EVENT_STOP;
+            }),
             this.actor.connect('motion-event', (actor, event) => {
                 const [x, y] = event.get_coords();
                 const day = this.dayAt(x, y);
@@ -39,6 +82,10 @@ class Heatmap {
             this.actor.connect('leave-event', () => {
                 onHover(null);
                 return Clutter.EVENT_PROPAGATE;
+            }),
+            this.actor.connect('button-press-event', (actor, event) => {
+                if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
+                return Clutter.EVENT_STOP;
             }),
             this.actor.connect('button-release-event', (actor, event) => {
                 if (event.get_button() !== 1) return Clutter.EVENT_PROPAGATE;
@@ -95,6 +142,10 @@ class Heatmap {
             this.actor.set_size(view.width, this.grid.height);
             this._place(this.hoverMark,this.hover);
             this._place(this.pinMark,this.selected);
+            if (this.keyMark?.visible && !Cal.dayBounds(this.grid,this.keyDay)) {
+                this.keyDay = keyboardDay(this.grid,null,view.today,Clutter.KEY_Home);
+                this._place(this.keyMark,this.keyDay);
+            } else if (this.keyMark?.visible) this._place(this.keyMark,this.keyDay);
         } else if (shapeChanged) {
             this._place(this.hoverMark,this.hover);
             this._place(this.pinMark,this.selected);
@@ -112,7 +163,23 @@ class Heatmap {
     dispose() {
         this.canvas.disconnect(this.paintId);
         for (const id of this.ids) this.actor.disconnect(id);
-        this.ids = [];
+        this.ids = [
+            this.actor.connect('key-focus-in', () => {
+                if (this.grid && this.view) focusDate(this.selected || this.keyDay || keyboardDay(this.grid, null, this.view.today, Clutter.KEY_Home));
+            }),
+            this.actor.connect('key-focus-out', () => { this.keyMark.hide(); }),
+            this.actor.connect('key-press-event', (_actor, event) => {
+                if (!this.grid || !this.view) return Clutter.EVENT_PROPAGATE;
+                const key = event.get_key_symbol();
+                if ((key === Clutter.KEY_Return || key === Clutter.KEY_KP_Enter || key === Clutter.KEY_space) && this.keyDay) {
+                    onSelect(this.keyDay);
+                    return Clutter.EVENT_STOP;
+                }
+                const day = keyboardDay(this.grid,this.keyDay,this.view.today,key);
+                if (!day) return Clutter.EVENT_PROPAGATE;
+                focusDate(day);
+                return Clutter.EVENT_STOP;
+            }),];
     }
 }
-module.exports = {Heatmap};
+module.exports = {Heatmap, keyboardDay};

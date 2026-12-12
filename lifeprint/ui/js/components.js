@@ -148,6 +148,45 @@
     );
   }
 
+  function safeColor(raw, fallback) {
+    const txt = String(raw || '').trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(txt)) return txt;
+    return fallback || '#7BA7E1';
+  }
+
+  function swatchHtml(color, cls) {
+    const c = safeColor(color, '#7BA7E1');
+    return '<span class="' + esc(cls || 'swatch-dot') + '" style="background-color:' + c + '"></span>';
+  }
+
+  function statusPillHtml(text, variant) {
+    const vCls = variant === 'done' ? ' is-done' : (variant === 'overdue' ? ' is-overdue' : '');
+    return '<span class="status-pill' + vCls + '">' + esc(text) + '</span>';
+  }
+
+  function habitStripHtml(recent14, habitId, habitTitle) {
+    const list = Array.isArray(recent14) ? recent14 : [];
+    const dots = list.map((d) => {
+      const cls = d.done ? ' is-done' : ((d.value || 0) > 0 ? ' is-partial' : '');
+      const stateTxt = d.done ? 'Goal met' : ((d.value || 0) > 0 ? 'Partial' : 'Missed');
+      const tip = d.date + ' · ' + stateTxt + ' (' + (d.formatted || d.value || 0) + ') · Click to toggle';
+      if (habitId) {
+        return (
+          '<button type="button" class="habit-dot js-habit-dot-cell' + cls +
+          '" data-habit="' + esc(habitId) + '" data-day="' + esc(d.date) +
+          '" title="' + esc(tip) +
+          '" aria-label="' + esc((habitTitle || 'Habit') + ' ' + d.date + ' ' + stateTxt) + '"></button>'
+        );
+      }
+      return (
+        '<span class="habit-dot' + cls + '" title="' +
+        esc(d.date + ' · ' + stateTxt + ' (' + (d.formatted || d.value || 0) + ')') +
+        '"></span>'
+      );
+    }).join('');
+    return '<span class="habit-strip-dots" aria-label="Last 14 days">' + dots + '</span>';
+  }
+
   global.LP_UI = {
     esc: esc,
     fmtNum: fmtNum,
@@ -157,6 +196,10 @@
     emptyStateHtml: emptyStateHtml,
     renderKpiStrip: renderKpiStrip,
     renderInsights: renderInsights,
-    expandButtonHtml: expandButtonHtml
+    expandButtonHtml: expandButtonHtml,
+    safeColor: safeColor,
+    swatchHtml: swatchHtml,
+    statusPillHtml: statusPillHtml,
+    habitStripHtml: habitStripHtml
   };
 })(window);

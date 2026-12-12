@@ -132,9 +132,10 @@ function textLabel(style) {
     return label;
 }
 function setStyle(actor, css) {
-    if (actor._lpStyle !== css) {
-        actor._lpStyle = css;
-        actor.set_style(css);
+    const next = css ? css : null;
+    if (actor._lpStyle !== next) {
+        actor._lpStyle = next;
+        actor.set_style(next);
     }
 }
 function setStyleClass(actor, cls) {

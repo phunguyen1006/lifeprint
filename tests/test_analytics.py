@@ -484,3 +484,214 @@ class AnalyticsTests(unittest.TestCase):
         with urllib.request.urlopen(f"{srv.base_url}/api/day?date=2026-02-10", timeout=5) as r_day:
             day_payload = json.loads(r_day.read().decode("utf-8"))
             self.assertEqual(day_payload["date"], "2026-02-10")
+
+        with urllib.request.urlopen(f"{srv.base_url}/api/dashboard?preset=90d&tab=tasks", timeout=5) as r_tab:
+            tab_payload = json.loads(r_tab.read().decode("utf-8"))
+            self.assertEqual(tab_payload["active_tab"], "tasks")
+            self.assertNotIn("schedule_analytics", tab_payload)
+            self.assertIn("tasks_analytics", tab_payload)
+            self.assertNotIn("habits_analytics", tab_payload)
+
+    def test_schedule_tasks_habits_analytics_demo_and_live(self):
+        moment = datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc)
+        with connect(self.paths.db) as db:
+            demo_dash = compute_dashboard_analytics(
+                db, self.paths, self.cfg, preset="30d", tab="schedule", demo=True, moment=moment
+            )
+        self.assertEqual(demo_dash["active_tab"], "schedule")
+        self.assertTrue(demo_dash["schedule_analytics"]["has_data"])
+        self.assertTrue(demo_dash["tasks_analytics"]["has_data"])
+        self.assertTrue(demo_dash["habits_analytics"]["has_data"])
+        self.assertGreaterEqual(len(demo_dash["schedule_analytics"]["kpis"]), 4)
+        self.assertGreaterEqual(len(demo_dash["tasks_analytics"]["kpis"]), 4)
+        self.assertGreaterEqual(len(demo_dash["habits_analytics"]["kpis"]), 4)
+
+        # Populate live SQLite calendar, tasks (including subtask), and habits rows
+        done_ms = int(datetime(2026, 7, 14, 15, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        created_ms = int(datetime(2026, 7, 10, 9, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        with connect(self.paths.db) as db:
+            db.execute(
+                "INSERT INTO calendar_sources(id,name,color,backend,account,enabled,updated_at) VALUES (?,?,?,?,?,?,?)",
+                ("work", "Work", "#7BA7E1", "gcal", "me@example.com", 1, moment.isoformat()),
+            )
+            db.execute(
+                "INSERT INTO calendar_sources(id,name,color,backend,account,enabled,updated_at) VALUES (?,?,?,?,?,?,?)",
+                ("birthdays", "Birthdays", "#FFBE6F", "gcal", "me@example.com", 1, moment.isoformat()),
+            )
+            db.execute(
+                """INSERT INTO calendar_events(id,calendar_id,summary,start_utc,end_utc,start_date,end_date,start_time,end_time,all_day,location,url,description,meta_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    "ev1", "work", "Deep Work", "2026-07-14T09:00:00+00:00", "2026-07-14T11:00:00+00:00",
+                    "2026-07-14", "2026-07-14", "09:00", "11:00", 0, "", "", "", '{"recurrence": "Weekly"}',
+                ),
+            )
+            db.execute(
+                """INSERT INTO calendar_events(id,calendar_id,summary,start_utc,end_utc,start_date,end_date,start_time,end_time,all_day,location,url,description,meta_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    "ev2", "birthdays", "Friend Birthday", "2026-07-15T00:00:00+00:00", "2026-07-15T23:59:59+00:00",
+                    "2026-07-15", "2026-07-15", "", "", 1, "", "", "", "{}",
+                ),
+            )
+            db.execute(
+                "INSERT INTO sp_projects(id,title,color,task_order_json,is_archived,updated_at) VALUES (?,?,?,?,?,?)",
+                ("p_work", "Engineering", "#2563EB", "[]", 0, moment.isoformat()),
+            )
+            db.execute(
+                """INSERT INTO sp_tasks(id,title,project_id,parent_id,due_day,notes,is_done,done_on,time_spent,time_estimate,tag_ids_json,sort_order,created,modified)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ("t_done", "Ship analytics", "p_work", "", "2026-07-14", "", 1, done_ms, 5400_000, 3600_000, "[]", 0, created_ms, done_ms),
+            )
+            db.execute("INSERT INTO sp_task_work VALUES (?,?,?,?)",
+                       ("t_done", "2026-07-12", 5400_000, "p_work"))
+            # Subtask should not double-count into root task totals
+            db.execute(
+                """INSERT INTO sp_tasks(id,title,project_id,parent_id,due_day,notes,is_done,done_on,time_spent,time_estimate,tag_ids_json,sort_order,created,modified)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ("t_sub", "Subtask item", "p_work", "t_done", "", "", 1, done_ms, 1800_000, 0, "[]", 1, created_ms, done_ms),
+            )
+            db.execute(
+                """INSERT INTO sp_tasks(id,title,project_id,parent_id,due_day,notes,is_done,done_on,time_spent,time_estimate,tag_ids_json,sort_order,created,modified)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ("t_over", "Overdue report", "p_work", "", "2026-07-10", "", 0, None, 0, 1800_000, "[]", 2, created_ms, created_ms),
+            )
+            db.execute(
+                "INSERT INTO sp_habits(id,title,type,is_enabled,is_on,is_track_streaks,streak_min_value,sort_order,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                ("h_read", "Reading", "ClickCounter", 1, 0, 1, 1, 0, moment.isoformat()),
+            )
+            db.execute(
+                "INSERT INTO sp_habits(id,title,type,is_enabled,is_on,is_track_streaks,streak_min_value,sort_order,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                ("h_stand", "Standing Desk", "StopWatch", 0, 0, 1, 1800_000, 1, moment.isoformat()),
+            )
+            db.execute("INSERT INTO sp_habit_days(habit_id,day,value) VALUES (?,?,?)", ("h_read", "2026-07-14", 1))
+            db.execute("INSERT INTO sp_habit_days(habit_id,day,value) VALUES (?,?,?)", ("h_read", "2026-07-15", 1))
+            db.execute("INSERT INTO sp_habit_days(habit_id,day,value) VALUES (?,?,?)", ("h_stand", "2026-07-15", 2400_000))
+
+        # Write hidden calendar preference to verify default calendar exclusion
+        spices = self.paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
+        spices.parent.mkdir(parents=True, exist_ok=True)
+        spices.write_text(json.dumps({"gcal-hidden-calendars": {"value": "birthdays"}}), encoding="utf-8")
+
+        with connect(self.paths.db) as db:
+            live = compute_dashboard_analytics(
+                db, self.paths, self.cfg, preset="30d", tab="habits", demo=False, moment=moment
+            )
+            all_cals = compute_dashboard_analytics(
+                db, self.paths, self.cfg, preset="30d", calendars="work,birthdays", demo=False, moment=moment
+            )
+            inc_inact = compute_dashboard_analytics(
+                db, self.paths, self.cfg, preset="30d", include_inactive_habits=True, demo=False, moment=moment
+            )
+
+        sched = live["schedule_analytics"]
+        self.assertEqual(sched["selected_calendars"], ["work"])
+        self.assertEqual(sched["kpis"][0]["value"], 1)
+        self.assertEqual(sched["kpis"][1]["value"], 120.0)
+        self.assertEqual(all_cals["schedule_analytics"]["kpis"][0]["value"], 2)
+
+        tk = live["tasks_analytics"]
+        self.assertEqual(tk["kpis"][0]["value"], 1)  # 1 completed root task (subtask not counted)
+        self.assertEqual(tk["kpis"][1]["value"], 90.0)
+        focus = dict(zip(tk["daily_series"]["dates"], tk["daily_series"]["focus_minutes"]))
+        self.assertEqual(focus["2026-07-12"], 90.0)
+        self.assertIsNone(focus["2026-07-14"])
+        self.assertEqual(tk["kpis"][2]["value"], 1)  # 1 open overdue root task
+        self.assertEqual(tk["subtask_count"], 1)
+
+        hb = live["habits_analytics"]
+        self.assertEqual(len(hb["habits_breakdown"]), 1)
+        self.assertEqual(hb["habits_breakdown"][0]["current_streak"], 2)
+        self.assertIn("weekly_series", hb)
+        self.assertIn("per_habit_rolling", hb)
+        self.assertIn("matrix_series", hb)
+        self.assertEqual(hb["matrix_series"]["habit_ids"], ["h_read"])
+        self.assertEqual(len(inc_inact["habits_analytics"]["habits_breakdown"]), 2)
+        stand_row = [h for h in inc_inact["habits_analytics"]["habits_breakdown"] if h["id"] == "h_stand"][0]
+        self.assertEqual(stand_row["goal_formatted"], "30m")
+        self.assertEqual(stand_row["today_formatted"], "40m")
+
+    def test_stats_http_habit_mutations_and_demo_isolation(self):
+        import socket
+        import urllib.error
+        import urllib.request
+        from lifeprint.stats_ui import StatsLocalServer
+
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("127.0.0.1", 0))
+        except PermissionError:
+            self.skipTest("This environment denies loopback sockets.")
+
+        # Demo server rejects POST /api/habit cleanly
+        demo_srv = StatsLocalServer(self.paths, forced_demo=True).start()
+        self.addCleanup(demo_srv.stop)
+        req_demo = urllib.request.Request(
+            f"{demo_srv.base_url}/api/habit",
+            data=json.dumps({"action": "add", "title": "Nope"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx403:
+            urllib.request.urlopen(req_demo, timeout=5)
+        self.assertEqual(ctx403.exception.code, 403)
+
+        # Live server persists habit creation and toggle cleanly
+        live_srv = StatsLocalServer(self.paths, forced_demo=False).start()
+        self.addCleanup(live_srv.stop)
+        req_add = urllib.request.Request(
+            f"{live_srv.base_url}/api/habit",
+            data=json.dumps({"action": "add", "title": "Morning Mobility", "type": "ClickCounter", "goal": 1}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_add, timeout=5) as r_add:
+            add_out = json.loads(r_add.read().decode("utf-8"))
+        self.assertTrue(add_out["ok"])
+        hid = add_out["habit_id"]
+
+        req_tog = urllib.request.Request(
+            f"{live_srv.base_url}/api/habit",
+            data=json.dumps({"action": "toggle", "habit_id": hid}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_tog, timeout=5) as r_tog:
+            tog_out = json.loads(r_tog.read().decode("utf-8"))
+        self.assertTrue(tog_out["done"])
+
+        with urllib.request.urlopen(f"{live_srv.base_url}/api/dashboard?preset=30d&tab=habits", timeout=5) as r_dash:
+            dash_out = json.loads(r_dash.read().decode("utf-8"))
+        hb_rows = {h["id"]: h for h in dash_out["habits_analytics"]["habits_breakdown"]}
+        self.assertIn(hid, hb_rows)
+        self.assertTrue(hb_rows[hid]["today_done"])
+
+    def test_stats_window_tab_and_all_themes_css_parity(self):
+        from lifeprint.config import VALID_THEMES, is_light_theme
+        from lifeprint.stats_ui import StatsWindow
+
+        win = StatsWindow(None, self.paths, preset="30d", demo=True, tab="tasks")
+        self.assertEqual(win.requested_tab, "tasks")
+        win_bad = StatsWindow(None, self.paths, preset="30d", demo=True, tab="nonexistent")
+        self.assertEqual(win_bad.requested_tab, "heatmaps")
+
+        tokens_css = (Path(__file__).resolve().parents[1] / "lifeprint" / "ui" / "styles" / "tokens.css").read_text(encoding="utf-8")
+        for tid in VALID_THEMES:
+            self.assertIn(f'[data-style="{tid}"]', tokens_css)
+            # Every theme block must define crisp accessible active colors and primary/muted inks
+            self.assertIn("--active-bg", tokens_css)
+            self.assertIn("--active-fg", tokens_css)
+
+        idx_html = (Path(__file__).resolve().parents[1] / "lifeprint" / "ui" / "index.html").read_text(encoding="utf-8")
+        for marker in (
+            'data-domain="heatmaps"',
+            'data-domain="schedule"',
+            'data-domain="tasks"',
+            'data-domain="habits"',
+            "tab-schedule.js",
+            "tab-tasks.js",
+            "tab-habits.js",
+        ):
+            self.assertIn(marker, idx_html)
+        self.assertTrue(is_light_theme("clay"))
+        self.assertFalse(is_light_theme("seamless_dark"))

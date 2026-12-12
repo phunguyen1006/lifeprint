@@ -186,7 +186,7 @@ class DataTests(Store):
             target=self.paths.data/"copy.db"
             backup(newer,target)
             with self.assertRaises(FileExistsError):backup(newer,target)
-        self.assertTrue(list(self.paths.data.glob("pre-v3-*.sqlite3")))
+        self.assertTrue(list(self.paths.data.glob(f"pre-v{VERSION}-*.sqlite3")))
 
     def test_english_upgrade_keeps_counts_and_user_text(self):
         old=self.paths.data/"before-english.sqlite3"

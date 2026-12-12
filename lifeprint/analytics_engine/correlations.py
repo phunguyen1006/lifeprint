@@ -88,7 +88,7 @@ def build_correlations_and_scatter(
     for m in DAILY_METRIC_DEFS:
         if m["source"] not in selected_sources:
             continue
-        vec = {d: daily_matrix["metric_value"](m["id"], d) for d in dates}
+        vec = {d: daily_matrix["observed_metric"](m["id"], d) for d in dates}
         pos_days = sum(1 for v in vec.values() if v is not None and v > 0)
         if pos_days >= 2:
             eligible_metrics.append({
@@ -106,6 +106,7 @@ def build_correlations_and_scatter(
     spearman_cells = []
     pearson_cells = []
     notable_pairs = []
+    paired_sample_exists = False
 
     for i in range(k):
         mi = eligible_metrics[i]
@@ -128,6 +129,8 @@ def build_correlations_and_scatter(
                     both_active += 1
 
             n_obs = len(paired_x)
+            if i < j and n_obs >= MIN_CORR_SAMPLE:
+                paired_sample_exists = True
             if i == j:
                 sp_r = 1.0 if n_obs >= MIN_CORR_SAMPLE else None
                 pe_r = 1.0 if n_obs >= MIN_CORR_SAMPLE else None
@@ -180,7 +183,7 @@ def build_correlations_and_scatter(
     }
 
     return {
-        "sufficient": k >= 2 and len(dates) >= MIN_CORR_SAMPLE,
+        "sufficient": paired_sample_exists,
         "min_sample": MIN_CORR_SAMPLE,
         "dates": dates,
         "metrics": eligible_metrics,
@@ -189,7 +192,7 @@ def build_correlations_and_scatter(
         "notable_pairs": notable_pairs[:8],
         "scatter_vectors": scatter_series,
         "methodology_note": (
-            f"Computed across calendar days in the selected window (minimum n = {MIN_CORR_SAMPLE} paired days "
+            f"Computed across jointly recorded days in the selected window (minimum n = {MIN_CORR_SAMPLE} paired days "
             "with non-zero variance). Spearman rank correlation (ρ) is robust to skewed daily counts; "
             "Pearson (r) measures linear co-movement. Correlation never implies causation."
         ),

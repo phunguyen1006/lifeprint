@@ -29,11 +29,11 @@
     background-color: transparent;
 }
 .lp-light .lp-button { color: #556377; }
-.lp-button:hover, .lp-button:focus {
+.lp-button:focus {
     color: #eef3fa;
     background-color: rgba(255, 255, 255, 0.08);
 }
-.lp-light .lp-button:hover, .lp-light .lp-button:focus {
+.lp-light .lp-button:focus {
     color: #1b2430;
     background-color: rgba(15, 23, 42, 0.07);
 }
@@ -56,10 +56,10 @@
 .lp-actions-compact .lp-year-number { min-width: 34px; padding: 0 4px; }
 .lp-actions-compact .lp-action { min-width: 23px; }
 .lp-actions-compact .lp-calendar-modes .lp-mode-button { padding: 0 5px; }
-.lp-disabled, .lp-disabled:hover, .lp-disabled:focus, .lp-disabled:active {
+.lp-disabled, .lp-disabled:focus, .lp-disabled:active {
     background-color: transparent;
 }
-.lp-light .lp-disabled, .lp-light .lp-disabled:hover, .lp-light .lp-disabled:focus, .lp-light .lp-disabled:active {
+.lp-light .lp-disabled, .lp-light .lp-disabled:focus, .lp-light .lp-disabled:active {
     background-color: transparent;
 }
 .lp-syncing { color: #8ab4f8; }
@@ -115,7 +115,7 @@
 .lp-stat-num { font-weight: 500; text-align: right; }
 .lp-link { padding: 2px 0; text-align: left; color: #c7d6ec; }
 .lp-light .lp-link { color: #2b4c7e; }
-.lp-link:hover, .lp-link:focus { text-decoration: underline; }
+.lp-link:focus { text-decoration: underline; }
 
 .lp-notice { color: #8b95a7; font-size: 11px; padding-top: 2px; }
 .lp-light .lp-notice { color: #64748b; }
@@ -134,8 +134,8 @@
     border-color: rgba(15, 23, 42, 0.14);
 }
 
-.lp-resize-right { width: 8px; margin: 10px 0 16px 0; }
-.lp-resize-bottom { height: 8px; margin: 0 16px 0 10px; }
+.lp-resize-right { width: 8px; margin: 10px 0 16px 0; border-right: 2px solid transparent; }
+.lp-resize-bottom { height: 8px; margin: 0 16px 0 10px; border-bottom: 2px solid transparent; }
 .lp-resize-corner {
     width: 16px;
     height: 16px;
@@ -143,14 +143,12 @@
     border-bottom: 2px solid transparent;
     border-radius: 0 0 14px 0;
 }
-.lp-resize-corner.lp-hovered-dark { border-color: rgba(255, 255, 255, 0.22); }
-.lp-resize-corner.lp-hovered-light { border-color: rgba(15, 23, 42, 0.20); }
-.lp-resize-corner:hover, .lp-resize-corner.lp-resizing-dark { border-color: rgba(255, 255, 255, 0.56); }
-.lp-light-frame .lp-resize-corner:hover, .lp-resize-corner.lp-resizing-light { border-color: rgba(15, 23, 42, 0.50); }
-.lp-resize-right:hover, .lp-resize-right.lp-resizing-dark { border-right: 2px solid rgba(255, 255, 255, 0.34); }
-.lp-light-frame .lp-resize-right:hover, .lp-resize-right.lp-resizing-light { border-right: 2px solid rgba(15, 23, 42, 0.30); }
-.lp-resize-bottom:hover, .lp-resize-bottom.lp-resizing-dark { border-bottom: 2px solid rgba(255, 255, 255, 0.34); }
-.lp-light-frame .lp-resize-bottom:hover, .lp-resize-bottom.lp-resizing-light { border-bottom: 2px solid rgba(15, 23, 42, 0.30); }
+.lp-resize-corner.lp-resizing-dark { border-color: rgba(255, 255, 255, 0.56); }
+.lp-resize-corner.lp-resizing-light { border-color: rgba(15, 23, 42, 0.50); }
+.lp-resize-right.lp-resizing-dark,
+.lp-resize-bottom.lp-resizing-dark { border-color: rgba(255, 255, 255, 0.34); }
+.lp-resize-right.lp-resizing-light,
+.lp-resize-bottom.lp-resizing-light { border-color: rgba(15, 23, 42, 0.30); }
 
 /* ==================== Theme Variants ==================== */
 
@@ -178,10 +176,9 @@
     color: #0a0a0a;
     border-radius: 0px;
 }
-.lp-theme-bw_minimal .lp-button:hover,
 .lp-theme-bw_minimal .lp-button:focus {
     background-color: #ffffff;
-    border: 1px solid #0a0a0a;
+    box-shadow: inset 0 0 0 1px #0a0a0a;
     color: #0a0a0a;
 }
 .lp-theme-bw_minimal .lp-button:active,
@@ -235,10 +232,9 @@
     color: #fafafa;
     border-radius: 0px;
 }
-.lp-theme-bw_noir .lp-button:hover,
 .lp-theme-bw_noir .lp-button:focus {
     background-color: #0a0a0a;
-    border: 1px solid #fafafa;
+    box-shadow: inset 0 0 0 1px #fafafa;
     color: #fafafa;
 }
 .lp-theme-bw_noir .lp-button:active,
@@ -268,8 +264,7 @@
 .lp-popup-bw_noir .lp-muted,
 .lp-popup-bw_noir .lp-link { color: #fafafa; }
 
-.lp-bw .lp-disabled,
-.lp-bw .lp-disabled:hover {
+.lp-bw .lp-disabled {
     opacity: 0.45;
 }
 .lp-frame-bw_minimal .lp-resize-corner,
@@ -295,8 +290,8 @@
 .lp-theme-cartoon .lp-button {
     color: #1a1635;
     border-radius: 8px;
+    border: 1px solid transparent;
 }
-.lp-theme-cartoon .lp-button:hover,
 .lp-theme-cartoon .lp-button:focus {
     background-color: #ffe38e;
     color: #1a1635;
@@ -305,7 +300,7 @@
 .lp-theme-cartoon .lp-active {
     background-color: #ff5a5f;
     color: #ffffff;
-    border: 1px solid #1a1635;
+    border-color: #1a1635;
     box-shadow: 2px 2px 0px #1a1635;
 }
 .lp-theme-cartoon .lp-year-number { color: #1a1635; }
@@ -342,7 +337,6 @@
     border-radius: 3px;
 }
 .lp-theme-sketch .lp-button { color: #3d3631; border-radius: 3px; }
-.lp-theme-sketch .lp-button:hover { background-color: #e4d8be; color: #23201e; }
 .lp-theme-sketch .lp-button:active,
 .lp-theme-sketch .lp-active {
     background-color: #c85a32;
@@ -381,10 +375,6 @@
     border-radius: 0px;
 }
 .lp-theme-angular .lp-button { color: #7a90a8; border-radius: 0px; }
-.lp-theme-angular .lp-button:hover {
-    background-color: #172538;
-    color: #22d3ee;
-}
 .lp-theme-angular .lp-button:active,
 .lp-theme-angular .lp-active {
     background-color: #22d3ee;
@@ -423,10 +413,6 @@
     border-radius: 0px;
 }
 .lp-theme-brutalist .lp-button { color: #111111; border-radius: 0px; font-weight: 600; }
-.lp-theme-brutalist .lp-button:hover {
-    background-color: #fde047;
-    color: #111111;
-}
 .lp-theme-brutalist .lp-button:active,
 .lp-theme-brutalist .lp-active {
     background-color: #111111;
@@ -466,10 +452,6 @@
     border-radius: 0px;
 }
 .lp-theme-retro_arcade .lp-button { color: #9ca7dc; border-radius: 0px; }
-.lp-theme-retro_arcade .lp-button:hover {
-    background-color: #1f2754;
-    color: #facc15;
-}
 .lp-theme-retro_arcade .lp-button:active,
 .lp-theme-retro_arcade .lp-active {
     background-color: #4ade80;
@@ -508,7 +490,6 @@
     border-radius: 4px;
 }
 .lp-theme-riso .lp-button { color: #1d3591; border-radius: 3px; }
-.lp-theme-riso .lp-button:hover { background-color: #e8dec8; color: #1d3591; }
 .lp-theme-riso .lp-button:active,
 .lp-theme-riso .lp-active {
     background-color: #e83f7f;
@@ -548,7 +529,6 @@
     border-radius: 12px;
 }
 .lp-theme-clay .lp-button { color: #4d5e80; border-radius: 10px; }
-.lp-theme-clay .lp-button:hover { background-color: #ffffff; color: #25314c; }
 .lp-theme-clay .lp-button:active,
 .lp-theme-clay .lp-active {
     background-color: #6c7af2;
@@ -597,7 +577,6 @@
     border-radius: 8px;
 }
 .lp-theme-seamless_dark .lp-button { color: #828892; }
-.lp-theme-seamless_dark .lp-button:hover,
 .lp-theme-seamless_dark .lp-button:focus {
     color: #f4f6f9;
     background-color: rgba(255, 255, 255, 0.08);
@@ -619,7 +598,6 @@
     box-shadow: 0 0 2px rgba(0, 0, 0, 0.75);
 }
 .lp-theme-seamless_dark .lp-day-pin { border-color: #ffffff; }
-.lp-frame-seamless_dark .lp-resize-corner.lp-hovered-dark { border-color: rgba(255, 255, 255, 0.08); }
 .lp-tooltip-seamless_dark {
     background-color: rgba(8, 8, 10, 0.96);
     color: #edeff2;
@@ -649,7 +627,6 @@
     border-radius: 8px;
 }
 .lp-theme-seamless_light .lp-button { color: #6b707a; }
-.lp-theme-seamless_light .lp-button:hover,
 .lp-theme-seamless_light .lp-button:focus {
     color: #111317;
     background-color: rgba(0, 0, 0, 0.06);
@@ -671,7 +648,6 @@
     box-shadow: 0 0 2px rgba(255, 255, 255, 0.85);
 }
 .lp-theme-seamless_light .lp-day-pin { border-color: #111317; }
-.lp-frame-seamless_light .lp-resize-corner.lp-hovered-light { border-color: rgba(0, 0, 0, 0.08); }
 .lp-tooltip-seamless_light {
     background-color: rgba(255, 255, 255, 0.97);
     color: #14161a;
@@ -688,4 +664,578 @@
 .lp-popup-seamless_light .lp-muted { color: #6d727c; }
 .lp-popup-seamless_light .lp-link { color: #2563eb; }
 
+/* ==================== Schedule / Calendar Tab (Minimalist B&W + Calendar Colors) ==================== */
 
+.lp-tab-modes { margin-right: 0px; }
+.lp-schedule-root { spacing: 8px; }
+.lp-cal-filters { spacing: 8px; padding-bottom: 2px; }
+.lp-cal-pills { spacing: 6px; }
+.lp-cal-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background-color: rgba(255, 255, 255, 0.03);
+    color: #eef1f5;
+    font-size: 0.88em;
+}
+.lp-light .lp-cal-pill {
+    border-color: rgba(0, 0, 0, 0.14);
+    background-color: rgba(0, 0, 0, 0.03);
+    color: #14161a;
+}
+.lp-cal-pill-muted {
+    border-style: dashed;
+    color: #767c87;
+    background-color: transparent;
+}
+.lp-light .lp-cal-pill-muted { color: #8c929c; }
+.lp-cal-pill-inner { spacing: 6px; }
+.lp-cal-dot { width: 7px; height: 7px; border-radius: 7px; }
+.lp-cal-dots { spacing: 3px; }
+.lp-cal-mini-dot { width: 6px; height: 6px; border-radius: 6px; }
+.lp-cal-chevron { font-size: 0.85em; }
+.lp-cal-filter-btn {
+    min-height: 24px;
+    padding: 0 9px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 7px;
+    background-color: rgba(255, 255, 255, 0.04);
+    font-size: 0.90em;
+    font-weight: 500;
+}
+.lp-light .lp-cal-filter-btn {
+    border-color: rgba(0, 0, 0, 0.14);
+    background-color: rgba(0, 0, 0, 0.04);
+}
+.lp-cal-today-btn {
+    min-height: 24px;
+    padding: 0 9px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 7px;
+    font-size: 0.88em;
+    font-weight: 600;
+}
+.lp-light .lp-cal-today-btn { border-color: rgba(0, 0, 0, 0.18); }
+.lp-cal-status { font-size: 0.84em; }
+
+.lp-cal-backdrop { background-color: transparent; }
+.lp-cal-popup { padding: 10px 14px; spacing: 8px; }
+.lp-cal-drawer {
+    padding: 14px 16px;
+    spacing: 8px;
+    border-top: 0px solid transparent;
+    border-right: 0px solid transparent;
+    border-bottom: 0px solid transparent;
+    border-radius: 10px 0 0 10px;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+}
+.lp-light.lp-cal-drawer { box-shadow: -8px 0 22px rgba(0, 0, 0, 0.14); }
+.lp-cal-pop-head { spacing: 8px; }
+.lp-cal-pop-showall { font-size: 0.86em; padding: 0 4px; }
+.lp-cal-pop-list { spacing: 2px; padding-right: 4px; }
+.lp-cal-pop-item { padding: 5px 6px; border-radius: 6px; text-align: left; }
+.lp-cal-pop-item-muted { opacity: 155; }
+.lp-cal-pop-row { spacing: 8px; }
+.lp-cal-pop-check { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #7ba7e1; }
+.lp-cal-pop-mark { font-size: 0.78em; font-weight: 700; }
+.lp-cal-pop-name { font-size: 0.94em; font-weight: 500; }
+.lp-cal-pop-acc { font-size: 0.78em; }
+.lp-cal-pop-cnt { font-size: 0.82em; font-weight: 600; }
+.lp-cal-pop-foot {
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+    spacing: 8px;
+}
+.lp-light .lp-cal-pop-foot { border-color: rgba(0, 0, 0, 0.10); }
+.lp-cal-pop-sync { font-size: 0.86em; padding: 0 2px; }
+
+.lp-cal-ev-head { spacing: 8px; }
+.lp-cal-ev-swatch { width: 11px; height: 11px; border-radius: 3px; }
+.lp-cal-ev-detail-cal { font-size: 0.86em; font-weight: 500; }
+.lp-cal-ev-detail-title { font-size: 1.15em; font-weight: 700; }
+.lp-cal-ev-status-pill {
+    font-size: 0.80em;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.lp-light .lp-cal-ev-status-pill { border-color: rgba(0, 0, 0, 0.16); }
+.lp-cal-ev-detail-when { font-size: 0.93em; }
+.lp-cal-ev-detail-rec { font-size: 0.86em; }
+.lp-cal-ev-detail-body { spacing: 7px; padding-right: 6px; padding-top: 2px; }
+.lp-cal-ev-sec-label { font-size: 0.78em; font-weight: 700; padding-top: 4px; }
+.lp-cal-ev-detail-text { font-size: 0.92em; }
+.lp-cal-ev-desc { font-size: 0.92em; }
+.lp-cal-ev-join-btn {
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(138, 180, 248, 0.45);
+    background-color: rgba(138, 180, 248, 0.12);
+    text-align: left;
+}
+.lp-light .lp-cal-ev-join-btn {
+    border-color: rgba(37, 99, 235, 0.40);
+    background-color: rgba(37, 99, 235, 0.08);
+}
+.lp-cal-ev-join-inner { spacing: 2px; }
+.lp-cal-ev-join-label { font-weight: 700; font-size: 0.94em; }
+.lp-cal-ev-link-btn {
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.03);
+    text-align: left;
+}
+.lp-light .lp-cal-ev-link-btn {
+    border-color: rgba(0, 0, 0, 0.12);
+    background-color: rgba(0, 0, 0, 0.03);
+}
+.lp-cal-ev-link-inner { spacing: 1px; }
+.lp-cal-ev-link-title { padding: 0; font-weight: 600; font-size: 0.91em; }
+.lp-cal-ev-link-url { font-size: 0.80em; }
+.lp-cal-ev-link-inline { padding: 1px 0; text-align: left; }
+.lp-cal-ev-guest { font-size: 0.87em; }
+
+.lp-cal-content { spacing: 12px; }
+.lp-cal-inspector {
+    border-left: 1px solid rgba(255, 255, 255, 0.11);
+    padding-left: 12px;
+    spacing: 4px;
+}
+.lp-light .lp-cal-inspector { border-color: rgba(0, 0, 0, 0.11); }
+.lp-cal-day-title { font-size: 1.05em; font-weight: 600; }
+.lp-cal-day-sub { font-size: 0.86em; padding-bottom: 6px; }
+.lp-cal-agenda-list { spacing: 7px; padding-right: 4px; }
+
+.lp-cal-ev-row {
+    spacing: 8px;
+    padding: 6px 4px;
+    border-radius: 4px;
+    background-color: transparent;
+    border: 0px solid transparent;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.lp-light .lp-cal-ev-row {
+    background-color: transparent;
+    border-color: rgba(0, 0, 0, 0.08);
+}
+.lp-cal-ev-active {
+    background-color: rgba(255, 255, 255, 0.09);
+}
+.lp-light .lp-cal-ev-active {
+    background-color: rgba(0, 0, 0, 0.08);
+}
+.lp-cal-ev-dot { margin-top: 4px; }
+.lp-cal-ev-body { spacing: 2px; }
+.lp-cal-ev-top { spacing: 8px; }
+.lp-cal-ev-time { font-size: 0.86em; font-weight: 600; }
+.lp-cal-ev-badge { font-size: 0.80em; }
+.lp-cal-ev-cal { font-size: 0.82em; }
+.lp-cal-ev-title { font-weight: 500; }
+.lp-cal-ev-loc { font-size: 0.84em; }
+.lp-cal-ev-btn { padding: 0; background-color: transparent; text-align: left; }
+
+.lp-cal-divider { height: 1px; background-color: rgba(255, 255, 255, 0.10); margin: 6px 0 4px 0; }
+.lp-light .lp-cal-divider { background-color: rgba(0, 0, 0, 0.10); }
+.lp-cal-up-head { font-size: 0.84em; font-weight: 600; padding-bottom: 2px; }
+.lp-cal-up-btn { padding: 2px 4px; border-radius: 4px; text-align: left; }
+.lp-cal-up-row { spacing: 7px; padding: 1px 0; }
+.lp-cal-up-text { font-size: 0.86em; }
+.lp-cal-empty-msg { padding: 6px 0; font-size: 0.9em; }
+
+/* Sharp theme consistency across Schedule, Tasks, Habits (bw_minimal, bw_noir, brutalist, angular, retro_arcade) */
+.lp-sharp .lp-cal-pill,
+.lp-sharp .lp-cal-filter-btn,
+.lp-sharp .lp-cal-pop-item,
+.lp-sharp .lp-cal-pop-check,
+.lp-sharp .lp-cal-ev-swatch,
+.lp-sharp .lp-cal-ev-join-btn,
+.lp-sharp .lp-cal-ev-link-btn,
+.lp-sharp .lp-cal-ev-status-pill,
+.lp-sharp .lp-cal-ev-row,
+.lp-sharp .lp-cal-up-btn,
+.lp-sharp .lp-cal-today-btn,
+.lp-sharp .lp-cal-drawer,
+.lp-sharp .lp-task-composer,
+.lp-sharp .lp-task-row,
+.lp-sharp .lp-proj-item,
+.lp-sharp .lp-task-check,
+.lp-sharp .lp-task-pick-proj,
+.lp-sharp .lp-task-due-chip,
+.lp-sharp .lp-task-add-btn,
+.lp-sharp .lp-task-chip,
+.lp-sharp .lp-task-proj-tag,
+.lp-sharp .lp-habit-mark,
+.lp-sharp .lp-habit-check,
+.lp-sharp .lp-habit-new-btn,
+.lp-sharp .lp-habit-step-btn,
+.lp-sharp .lp-habit-dot-btn,
+.lp-sharp .lp-habit-grid-cell,
+.lp-sharp .lp-habit-stat-pill { border-radius: 0px; }
+
+/* ==================== Tasks Tab (Super Productivity Minimalist B&W + Project Colors) ==================== */
+
+.lp-tasks-root { spacing: 8px; }
+.lp-tasks-main { spacing: 14px; }
+.lp-tasks-sidebar {
+    border-right: 1px solid rgba(255, 255, 255, 0.11);
+    padding-right: 10px;
+}
+.lp-light .lp-tasks-sidebar { border-color: rgba(0, 0, 0, 0.11); }
+.lp-tasks-proj-list { spacing: 3px; padding-right: 4px; }
+.lp-proj-item {
+    padding: 5px 8px;
+    border-radius: 6px;
+    text-align: left;
+}
+.lp-proj-row { spacing: 8px; }
+.lp-proj-cnt { font-size: 0.85em; font-weight: 600; }
+
+.lp-tasks-pane { spacing: 8px; }
+.lp-task-composer {
+    spacing: 6px;
+    padding: 5px 7px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.lp-light .lp-task-composer {
+    background-color: rgba(0, 0, 0, 0.025);
+    border-color: rgba(0, 0, 0, 0.14);
+}
+.lp-task-entry {
+    background-color: transparent;
+    border: 0px solid transparent;
+    box-shadow: none;
+    color: #eef1f5;
+    padding: 2px 6px;
+    min-height: 22px;
+}
+.lp-light .lp-task-entry { color: #14161a; }
+.lp-task-pick-proj, .lp-task-due-chip, .lp-task-add-btn {
+    min-height: 22px;
+    padding: 0 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    font-size: 0.86em;
+}
+.lp-light .lp-task-pick-proj,
+.lp-light .lp-task-due-chip,
+.lp-light .lp-task-add-btn { border-color: rgba(0, 0, 0, 0.14); }
+.lp-task-add-btn { font-weight: 600; }
+
+.lp-tasks-list { spacing: 0px; padding-right: 4px; }
+.lp-task-row {
+    spacing: 9px;
+    padding: 7px 6px;
+    border-radius: 4px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.lp-light .lp-task-row {
+    background-color: transparent;
+    border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+.lp-task-tracking {
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    background-color: rgba(255, 255, 255, 0.06);
+}
+.lp-light .lp-task-tracking {
+    border: 1px solid rgba(0, 0, 0, 0.32);
+    background-color: rgba(0, 0, 0, 0.05);
+}
+.lp-task-row-done { opacity: 145; }
+.lp-task-check {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1.5px solid rgba(255, 255, 255, 0.45);
+    background-color: transparent;
+    padding: 0;
+}
+.lp-light .lp-task-check { border-color: rgba(0, 0, 0, 0.45); }
+.lp-task-check-done {
+    background-color: #eef1f5;
+    border-color: #eef1f5;
+    color: #0b0d10;
+}
+.lp-light .lp-task-check-done {
+    background-color: #14161a;
+    border-color: #14161a;
+    color: #ffffff;
+}
+.lp-task-check-glyph { font-size: 0.78em; font-weight: 700; }
+.lp-task-mid { spacing: 2px; }
+.lp-task-title-done { text-decoration: line-through; }
+.lp-task-meta { spacing: 6px; }
+.lp-task-chip {
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 0.80em;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.lp-light .lp-task-chip { border-color: rgba(0, 0, 0, 0.12); }
+.lp-task-chip-today {
+    background-color: rgba(255, 255, 255, 0.12);
+    font-weight: 600;
+}
+.lp-light .lp-task-chip-today { background-color: rgba(0, 0, 0, 0.09); }
+.lp-task-time { font-size: 0.82em; }
+.lp-task-proj-tag {
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 0.80em;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.lp-light .lp-task-proj-tag { border-color: rgba(0, 0, 0, 0.10); }
+.lp-task-track-btn { min-width: 22px; min-height: 20px; padding: 0 5px; font-size: 0.82em; }
+.lp-tasks-footer { padding-top: 2px; }
+.lp-task-status { font-size: 0.82em; }
+
+/* ==================== Habits Tab (Synergized Heatmap Sections) ==================== */
+
+.lp-habits-root { spacing: 6px; }
+.lp-habits-bar { padding: 0 2px 4px 2px; border-bottom: 1px solid rgba(255, 255, 255, 0.10); }
+.lp-light .lp-habits-bar { border-color: rgba(0, 0, 0, 0.10); }
+.lp-habits-list { spacing: 10px; padding-right: 4px; }
+.lp-habit-section {
+    spacing: 4px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.lp-light .lp-habit-section { border-color: rgba(0, 0, 0, 0.08); }
+.lp-habit-mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    font-size: 0.78em;
+    font-weight: 700;
+    text-align: center;
+}
+.lp-light .lp-habit-mark { border-color: rgba(0, 0, 0, 0.35); }
+.lp-habit-mark-done {
+    background-color: #eef1f5;
+    color: #0b0d10;
+    border-color: #eef1f5;
+}
+.lp-light .lp-habit-mark-done {
+    background-color: #14161a;
+    color: #ffffff;
+    border-color: #14161a;
+}
+.lp-habit-empty { padding: 24px 8px; text-align: center; }
+
+.lp-habit-new-btn {
+    min-height: 20px;
+    padding: 0 8px;
+    border-radius: 5px;
+    font-size: 0.84em;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.lp-light .lp-habit-new-btn { border-color: rgba(0, 0, 0, 0.16); }
+.lp-habit-composer { margin-bottom: 2px; }
+
+.lp-habit-check-row { spacing: 10px; }
+.lp-habit-7d-strip { spacing: 4px; padding: 0 4px; }
+.lp-habit-dot-btn {
+    width: 11px;
+    height: 11px;
+    min-width: 11px;
+    min-height: 11px;
+    padding: 0;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.lp-light .lp-habit-dot-btn { border-color: rgba(0, 0, 0, 0.25); }
+.lp-habit-dot-today { border-width: 1.5px; }
+
+.lp-habit-steppers { spacing: 4px; }
+.lp-habit-step-btn {
+    min-width: 22px;
+    min-height: 20px;
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 0.85em;
+    font-weight: 600;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.lp-light .lp-habit-step-btn { border-color: rgba(0, 0, 0, 0.16); }
+
+.lp-habit-grid-head {
+    spacing: 4px;
+    padding: 4px 6px 6px 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+.lp-light .lp-habit-grid-head { border-color: rgba(0, 0, 0, 0.14); }
+.lp-habit-grid-row { spacing: 4px; padding: 7px 6px; }
+.lp-habit-grid-name { min-width: 110px; spacing: 1px; }
+.lp-habit-grid-col-lbl {
+    width: 34px;
+    font-size: 0.78em;
+    text-align: center;
+}
+.lp-habit-grid-score-lbl {
+    width: 38px;
+    font-size: 0.80em;
+    text-align: right;
+}
+.lp-habit-grid-cell {
+    width: 34px;
+    height: 24px;
+    padding: 0;
+    border-radius: 5px;
+    font-size: 0.82em;
+    font-weight: 600;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background-color: rgba(255, 255, 255, 0.03);
+}
+.lp-light .lp-habit-grid-cell {
+    border-color: rgba(0, 0, 0, 0.16);
+    background-color: rgba(0, 0, 0, 0.02);
+}
+
+.lp-habit-stats-strip { spacing: 8px; padding-bottom: 4px; }
+.lp-habit-stat-pill {
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background-color: rgba(255, 255, 255, 0.03);
+    spacing: 2px;
+}
+.lp-light .lp-habit-stat-pill {
+    border-color: rgba(0, 0, 0, 0.12);
+    background-color: rgba(0, 0, 0, 0.025);
+}
+
+/* Quiet Precision · native workspace hierarchy and interaction states */
+.lp-toolbar {
+    min-height: 32px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid rgba(167, 175, 184, 0.20);
+}
+.lp-toolbar-tools {
+    padding-left: 6px;
+    border-left: 1px solid rgba(167, 175, 184, 0.25);
+}
+.lifeprint .lp-tab-modes {
+    padding: 0;
+    spacing: 3px;
+    background-color: transparent;
+    border-width: 0;
+    border-radius: 0;
+}
+.lifeprint .lp-tab-modes .lp-mode-button {
+    min-height: 29px;
+    padding: 0 8px;
+    border-radius: 0;
+    font-weight: 600;
+}
+.lifeprint .lp-tab-modes .lp-active {
+    background-color: transparent;
+}
+.lp-primary-tab-label { spacing: 3px; }
+.lp-primary-tab-line { height: 2px; background-color: #90b9e5; }
+.lp-light .lp-primary-tab-line { background-color: #315f91; }
+.lp-bw .lp-primary-tab-line { background-color: #ffffff; }
+.lp-bw.lp-light .lp-primary-tab-line { background-color: #0a0a0a; }
+.lifeprint .lp-calendar-modes { border-width: 0; padding: 2px; }
+.lifeprint .lp-calendar-modes .lp-mode-button { min-height: 24px; }
+.lifeprint .lp-button:focus, .lifeprint .lp-task-check:focus,
+.lifeprint .lp-habit-dot-btn:focus, .lifeprint .lp-habit-grid-cell:focus,
+.lifeprint .lp-cal-canvas-wrap:focus, .lp-day-popup .lp-button:focus,
+.lp-day-popup .lp-link:focus {
+    box-shadow: inset 0 0 0 2px #90b9e5;
+}
+.lp-light .lp-button:focus, .lp-light .lp-task-check:focus, .lp-light .lp-habit-dot-btn:focus,
+.lp-light .lp-habit-grid-cell:focus, .lp-light .lp-cal-canvas-wrap:focus,
+.lp-day-popup.lp-light .lp-button:focus, .lp-day-popup.lp-light .lp-link:focus {
+    box-shadow: inset 0 0 0 2px #315f91;
+}
+.lp-sync-status { padding: 0 6px; font-size: 0.90em; font-weight: 600; }
+.lp-intensity-legend { spacing: 5px; padding: 4px 1px 1px 1px; }
+.lp-intensity-legend .lp-muted { font-size: 0.88em; }
+.lp-legend-cell { width: 9px; height: 9px; border-radius: 2px; background-color: #a7afb8; }
+.lp-light .lp-legend-cell { background-color: #525f6a; }
+.lp-day-key { border: 2px solid #90b9e5; }
+.lp-light .lp-day-key { border-color: #315f91; }
+.lp-summary-head { border-bottom: 1px solid rgba(167, 175, 184, 0.23); }
+.lp-summary-value { font-weight: 700; }
+.lp-light .lp-summary-head { border-color: rgba(82, 95, 106, 0.22); }
+.lp-theme-seamless_dark .lp-muted, .lp-theme-seamless_dark .lp-total,
+.lp-theme-seamless_dark .lp-button { color: #a7afb8; }
+.lp-theme-seamless_dark .lp-active,
+.lp-theme-seamless_dark .lp-button:focus { color: #e9edf0; }
+.lp-theme-seamless_light .lp-muted, .lp-theme-seamless_light .lp-total,
+.lp-theme-seamless_light .lp-button { color: #525f6a; }
+.lp-theme-seamless_light .lp-active,
+.lp-theme-seamless_light .lp-button:focus { color: #20262b; }
+
+.lp-list-head { min-height: 24px; spacing: 8px; }
+.lp-list-section { padding: 10px 6px 3px 6px; }
+.lp-tasks-sidebar { padding: 6px; border-right: 1px solid rgba(167, 175, 184, 0.23); padding-right: 8px; }
+.lp-tasks-sidebar .lp-proj-item { padding: 4px 8px; min-height: 23px; }
+.lp-tasks-sidebar .lp-proj-row { text-align: left; }
+.lp-tasks-sidebar .lp-proj-name { text-align: left; }
+.lp-task-search { padding: 7px 9px; }
+.lp-task-title-button { padding: 2px 5px; text-align: left; }
+.lp-task-title-button .lp-task-title { color: #e9edf0; }
+.lp-light .lp-task-title-button .lp-task-title { color: #20262b; }
+.lp-task-title-button .lp-task-title-done { color: #a7afb8; }
+.lp-light .lp-task-title-button .lp-task-title-done { color: #525f6a; }
+.lp-task-row-done { opacity: 255; }
+.lp-task-row { padding: 4px 6px; }
+.lp-task-check { padding: 2px; }
+.lp-task-date,.lp-task-time { font-size: 0.92em; }
+.lp-task-overdue { color: #e6b283; }
+.lp-light .lp-task-overdue { color: #805125; }
+.lp-task-chip, .lp-task-proj-tag, .lp-light .lp-task-chip, .lp-light .lp-task-proj-tag { border-width: 0; }
+.lp-task-project-name { max-width: 104px; }
+.lp-task-track-btn { min-width: 26px; min-height: 26px; }
+.lp-task-group { min-height: 28px; padding: 3px 8px; text-align: left; font-weight: 600; }
+.lp-task-detail { padding: 6px 8px 8px 36px; spacing: 4px; background-color: rgba(167, 175, 184, 0.11); }
+.lp-habits-host { padding-top: 1px; }
+.lp-habits-bar { min-height: 30px; spacing: 8px; }
+.lp-habit-check-row { min-height: 34px; padding: 6px; }
+.lp-habit-history-day { spacing: 2px; font-size: 0.84em; }
+.lp-habit-7d-strip { padding-left: 8px; }
+.lp-habit-step-btn { min-height: 24px; min-width: 26px; }
+
+.lp-theme-seamless_dark .lp-tasks-sidebar, .lp-theme-seamless_dark .lp-cal-inspector {
+    background-color: rgba(23, 26, 30, 0.70);
+    border-radius: 6px;
+}
+.lp-theme-seamless_light .lp-tasks-sidebar, .lp-theme-seamless_light .lp-cal-inspector {
+    background-color: rgba(246, 247, 247, 0.84);
+    border-radius: 6px;
+}
+.lp-theme-seamless_dark .lp-task-composer, .lp-theme-seamless_dark .lp-habits-bar {
+    background-color: rgba(23, 26, 30, 0.84);
+    border-radius: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+.lp-theme-seamless_light .lp-task-composer, .lp-theme-seamless_light .lp-habits-bar {
+    background-color: rgba(246, 247, 247, 0.92);
+    border-radius: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+}
+.lp-cal-ev-row { padding: 6px 7px; }
+.lp-cal-day-title { font-size: 1.12em; }
+.lp-cal-ev-title { font-weight: 600; }
+
+.lp-command-shade { background-color: rgba(9, 11, 14, 0.52); }
+.lp-command-palette { padding: 8px; spacing: 6px; background-color: #171a1e; }
+.lp-command-palette.lp-light { background-color: #f6f7f7; }
+.lp-command-input { min-height: 28px; padding: 4px 8px; }
+.lp-command-results { spacing: 1px; }
+.lp-command-result { min-height: 26px; padding: 1px 8px; text-align: left; }
+.lp-command-empty { padding: 6px 8px; }
+
+.lp-bw .lp-day-key { border-color: #fafafa; }
+.lp-bw.lp-light .lp-day-key { border-color: #0a0a0a; }
+.lp-bw .lp-task-title-button .lp-task-title { color: #fafafa; }
+.lp-bw.lp-light .lp-task-title-button .lp-task-title { color: #0a0a0a; }

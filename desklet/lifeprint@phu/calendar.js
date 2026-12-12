@@ -70,12 +70,12 @@ function geometry(year, width, cellSize, gap, scale, maxHeight=0, stretch=false,
             pitchX:pitch,pitchY:pitch,cellWidth:cell,cellHeight:cell,cellRadius,height:Math.ceil(top+7*pitch)};
     }
     const top = showAxes
-        ? (maxHeight > 0 ? Math.min(20 * scale, Math.max(11 * scale, Math.floor(maxHeight * 0.2))) : 20 * scale)
+        ? (maxHeight > 0 ? Math.min(20 * scale, maxHeight * 0.4, Math.max(11 * scale, Math.floor(maxHeight * 0.2))) : 20 * scale)
         : 0;
-    const widthPitch = Math.max(2.5, (width - left) / columns);
+    const widthPitch = (width - left) / columns;
     let pitch = stretch ? widthPitch : Math.min((cellSize + gap) * scale, widthPitch);
     if (maxHeight > 0) {
-        const heightPitch = Math.max(3.2 * scale, (maxHeight - top) / 7);
+        const heightPitch = (maxHeight - top) / 7;
         pitch = Math.min(pitch, heightPitch);
     }
     const gapRatio = gap / Math.max(1, cellSize + gap);
@@ -95,9 +95,7 @@ function rangeGeometry(range, width, cellSize, gap, scale, maxHeight=0, stretch=
         const cellWidth = Math.max(2, (width - 6 * gapX) / 7);
         const pitchX = cellWidth + gapX;
         const idealH = Math.round(82 * scale);
-        const minH = Math.round((width < 220 * scale ? 42 : 56) * scale);
-        const maxH = maxHeight > 0 ? Math.max(minH, Math.min(Math.round(94 * scale), Math.floor(maxHeight))) : idealH;
-        const cellHeight = Math.max(minH, Math.min(idealH, maxH));
+        const cellHeight = Math.min(idealH, maxHeight > 0 ? maxHeight : Infinity);
         const cellRadius = radius <= 0 ? 0 : Math.min(cellWidth / 2, cellHeight / 2, Math.max(radius * scale * 3.0, 6.5 * scale));
         return {mode:'week',start,offset:0,length,columns:7,rows:1,width,left:0,top:0,
             pitchX,pitchY:cellHeight,cellWidth,cellHeight,cellRadius,height:Math.ceil(cellHeight)};
@@ -109,13 +107,13 @@ function rangeGeometry(range, width, cellSize, gap, scale, maxHeight=0, stretch=
     const gapX = Math.min(width * 0.028, Math.max(1.5 * scale, (gap + 1) * scale));
     const cellWidth = Math.max(2, (width - (columns - 1) * gapX) / columns);
     const pitchX = cellWidth + gapX;
-    const gapY = Math.max(2.5 * scale, Math.min(6 * scale, (gap + 2) * scale));
+    const gapY = Math.min(maxHeight > 0 ? maxHeight / (2 * rows) : Infinity,
+        Math.max(2.5 * scale, Math.min(6 * scale, (gap + 2) * scale)));
     const idealCellH = Math.round((rows === 2 ? 44 : 23) * scale);
-    const minCellH = Math.round((width < 220 * scale ? 16 : (rows === 2 ? 32 : 18)) * scale);
     let cellHeight = idealCellH;
     if (maxHeight > 0) {
-        const fitted = Math.floor((maxHeight - (rows - 1) * gapY) / rows);
-        cellHeight = Math.max(minCellH, Math.min(Math.round(52 * scale), fitted));
+        const fitted = (maxHeight - (rows - 1) * gapY) / rows;
+        cellHeight = Math.min(Math.round(52 * scale), fitted < 1 ? fitted : Math.floor(fitted));
     }
     const pitchY = cellHeight + gapY;
     const cellRadius = radius <= 0 ? 0 : Math.min(cellWidth / 2, cellHeight / 2, Math.max(radius * scale * 2.5, 5.5 * scale));
@@ -329,8 +327,8 @@ function contrastInk(bgRgb, light) {
 function themeColors(theme, light) {
     const ground = theme?.surfaceRgb ? rgbUnit(theme.surfaceRgb) : (light ? [0.980, 0.984, 0.992] : [0.067, 0.078, 0.106]);
     const id = theme?.id || (light ? 'light' : 'dark');
-    if (id === 'seamless_dark') return { ground: [0, 0, 0], ink: [0.929, 0.937, 0.949], outline: [0.18, 0.184, 0.196], muted: [0.490, 0.510, 0.549], emptyBg: [0.067, 0.067, 0.071], emptyBorder: [0.16, 0.165, 0.176], emptyRgba: [1, 1, 1, 0.068], emptyBorderRgba: [1, 1, 1, 0.12], futureAlpha: 0.022 };
-    if (id === 'seamless_light') return { ground: [1, 1, 1], ink: [0.078, 0.086, 0.102], outline: [0.84, 0.85, 0.87], muted: [0.443, 0.463, 0.502], emptyBg: [0.945, 0.945, 0.950], emptyBorder: [0.84, 0.85, 0.87], emptyRgba: [0, 0, 0, 0.055], emptyBorderRgba: [0, 0, 0, 0.11], futureAlpha: 0.020 };
+    if (id === 'seamless_dark') return { ground: [0, 0, 0], ink: [0.929, 0.937, 0.949], outline: [0.18, 0.184, 0.196], muted: [0.655, 0.686, 0.722], emptyBg: [0.067, 0.067, 0.071], emptyBorder: [0.16, 0.165, 0.176], emptyRgba: [1, 1, 1, 0.068], emptyBorderRgba: [1, 1, 1, 0.12], futureAlpha: 0.022 };
+    if (id === 'seamless_light') return { ground: [1, 1, 1], ink: [0.078, 0.086, 0.102], outline: [0.84, 0.85, 0.87], muted: [0.322, 0.373, 0.416], emptyBg: [0.945, 0.945, 0.950], emptyBorder: [0.84, 0.85, 0.87], emptyRgba: [0, 0, 0, 0.055], emptyBorderRgba: [0, 0, 0, 0.11], futureAlpha: 0.020 };
     if (id === 'bw_minimal') return { ground: [1, 1, 1], ink: [0.039, 0.039, 0.039], outline: [0.039, 0.039, 0.039], muted: [0.039, 0.039, 0.039], emptyBg: [1, 1, 1], emptyBorder: [0.039, 0.039, 0.039] };
     if (id === 'bw_noir') return { ground: [0.039, 0.039, 0.039], ink: [0.980, 0.980, 0.980], outline: [0.980, 0.980, 0.980], muted: [0.980, 0.980, 0.980], emptyBg: [0.039, 0.039, 0.039], emptyBorder: [0.980, 0.980, 0.980] };
     if (id === 'cartoon') return { ground, ink: [0.102, 0.086, 0.208], outline: [0.102, 0.086, 0.208], muted: [0.337, 0.314, 0.478], emptyBg: [0.969, 0.941, 0.847], emptyBorder: [0.102, 0.086, 0.208] };
@@ -1051,4 +1049,4 @@ function paint(cr, g, cells, view) {
 }
 
 module.exports = {geometry, rangeGeometry, preferredWidth, calendarCells, iso, bounds, dayBounds, hit, paint, intensity,
-    axisLabels, computerTimePalette, tilePalette, contrastInk, resolveTheme, rangeFor, rangeDates, moveDate, rangeTitle, dateRange};
+    axisLabels, computerTimePalette, tilePalette, themeColors, contrastInk, resolveTheme, rangeFor, rangeDates, moveDate, rangeTitle, dateRange};

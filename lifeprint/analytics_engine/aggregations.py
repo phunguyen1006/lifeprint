@@ -9,7 +9,7 @@ from .selectors import DateWindow, earliest_recorded_date, iter_dates
 from .types import DAILY_METRIC_DEFS, MIN_YEAR, MONTH_NAMES, get_capability
 
 
-def build_daily_matrix(sources_data: dict, today: date) -> dict:
+def build_daily_matrix(sources_data: dict, today: date, *, demo=False) -> dict:
     """
     Build normalized, deduplicated daily lookup tables across all registered sources.
     Explicitly separates 0 (inactive day) from None (metric unavailable, e.g. untimed summary).
@@ -99,6 +99,15 @@ def build_daily_matrix(sources_data: dict, today: date) -> dict:
             return source_days["local_git"].get(d, 0) if "local_git" in configured_sources else None
         return None
 
+    def recorded(src, day):
+        return day in source_days[src] or (demo and src in configured_sources)
+
+    def observed_metric(metric_id, day):
+        src = metric_sources[metric_id]
+        return metric_value(metric_id, day) if recorded(src, day) else None
+
+    metric_sources = {metric["id"]: metric["source"] for metric in DAILY_METRIC_DEFS}
+
     return {
         "today": today_str,
         "source_days": source_days,
@@ -107,6 +116,8 @@ def build_daily_matrix(sources_data: dict, today: date) -> dict:
         "anki_minutes": anki_minutes,
         "sp_tasks": sp_tasks,
         "metric_value": metric_value,
+        "recorded": recorded,
+        "observed_metric": observed_metric,
     }
 
 

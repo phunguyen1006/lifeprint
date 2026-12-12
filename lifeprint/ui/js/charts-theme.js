@@ -25,6 +25,7 @@
     const dark = document.documentElement.getAttribute('data-theme') === 'dark';
     return {
       dark: dark,
+      style: document.documentElement.getAttribute('data-style') || (dark ? 'dark' : 'light'),
       bg: get('--bg-primary', dark ? '#0A0A0A' : '#FFFFFF'),
       card: get('--bg-card', dark ? '#141414' : '#FFFFFF'),
       text: get('--text-primary', dark ? '#FAFAFA' : '#111111'),
@@ -36,6 +37,14 @@
       crosshair: get('--chart-crosshair', dark ? '#737373' : '#A3A3A3'),
       areaFill: get('--chart-area-fill', dark ? 'rgba(245,245,245,0.07)' : 'rgba(23,23,23,0.06)'),
       emptyCell: get('--chart-empty-cell', dark ? '#171717' : '#F3F3F3'),
+      accent: get('--accent-primary', dark ? '#7BA7E1' : '#2563EB'),
+      activeBg: get('--active-bg', dark ? '#FAFAFA' : '#111111'),
+      activeFg: get('--active-fg', dark ? '#111111' : '#FFFFFF'),
+      positive: get('--positive', dark ? '#4ADE80' : '#15803D'),
+      negative: get('--negative', dark ? '#F87171' : '#B91C1C'),
+      font: get('--font-sans', 'Ubuntu, Noto Sans, sans-serif'),
+      monoFont: get('--font-mono', 'ui-monospace, monospace'),
+      radiusSm: get('--radius-sm', '6px'),
       heat: [
         get('--chart-empty-cell', dark ? '#171717' : '#F3F3F3'),
         get('--chart-heat-1', dark ? '#333333' : '#D9D9D9'),
@@ -54,6 +63,7 @@
       tooltipBg: get('--tooltip-bg', dark ? 'rgba(20,20,20,0.97)' : 'rgba(255,255,255,0.97)'),
       tooltipBorder: get('--tooltip-border', dark ? '#333333' : '#D4D4D4'),
       tooltipText: get('--tooltip-text', dark ? '#FAFAFA' : '#111111'),
+      tooltipShadow: get('--tooltip-shadow', 'none'),
       reducedMotion: window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     };
   }
@@ -66,10 +76,10 @@
       padding: [8, 10],
       textStyle: {
         color: tokens.tooltipText,
-        fontFamily: 'Inter, Ubuntu, Noto Sans, sans-serif',
+        fontFamily: tokens.font,
         fontSize: 12
       },
-      extraCssText: 'box-shadow: none; border-radius: 6px;'
+      extraCssText: 'box-shadow: ' + tokens.tooltipShadow + '; border-radius: ' + tokens.radiusSm + ';'
     }, extra || {});
   }
 
@@ -81,7 +91,7 @@
       axisLabel: {
         color: tokens.sub,
         fontSize: 11,
-        fontFamily: 'Inter, Ubuntu, Noto Sans, sans-serif'
+        fontFamily: tokens.font
       },
       splitLine: {
         show: type === 'value',
@@ -282,6 +292,18 @@
     }
   }
 
+  function isMonochromeStyle(tokens) {
+    const s = (tokens && tokens.style) || '';
+    return s === 'mono' || s === 'bw_minimal' || s === 'bw_noir';
+  }
+
+  function resolveSeriesColor(tokens, rawHex, idx) {
+    if (isMonochromeStyle(tokens)) {
+      return tokens.series[idx % tokens.series.length];
+    }
+    return rawHex || tokens.series[idx % tokens.series.length];
+  }
+
   global.LP_CHARTS = {
     LINE_STYLES: LINE_STYLES,
     SYMBOLS: SYMBOLS,
@@ -291,6 +313,8 @@
     baseAxis: baseAxis,
     monochromeDataZoom: monochromeDataZoom,
     contrastTextForHex: contrastTextForHex,
+    isMonochromeStyle: isMonochromeStyle,
+    resolveSeriesColor: resolveSeriesColor,
     registry: new ChartRegistry()
   };
 })(window);

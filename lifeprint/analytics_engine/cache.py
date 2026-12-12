@@ -8,30 +8,16 @@ _CACHE: OrderedDict[tuple, object] = OrderedDict()
 _MAX_ENTRIES = 24
 
 
-def db_fingerprint(db, paths, cfg, demo: bool) -> tuple:
-    """Build a fast O(1) state signature so unchanged filter switches avoid re-scanning SQLite."""
+def db_fingerprint(db, paths, cfg, demo: bool, domains=("heatmaps",)) -> tuple:
+    """Build a revision key independent of sync-state and unrelated domain writes."""
     if demo:
         return ("demo", cfg.get("timezone", ""), cfg.get("anki-rollover", 4))
-    try:
-        db_stat = paths.db.stat()
-        wal_path = paths.db.with_name(paths.db.name + "-wal")
-        wal_stat = wal_path.stat() if wal_path.exists() else None
-        file_sig = tuple((s.st_dev, s.st_ino, s.st_ctime_ns, s.st_mtime_ns, s.st_size) if s else None
-                         for s in (db_stat, wal_stat))
-    except OSError:
-        file_sig = ()
-    rows = db.execute(
-        "SELECT source, stream FROM source_config ORDER BY source"
-    ).fetchall()
-    data_ver = db.execute("PRAGMA data_version").fetchone()[0]
+    stat = paths.db.stat()
+    revisions = db.execute("SELECT domain, revision FROM analytics_revisions ORDER BY domain")
     return (
-        "live",
-        str(paths.db),
-        file_sig,
-        data_ver,
-        tuple((r[0], r[1]) for r in rows),
-        cfg.get("timezone", ""),
-        cfg.get("anki-rollover", 4),
+        "live", str(paths.db), stat.st_dev, stat.st_ino,
+        tuple((domain, revision) for domain, revision in revisions if domain in domains),
+        cfg.get("timezone", ""), cfg.get("anki-rollover", 4),
     )
 
 
