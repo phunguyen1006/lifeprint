@@ -3,6 +3,7 @@ import math
 from datetime import date, timedelta
 
 from .config import CORE, SOURCES, file_lock, get_zone, now, thresholds, write_json
+from .workspace import completion_day, local_calendar
 from .database import anki_days, effective, local_day, productivity_days
 
 COMPUTER_TIME_CUTS = [120, 240, 360]
@@ -57,12 +58,15 @@ def schedule_snapshot(db, cfg, today):
     gcal_state = db.execute("SELECT status,last_sync_completed,last_error,note FROM sync_state WHERE source='gcal'").fetchone()
     sync_info = dict(gcal_state) if gcal_state else {"status": "pending", "last_sync_completed": None, "last_error": "", "note": ""}
     rows = db.execute(
-        """SELECT id,calendar_id,summary,start_date,end_date,start_time,end_time,all_day,location,url,description,meta_json
-           FROM calendar_events
+        """SELECT e.*, l.task_id AS linked_task FROM calendar_events e
+           LEFT JOIN calendar_task_links l ON l.calendar_id=e.calendar_id AND l.event_id=e.id
+             AND l.start_utc=e.start_utc
            WHERE end_date >= ? AND start_date <= ?
            ORDER BY start_date, all_day DESC, start_time, summary""",
         (win_start, win_end),
     ).fetchall()
+    blocks, local_events = local_calendar(db, date.fromisoformat(win_start), date.fromisoformat(win_end),
+                                          today, get_zone(cfg["timezone"]))
     counts = {}
     events = []
     for r in rows:
@@ -89,6 +93,9 @@ def schedule_snapshot(db, cfg, today):
             "url": r["url"],
             "desc": r["description"] if "description" in r.keys() else "",
         }
+        if r["linked_task"]:
+            ev_obj["taskId"] = r["linked_task"]
+        ev_obj["startUTC"] = r["start_utc"]
         for k in ("links", "recurrence", "status", "organizer", "attendees", "htmlLink"):
             if k in meta and meta[k]:
                 ev_obj[k] = meta[k]
@@ -113,9 +120,21 @@ def schedule_snapshot(db, cfg, today):
         "coveredFrom": r["covered_from"],
         "coveredThrough": r["covered_through"],
     } for r in cal_rows]
+    for block in blocks:
+        block["coveredFrom"] = block.pop("covered_from")
+        block["coveredThrough"] = block.pop("covered_through")
+        calendars.append(block)
+    for event in local_events:
+        events.append({"id": event["id"], "habitId": event["habit_id"], "cal": event["calendar_id"],
+                       "title": event["summary"], "startDate": event["start_date"], "endDate": event["end_date"],
+                       "startTime": event["start_time"], "endTime": event["end_time"], "allDay": False,
+                       "loc": "", "url": "", "desc": event["description"], "habitColor": event["color"]})
+    if blocks:
+        events.sort(key=lambda e: (e["startDate"], not e["allDay"], e["startTime"] or ""))
     return {
         "enabled": bool(cfg.get("gcal-enabled", True)),
         "sync": sync_info,
+        "window": [win_start, win_end],
         "calendars": calendars,
         "events": events,
     }
@@ -153,11 +172,11 @@ def tasks_snapshot(db, cfg, today):
     done_tasks = db.execute(
         """SELECT id,title,project_id,parent_id,due_day,is_done,done_on,time_spent,time_estimate
            FROM sp_tasks WHERE is_done=1
-           ORDER BY coalesce(done_on, modified, 0) DESC, sort_order ASC LIMIT 120"""
+           ORDER BY coalesce(done_on, modified, 0) DESC, sort_order ASC"""
     ).fetchall()
 
     counts = {}
-    for t in (*open_tasks, *done_tasks):
+    for t in (*open_tasks, *done_tasks[:120]):
         if t["parent_id"]:
             continue
         pid = t["project_id"] or "INBOX_PROJECT"
@@ -174,6 +193,7 @@ def tasks_snapshot(db, cfg, today):
         "totalCount": counts.get(p["id"], [0, 0])[1],
     } for p in proj_rows]
 
+    zone = get_zone(cfg["timezone"])
     items = [{
         "id": t["id"],
         "title": t["title"],
@@ -182,11 +202,17 @@ def tasks_snapshot(db, cfg, today):
         "dueDay": t["due_day"] or "",
         "isDone": bool(t["is_done"]),
         "doneOn": t["done_on"],
+        "doneDay": completion_day(t["done_on"], zone) if t["is_done"] else None,
         "timeSpent": t["time_spent"] or 0,
         "timeEstimate": t["time_estimate"] or 0,
         "pending": t["id"] in pending_ids,
     } for t in (*open_tasks, *done_tasks)]
 
+    # The general Done list stays bounded. Resolve older days directly by local date.
+    history = {}
+    for item in items[len(open_tasks)+120:]:
+        if item["doneDay"] and not item["parentId"]:
+            history.setdefault(item["doneDay"], []).append(item)
     return {
         "apiConfigured": bool(api_state.get("configured")),
         "apiConnected": bool(api_state.get("connected")),
@@ -197,72 +223,36 @@ def tasks_snapshot(db, cfg, today):
         "attention": attention,
         "currentTaskId": api_state.get("current_task_id") or "",
         "projects": projects,
-        "items": items,
+        "items": items[:len(open_tasks)+120],
+        "history": history,
+        "workMinutes": {row[0]: row[1] for row in db.execute(
+            "SELECT day,sum(milliseconds)/60000.0 FROM sp_task_work GROUP BY day")},
     }
 
 
-def habits_snapshot(db, cfg, today):
-    today_iso = today.isoformat()
-    habit_rows = db.execute(
-        """SELECT id,title,type,is_enabled,is_on,is_track_streaks,streak_min_value,source
-           FROM sp_habits WHERE is_enabled=1 ORDER BY sort_order ASC, lower(title)"""
-    ).fetchall()
-    day_rows = db.execute("SELECT habit_id,day,value FROM sp_habit_days WHERE value>0").fetchall()
-    day_map = {}
-    for row in day_rows:
-        day_map.setdefault(row["habit_id"], {})[row["day"]] = int(row["value"])
-
-    items = []
-    completed_today = 0
-    for h in habit_rows:
-        hid = h["id"]
-        min_val = max(1, int(h["streak_min_value"] or 1))
-        days = day_map.get(hid, {})
-        today_val = int(days.get(today_iso, 0))
-        if today_val >= min_val:
-            completed_today += 1
-        cursor_day = today if today_val >= min_val else (today - timedelta(days=1))
-        cur_streak = 0
-        while int(days.get(cursor_day.isoformat(), 0)) >= min_val:
-            cur_streak += 1
-            cursor_day -= timedelta(days=1)
-        completed_sorted = sorted(d for d, v in days.items() if v >= min_val and d <= today_iso)
-        best_streak = 0
-        if completed_sorted:
-            run = 1
-            prev_dt = date.fromisoformat(completed_sorted[0])
-            best_streak = 1
-            for s in completed_sorted[1:]:
-                cur_dt = date.fromisoformat(s)
-                run = run + 1 if (cur_dt - prev_dt).days == 1 else 1
-                if run > best_streak:
-                    best_streak = run
-                prev_dt = cur_dt
-        total_days = sum(1 for v in days.values() if v >= min_val)
+def habits_snapshot(db, cfg, today, source_days=None):
+    from .habits import due, rows, streaks
+    items, archived = [], []
+    key = today.isoformat()
+    for h in rows(db, key, source_days, get_zone(cfg["timezone"])):
+        p = h["prefs"]
+        if not h["is_enabled"]:
+            if h["source"] == "local" or p.get("archived"):
+                archived.append({"id": h["id"], "title": h["title"]})
+            continue
+        current, best, count = streaks(h, today)
         items.append({
-            "id": hid,
-            "title": h["title"],
-            "type": h["type"],
-            "source": h["source"] or "super_productivity",
-            "isOn": bool(h["is_on"]),
-            "isTrackStreaks": bool(h["is_track_streaks"]),
-            "streakMinValue": min_val,
-            "todayValue": today_val,
-            "currentStreak": cur_streak,
-            "longestStreak": best_streak,
-            "totalDays": total_days,
-            "days": days,
+            "id": h["id"], "title": h["title"], "type": h["type"], "source": h["source"],
+            "isOn": bool(h["is_on"]), "isTrackStreaks": bool(h["is_track_streaks"]),
+            "streakMinValue": h["streak_min_value"], "todayValue": h["values"].get(key, 0),
+            "currentStreak": current, "longestStreak": best, "totalDays": count,
+            "days": h["values"], "due": due(h, key), "linked": h.get("linked", {}),
+            **{k: v for k, v in p.items() if not k.startswith("_")},
         })
-    return {
-        "summary": {
-            "enabledCount": len(items),
-            "completedTodayCount": completed_today,
-        },
-        "items": items,
-        "archived": [dict(row) for row in db.execute(
-            "SELECT id,title FROM sp_habits WHERE is_enabled=0 AND source='local' ORDER BY lower(title)"
-        )],
-    }
+    pending = [h for h in items if h["due"]]
+    return {"summary": {"enabledCount": len(pending),
+                        "completedTodayCount": sum(h["todayValue"] >= h["streakMinValue"] for h in pending)},
+            "items": items, "archived": archived}
 
 
 def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
@@ -342,7 +332,7 @@ def snapshot(db, cfg, moment=None, *, cache=None):
     return {**data,
             "schedule": schedule_snapshot(db, cfg, today),
             "tasks": tasks_snapshot(db, cfg, today),
-            "habits": habits_snapshot(db, cfg, today),
+            "habits": habits_snapshot(db, cfg, today, {k: v["days"] for k, v in data["sources"].items()}),
             "auto_sync": cfg["auto-sync"], "enabled": cfg["enabled"]}
 
 
@@ -352,6 +342,13 @@ def publish(db, paths, cfg, *, data_changed=True, cache=None):
         try:
             obj = snapshot(db, cfg, cache=cache)
             revisions = dict(db.execute("SELECT domain,revision FROM analytics_revisions"))
+            habits = obj["habits"]["items"]
+            # Even manual habits compare against recorded activity in Statistics.
+            revisions["habits"] = [revisions["habits"], revisions["heatmaps"]]
+            if any(h.get("tasks") for h in habits):
+                revisions["habits"].append(revisions["tasks"])
+            if any(h.get("block") for h in habits):
+                revisions["schedule"] = [revisions["schedule"], revisions["habits"]]
             # Include connection transitions without invalidating on every successful poll.
             revisions["tasks"] = [revisions["tasks"], obj["tasks"]["apiConnected"]]
             revisions["heatmaps"] = [revisions["heatmaps"], [obj["sources"][s]["status"] for s in SOURCES]]

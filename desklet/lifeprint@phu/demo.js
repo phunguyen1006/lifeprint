@@ -146,8 +146,8 @@ function exampleTasks(today) {
         {id: 'dt_4', title: '20 tactical puzzles', projectId: 'demo:chess', parentId: '', dueDay: '', isDone: false, doneOn: null, timeSpent: 0, timeEstimate: 900000, pending: false},
         {id: 'dt_5', title: 'Clean desk & organize notes', projectId: 'INBOX_PROJECT', parentId: '', dueDay: today, isDone: false, doneOn: null, timeSpent: 0, timeEstimate: 600000, pending: false},
         {id: 'dt_6', title: 'Reply mentor feedback', projectId: 'INBOX_PROJECT', parentId: '', dueDay: '', isDone: false, doneOn: null, timeSpent: 0, timeEstimate: 0, pending: false},
-        {id: 'dt_7', title: 'Shadowing practice audio track 12', projectId: 'demo:study', parentId: '', dueDay: today, isDone: true, doneOn: Date.now(), timeSpent: 1200000, timeEstimate: 1200000, pending: false},
-        {id: 'dt_8', title: 'Setup weekly review checklist', projectId: 'INBOX_PROJECT', parentId: '', dueDay: today, isDone: true, doneOn: Date.now(), timeSpent: 300000, timeEstimate: 300000, pending: false}
+        {id: 'dt_7', title: 'Shadowing practice audio track 12', projectId: 'demo:study', parentId: '', dueDay: today, isDone: true, doneDay: today, doneOn: Date.now(), timeSpent: 1200000, timeEstimate: 1200000, pending: false},
+        {id: 'dt_8', title: 'Setup weekly review checklist', projectId: 'INBOX_PROJECT', parentId: '', dueDay: today, isDone: true, doneDay: today, doneOn: Date.now(), timeSpent: 300000, timeEstimate: 300000, pending: false}
     ];
     return {
         apiConfigured: false,
@@ -175,13 +175,13 @@ function exampleHabits(today = '2024-11-26') {
             {
                 id: 'dh_read', title: 'Reading', type: 'ClickCounter', isOn: false,
                 isTrackStreaks: true, streakMinValue: 1, todayValue: 1,
-                currentStreak: 5, totalDays: 14,
+                currentStreak: 5, longestStreak: 5, totalDays: 14,
                 days: mkDays([0, -1, -2, -3, -4, -6, -7, -9, -10, -12, -14, -15, -18, -21])
             },
             {
                 id: 'dh_stretch', title: 'Stretching', type: 'ClickCounter', isOn: false,
                 isTrackStreaks: true, streakMinValue: 1, todayValue: 0,
-                currentStreak: 3, totalDays: 9,
+                currentStreak: 3, longestStreak: 3, totalDays: 9,
                 days: mkDays([-1, -2, -3, -5, -8, -9, -11, -15, -20])
             }
         ]

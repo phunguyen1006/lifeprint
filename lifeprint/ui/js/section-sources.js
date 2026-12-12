@@ -193,6 +193,16 @@
     });
 
     const d = sa[state.activeSource];
+    let note=document.getElementById('source-context');
+    if (!note) {
+      note=document.createElement('p');
+      note.id='source-context';
+      note.className='report-note';
+      bodyEl.before(note);
+    }
+    note.textContent=d?'Longest streak in range · '+d.best_streak+' days'+
+      (d.peak_hour==null?'':'   /   Peak recorded hour · '+String(d.peak_hour).padStart(2,'0')+':00'):'';
+
     if (!d) {
       bodyEl.innerHTML = global.LP_UI.emptyStateHtml('Connect an activity source to view analytics.', '');
       return;
@@ -589,8 +599,11 @@
   }
 
   function render(payload, appActions) {
+    if (payload.active_tab==='life') return renderXpSection(payload, appActions);
+    if (payload.selected_sources.length===1 && payload!==state.payload)
+      state.activeSource=payload.selected_sources[0];
+    state.payload=payload;
     renderActiveSourceView(payload, appActions);
-    renderXpSection(payload, appActions);
   }
 
   function bindControls(getPayload, appActions) {

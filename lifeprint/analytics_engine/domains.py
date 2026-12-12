@@ -125,6 +125,10 @@ def _split_timed_minutes_by_day(
     return {}, max(0, min(23, sh)), total_min
 
 
+def _demo_focus(day):
+    return 15 + (date.fromisoformat(day).toordinal() * 17) % 60
+
+
 def _demo_schedule_rows(overall_start: date, overall_end: date, today: date, zone: ZoneInfo):
     """Deterministic multi-calendar demo dataset isolated from SQLite."""
     calendars = [
@@ -394,6 +398,7 @@ def build_schedule_analytics(
     *,
     hidden_calendars: object = None,
     selected_calendars: list[str] | None = None,
+    schedule_enabled: bool = True,
     demo: bool = False,
 ) -> dict:
     """Compute Calendar / Schedule analytics for active window and upcoming focus."""
@@ -404,7 +409,7 @@ def build_schedule_analytics(
     upcoming_end = today + timedelta(days=14)
     overall_end = max(window.end, upcoming_end)
 
-    hidden_set = _parse_hidden_list(hidden_calendars)
+    hidden_set = {k.casefold() for k in _parse_hidden_list(hidden_calendars)}
 
     if demo:
         raw_cals, all_events = _demo_schedule_rows(overall_start, overall_end, today, zone)
@@ -427,6 +432,12 @@ def build_schedule_analytics(
             ev = dict(r)
             ev["meta"] = _safe_json(ev.pop("meta_json", "{}"), {})
             all_events.append(ev)
+        from ..workspace import local_calendar
+        blocks, local_events = local_calendar(db, overall_start, overall_end, today, zone)
+        if not schedule_enabled:
+            raw_cals, all_events = [], []
+        raw_cals.extend(blocks)
+        all_events.extend(local_events)
 
     cal_map: dict[str, dict] = {}
     for idx, c in enumerate(raw_cals):
@@ -436,7 +447,7 @@ def build_schedule_analytics(
             "name": c.get("name") or cid,
             "color": _fallback_color(idx, c.get("color")),
             "enabled": bool(c.get("enabled", 1)),
-            "hidden_in_desklet": cid in hidden_set,
+            "hidden_in_desklet": cid.casefold() in hidden_set or (c.get("name") or "").casefold() in hidden_set,
             "last_synced": c.get("updated_at"),
             "sync_error": c.get("sync_error", ""),
             "covered_from": c.get("covered_from", ""),
@@ -450,7 +461,7 @@ def build_schedule_analytics(
                 "name": cid,
                 "color": _fallback_color(len(cal_map)),
                 "enabled": True,
-                "hidden_in_desklet": cid in hidden_set,
+                "hidden_in_desklet": cid.casefold() in hidden_set,
             }
 
     if selected_calendars is not None:
@@ -526,10 +537,10 @@ def build_schedule_analytics(
         },
         {
             "id": "scheduled_hours",
-            "label": "Scheduled Time",
+            "label": "Event duration",
             "value": curr_m["total_timed_minutes"],
             "formatted": fmt_minutes(curr_m["total_timed_minutes"]),
-            "unit": f"{round(curr_m['total_timed_minutes'] / max(1, curr_m['busy_days']))}m / busy day" if curr_m["busy_days"] else "Timed blocks",
+            "unit": f"{round(curr_m['total_timed_minutes'] / max(1, curr_m['busy_days']))}m / busy day · includes overlaps" if curr_m["busy_days"] else "Timed blocks",
             "comparison": safe_comparison(curr_hours, prev_hours),
             "sparkline": _bucket_sparkline(daily_hours_seq, 20),
         },
@@ -659,8 +670,21 @@ def build_schedule_analytics(
                 "meta": f"{len(active_cals)} calendar{'s' if len(active_cals) != 1 else ''} included in view.",
             })
 
+    from .overview import calendar_load
+    load = calendar_load(filtered_events, [cal_map[c] for c in active_cals], curr_dates, zone, demo)
+    if demo:
+        work = {k: _demo_focus(k) for k in curr_dates if k <= today_str}
+    else:
+        from ..database import productivity_days
+        work = dict(db.execute("SELECT day,sum(milliseconds)/60000.0 FROM sp_task_work "
+                               "WHERE day BETWEEN ? AND ? GROUP BY day", (curr_dates[0], curr_dates[-1])))
+        for k, (value, _) in productivity_days(db, start=curr_dates[0], end=curr_dates[-1]).items():
+            work.setdefault(k, value)
+    for day in load:
+        day["focus"] = work.get(day["date"]) if day["date"] <= today_str else None
     dur_order = ("< 30m", "30-60m", "1-2h", "2h+", "All-day")
     return {
+        "load": load,
         "has_data": bool(all_events),
         "kpis": kpis,
         "calendars_catalog": calendars_catalog,
@@ -849,7 +873,8 @@ def build_tasks_analytics(
             "overdue_count": 0,
             "due_today_count": 0,
             "completed_count": 0,
-            "focus_minutes": 0.0,
+            "focus_minutes": 0.0, "recorded": False,
+            "estimated_minutes": 0.0, "actual_minutes": 0.0,
         }
         for pid, m in proj_map.items()
         if pid in active_set
@@ -874,7 +899,7 @@ def build_tasks_analytics(
             prev_created_count += 1
 
         if t.get("is_done"):
-            done_day = _ts_ms_to_local_day(t.get("done_on"), zone) or _ts_ms_to_local_day(t.get("modified"), zone) or (t.get("due_day") or "")
+            done_day = _ts_ms_to_local_day(t.get("done_on"), zone)
             if done_day in curr_set:
                 curr_done_by_day[done_day] += 1
                 ps["completed_count"] += 1
@@ -892,6 +917,8 @@ def build_tasks_analytics(
                     "_sort_ts": int(t.get("done_on") or t.get("modified") or 0),
                 })
                 if est_min > 0 and spent_min > 0:
+                    ps["estimated_minutes"] += est_min
+                    ps["actual_minutes"] += spent_min
                     est_sum_min += est_min
                     actual_for_est_sum_min += spent_min
                     if len(est_vs_actual) < 40:
@@ -947,8 +974,9 @@ def build_tasks_analytics(
 
     if demo:
         # Demo timers are seeded independently of the task completion dates.
-        work = [(d, t["project_id"], 15 + (idx * 17) % 60)
-                for idx, (d, t) in enumerate(zip([*prev_dates, *curr_dates], root_tasks))]
+        ids = [p["id"] for p in raw_projects]
+        work = [(d, pid, _demo_focus(d)) for d in [*prev_dates, *curr_dates]
+                if (pid := ids[date.fromisoformat(d).toordinal() % len(ids)]) in active_set]
     else:
         work = [(row["day"], row["project_id"], row["milliseconds"] / 60_000)
                 for row in db.execute(
@@ -962,6 +990,7 @@ def build_tasks_analytics(
             curr_focus_by_day[day] += minutes
             wd_focus_min[date.fromisoformat(day).weekday()] += minutes
             if pid in proj_stats:
+                proj_stats[pid]["recorded"] = True
                 proj_stats[pid]["focus_minutes"] += minutes
         elif day in prev_set:
             prev_focus_min += minutes
@@ -981,8 +1010,12 @@ def build_tasks_analytics(
         acc += v
         cum_done_seq.append(acc)
 
-    net_cleared = completed_total - created_total
-    prev_net = (prev_done_count - prev_created_count) if prev_dates else None
+    backlog_change = created_total - completed_total
+    prev_net = (prev_created_count - prev_done_count) if prev_dates else None
+    flow_comparison = safe_comparison(backlog_change, prev_net)
+    if prev_net is not None:
+        # Signed net flow can cross zero. Compare it in tasks, not percentages.
+        flow_comparison.update(delta_pct=None, formatted=f"{backlog_change - prev_net:+,} vs prior")
 
     if est_sum_min > 0:
         acc_pct = round(actual_for_est_sum_min / est_sum_min * 100.0, 1)
@@ -1040,11 +1073,11 @@ def build_tasks_analytics(
         },
         {
             "id": "tasks_net_flow",
-            "label": "Net Clearance",
-            "value": net_cleared,
-            "formatted": f"{'+' if net_cleared > 0 else ''}{net_cleared:,}",
-            "unit": "completed minus created",
-            "comparison": safe_comparison(net_cleared, prev_net),
+            "label": "Backlog Change",
+            "value": backlog_change,
+            "formatted": f"{'+' if backlog_change > 0 else ''}{backlog_change:,}",
+            "unit": "created minus completed",
+            "comparison": flow_comparison,
             "sparkline": [],
         },
         fifth_kpi,
@@ -1055,7 +1088,9 @@ def build_tasks_analytics(
             {
                 **p,
                 "focus_minutes": round(p["focus_minutes"], 1),
-                "focus_formatted": fmt_minutes(p["focus_minutes"]),
+                "focus_formatted": fmt_minutes(p["focus_minutes"]) if p["recorded"] else "—",
+                "estimate_pair": (fmt_minutes(p["estimated_minutes"]) + " / " + fmt_minutes(p["actual_minutes"])
+                                  if p["estimated_minutes"] else "—"),
                 "completion_share_pct": round(p["completed_count"] / max(1, completed_total) * 100.0, 1),
             }
             for p in proj_stats.values()
@@ -1107,6 +1142,11 @@ def build_tasks_analytics(
         })
 
     return {
+        "flow": {"open": open_total, "overdue": open_overdue, "due": sum(t.get("due_day") in curr_set for t in root_tasks),
+                 "due_done": sum(bool(t.get("is_done")) and t.get("due_day") in curr_set for t in root_tasks),
+                 "on_time": sum(r["done_day"] <= r["due_day"] for r in recent_completed if r["due_day"]),
+                 "dated": sum(bool(r["due_day"]) for r in recent_completed),
+                 "daily_focus": round(focus_total_min / len(curr_focus_by_day)) if curr_focus_by_day else None},
         "has_data": bool(root_tasks),
         "subtask_count": subtask_count,
         "kpis": kpis,
@@ -1155,6 +1195,7 @@ def _fmt_habit_val(val: int, unit_kind: str) -> str:
 def _demo_habits_rows(overall_start: date, today: date):
     habits = [
         {"id": "demo_read", "title": "Daily Reading", "type": "ClickCounter", "is_enabled": 1, "is_track_streaks": 1, "streak_min_value": 1, "sort_order": 0},
+        {"id": "demo_stretch", "title": "Stretching", "type": "ClickCounter", "is_enabled": 1, "is_track_streaks": 1, "streak_min_value": 1, "sort_order": 4},
         {"id": "demo_run", "title": "Running & Cardio", "type": "ClickCounter", "is_enabled": 1, "is_track_streaks": 1, "streak_min_value": 1, "sort_order": 1},
         {"id": "demo_stand", "title": "Deep Focus Posture", "type": "StopWatch", "is_enabled": 1, "is_track_streaks": 1, "streak_min_value": 1800_000, "sort_order": 2},
         {"id": "demo_coffee", "title": "Hydration Check", "type": "ClickCounter", "is_enabled": 0, "is_track_streaks": 1, "streak_min_value": 3, "sort_order": 3},
@@ -1165,6 +1206,8 @@ def _demo_habits_rows(overall_start: date, today: date):
     while cur <= today:
         d_str = cur.isoformat()
         wd = cur.weekday()
+        if cur.toordinal() % 3:
+            days.append({"habit_id": "demo_stretch", "day": d_str, "value": 1})
         if rng.random() < 0.84:
             days.append({"habit_id": "demo_read", "day": d_str, "value": rng.choice((1, 1, 2))})
         if (wd in (0, 2, 4, 5) and rng.random() < 0.82) or rng.random() < 0.2:
@@ -1183,6 +1226,7 @@ def build_habits_analytics(
     today_str: str,
     *,
     selected_habits: list[str] | None = None,
+    zone: ZoneInfo | None = None,
     include_inactive: bool = False,
     demo: bool = False,
 ) -> dict:
@@ -1195,20 +1239,37 @@ def build_habits_analytics(
 
     if demo:
         overall_start = window.prev_start or window.start
-        raw_habits, raw_days = _demo_habits_rows(overall_start, today)
+        raw_habits, raw_days = _demo_habits_rows(min(overall_start, window.end-timedelta(days=89)), today)
     else:
-        raw_habits = [
-            dict(r)
-            for r in db.execute(
-                """SELECT id, title, type, is_enabled, is_on, is_track_streaks, streak_min_value, sort_order, source
-                   FROM sp_habits
-                   ORDER BY is_enabled DESC, sort_order ASC, lower(title)"""
-            )
-        ]
-        raw_days = [
-            dict(r)
-            for r in db.execute("SELECT habit_id, day, value FROM sp_habit_days ORDER BY day ASC")
-        ]
+        from ..habits import rows, due, opportunities as scheduled_slots, streaks
+        raw_habits = rows(db, today_str, zone=zone)
+        raw_days = [{"habit_id": h["id"], "day": k, "value": v} for h in raw_habits for k,v in h["values"].items()]
+    definitions = {h["id"]: h for h in raw_habits}
+
+    def eligible(hid, day):
+        if demo:
+            return True
+        h = definitions[hid]
+        prefs = h["prefs"]
+        return day in counted[hid] and (
+            not prefs.get("auto") or day < prefs["since"] or day in h["values"]
+        )
+
+    def status(hid, key):
+        p = definitions[hid].get("prefs", {})
+        if key in p.get("skips", ()):
+            return "Skipped"
+        if p.get("auto") and key >= p["since"]:
+            return "Automatic" if key in definitions[hid]["values"] else "No data"
+        h = definitions[hid]
+        if h.get("linked", {}).get(key, 0) >= h["streak_min_value"]:
+            return "Linked tasks"
+        if p.get("timer"):
+            return "Timer running"
+        return ""
+
+    def possible(day):
+        return sum(eligible(hid, day) for hid in active_ids)
 
     day_vals: dict[str, dict[str, int]] = defaultdict(dict)
     max_val_by_habit: dict[str, int] = defaultdict(int)
@@ -1234,11 +1295,16 @@ def build_habits_analytics(
             "title": h.get("title") or hid,
             "type": h_type,
             "source": "demo" if demo else str(h.get("source") or "super_productivity"),
+            "color": h.get("prefs", {}).get("color"),
+            "auto": h.get("prefs", {}).get("auto", ""),
+            "weekly": h.get("prefs", {}).get("weekly", 0),
             "unit_kind": unit_kind,
             "is_enabled": bool(h.get("is_enabled")),
             "is_track_streaks": bool(h.get("is_track_streaks")),
             "streak_min_value": thresh,
-            "step_delta": 900_000 if h_type == "StopWatch" else 1,
+            "step_delta": (60_000 if thresh % 900_000 else 900_000) if unit_kind == "duration_ms" else 1,
+            "today_status": status(hid, today_str),
+            "unit": h.get("prefs", {}).get("unit", ""),
             "goal_formatted": _fmt_habit_val(thresh, unit_kind),
         }
 
@@ -1246,8 +1312,6 @@ def build_habits_analytics(
         hid for hid, m in habit_map.items()
         if include_inactive or m["is_enabled"]
     ]
-    if not candidate_ids and habit_map:
-        candidate_ids = list(habit_map.keys())
 
     if selected_habits is not None:
         sel_set = {hid for hid in selected_habits if hid in habit_map}
@@ -1262,32 +1326,36 @@ def build_habits_analytics(
 
     # Calculate active history floor (so multi-year adherence isn't skewed if logs start later, while exposing full elapsed window too)
     elapsed_curr_eff = elapsed_curr or ([curr_dates[-1]] if curr_dates else [today_str])
-    possible_per_day = max(1, len(active_ids))
+    counted = {} if demo else {
+        hid: scheduled_slots(definitions[hid], elapsed_curr_eff) | scheduled_slots(definitions[hid], elapsed_prev)
+        for hid in active_ids}
+    opportunities = [possible(d) for d in elapsed_curr_eff]
 
     daily_done_counts = []
     daily_adherence_pct = []
     perfect_days = 0
-    for d_str in elapsed_curr_eff:
+    for d_str, slots in zip(elapsed_curr_eff, opportunities):
         done_cnt = sum(
             1 for hid in active_ids
-            if day_vals[hid].get(d_str, 0) >= habit_map[hid]["streak_min_value"]
+            if eligible(hid, d_str) and day_vals[hid].get(d_str, 0) >= habit_map[hid]["streak_min_value"]
         )
         daily_done_counts.append(done_cnt)
-        pct = round(done_cnt / possible_per_day * 100.0, 1) if active_ids else 0.0
+        pct = round(done_cnt / slots * 100.0, 1) if slots else 0.0
         daily_adherence_pct.append(pct)
-        if active_ids and done_cnt == len(active_ids):
+        if slots and done_cnt == slots:
             perfect_days += 1
 
-    adherence_ma7 = []
-    acc = 0.0
-    for i, val in enumerate(daily_adherence_pct):
-        acc += val
-        if i >= 7:
-            acc -= daily_adherence_pct[i - 7]
-        adherence_ma7.append(round(acc / min(7, i + 1), 1))
+    def rolling(done, slots):
+        result = []
+        for i in range(len(done)):
+            period = slice(max(0, i - 6), i + 1)
+            result.append(round(100 * sum(done[period]) / max(1, sum(slots[period])), 1))
+        return result
+
+    adherence_ma7 = rolling(daily_done_counts, opportunities)
 
     total_checkins = sum(daily_done_counts)
-    total_possible = len(elapsed_curr_eff) * len(active_ids)
+    total_possible = sum(opportunities)
     adherence_pct = round(total_checkins / max(1, total_possible) * 100.0, 1) if total_possible else 0.0
 
     # Prior window comparisons
@@ -1296,12 +1364,13 @@ def build_habits_analytics(
     prev_perfect_days = None
     if elapsed_prev and active_ids:
         prev_cnts = [
-            sum(1 for hid in active_ids if day_vals[hid].get(d_str, 0) >= habit_map[hid]["streak_min_value"])
+            sum(1 for hid in active_ids if eligible(hid, d_str) and day_vals[hid].get(d_str, 0) >= habit_map[hid]["streak_min_value"])
             for d_str in elapsed_prev
         ]
         prev_total_checkins = sum(prev_cnts)
-        prev_adherence_pct = round(prev_total_checkins / max(1, len(elapsed_prev) * len(active_ids)) * 100.0, 1)
-        prev_perfect_days = sum(1 for c in prev_cnts if c == len(active_ids))
+        prev_possible = sum(map(possible, elapsed_prev))
+        prev_adherence_pct = round(prev_total_checkins / prev_possible * 100.0, 1) if prev_possible else None
+        prev_perfect_days = sum(1 for c, d in zip(prev_cnts, elapsed_prev) if c and c == possible(d))
 
     # Recent 14 days ending on today (for compact per-habit ribbon)
     recent_14_dates = [(today - timedelta(days=13 - i)).isoformat() for i in range(14)]
@@ -1316,11 +1385,17 @@ def build_habits_analytics(
         completed_days = {d for d, v in vals.items() if v >= thresh and d <= today_str}
         all_completed_sets |= completed_days
         streak = compute_streaks(completed_days, min_streak_bound, today_str, today_str)
-        win_done = sum(1 for d in elapsed_curr_eff if d in completed_days)
+        if not demo:
+            current, best, _ = streaks(definitions[hid], today)
+            streak.update(current=current, longest=best)
+        expected = [d for d in elapsed_curr_eff if eligible(hid, d)]
+        win_done = sum(1 for d in expected if d in completed_days)
         win_logged = sum(1 for d in elapsed_curr_eff if vals.get(d, 0) > 0)
         win_val_sum = sum(vals.get(d, 0) for d in elapsed_curr_eff)
         today_val = vals.get(today_str, 0)
+        from .overview import habit_progress
         habits_breakdown.append({
+            "progress": habit_progress(definitions[hid], vals, expected, elapsed_curr_eff, today_str, demo),
             **hm,
             "today_value": today_val,
             "today_formatted": _fmt_habit_val(today_val, hm["unit_kind"]),
@@ -1329,14 +1404,16 @@ def build_habits_analytics(
             "longest_streak": streak["longest"],
             "longest_start": streak["longest_start"],
             "longest_end": streak["longest_end"],
+            "opportunities": len(expected),
             "window_completed_days": win_done,
             "window_logged_days": win_logged,
-            "window_adherence_pct": round(win_done / max(1, len(elapsed_curr_eff)) * 100.0, 1),
+            "window_adherence_pct": round(win_done / max(1, len(expected)) * 100.0, 1),
             "window_total_value": win_val_sum,
             "window_total_formatted": _fmt_habit_val(win_val_sum, hm["unit_kind"]),
             "recent_14d": [
                 {
                     "date": rd,
+                    "status": status(hid, rd),
                     "value": vals.get(rd, 0),
                     "formatted": _fmt_habit_val(vals.get(rd, 0), hm["unit_kind"]),
                     "done": vals.get(rd, 0) >= thresh,
@@ -1345,25 +1422,26 @@ def build_habits_analytics(
             ],
         })
 
-    today_done_count = sum(1 for h in habits_breakdown if h["today_done"])
+    today_items = [h for h in habits_breakdown if demo or due(definitions[h["id"]], today_str)]
+    today_done_count = sum(h["today_done"] for h in today_items)
     best_streak_item = max(habits_breakdown, key=lambda h: (h["current_streak"], h["longest_streak"]), default=None)
-    overall_longest = max((h["longest_streak"] for h in habits_breakdown), default=0)
+    streak_unit = "w" if best_streak_item and best_streak_item["weekly"] else "d"
 
     kpis = [
         {
             "id": "habit_adherence",
             "label": "Period Adherence",
             "value": adherence_pct,
-            "formatted": f"{adherence_pct:.1f}%",
-            "unit": f"{total_checkins:,} / {total_possible:,} check-ins",
-            "comparison": safe_comparison(adherence_pct, prev_adherence_pct),
+            "formatted": f"{adherence_pct:.1f}%" if total_possible else "—",
+            "unit": f"{total_checkins:,} / {total_possible:,} check-ins" if total_possible else "No observed goals",
+            "comparison": safe_comparison(adherence_pct, prev_adherence_pct if total_possible else None),
             "sparkline": _bucket_sparkline(daily_adherence_pct, 20),
         },
         {
             "id": "habit_today",
             "label": "Today's Completion",
             "value": today_done_count,
-            "formatted": f"{today_done_count}/{len(habits_breakdown)}",
+            "formatted": f"{today_done_count}/{len(today_items)}" if today_items else "—",
             "unit": f"goals met on {today_str}",
             "comparison": safe_comparison(today_done_count, None),
             "sparkline": [],
@@ -1372,9 +1450,9 @@ def build_habits_analytics(
             "id": "habit_best_streak",
             "label": "Top Active Streak",
             "value": best_streak_item["current_streak"] if best_streak_item else 0,
-            "formatted": f"{best_streak_item['current_streak']:,}d" if best_streak_item else "0d",
+            "formatted": f"{best_streak_item['current_streak']:,}{streak_unit}" if best_streak_item else "0d",
             "unit": (
-                f"{best_streak_item['title']} (best {overall_longest}d)"
+                f"{best_streak_item['title']} (best {best_streak_item['longest_streak']}{streak_unit})"
                 if best_streak_item
                 else "No active streaks"
             ),
@@ -1405,7 +1483,7 @@ def build_habits_analytics(
     wd_done = [0] * 7
     for idx, d_str in enumerate(elapsed_curr_eff):
         wd = date.fromisoformat(d_str).weekday()
-        wd_possible[wd] += len(active_ids)
+        wd_possible[wd] += opportunities[idx]
         wd_done[wd] += daily_done_counts[idx]
 
     weekday_adherence = [
@@ -1433,8 +1511,8 @@ def build_habits_analytics(
         if acc_lbl is None:
             acc_lbl = d_str
         acc_done += daily_done_counts[idx]
-        acc_poss += len(active_ids)
-        if active_ids and daily_done_counts[idx] == len(active_ids):
+        acc_poss += opportunities[idx]
+        if opportunities[idx] and daily_done_counts[idx] == opportunities[idx]:
             acc_perf += 1
         if date.fromisoformat(d_str).weekday() == 6 or idx == len(elapsed_curr_eff) - 1:
             w_labels.append(acc_lbl)
@@ -1450,14 +1528,8 @@ def build_habits_analytics(
         hm = habit_map[hid]
         vals = day_vals[hid]
         thresh = hm["streak_min_value"]
-        flags = [100.0 if vals.get(d_str, 0) >= thresh else 0.0 for d_str in elapsed_curr_eff]
-        ma7 = []
-        buf = 0.0
-        for i, v in enumerate(flags):
-            buf += v
-            if i >= 7:
-                buf -= flags[i - 7]
-            ma7.append(round(buf / min(7, i + 1), 1))
+        slots = [eligible(hid, d) for d in elapsed_curr_eff]
+        ma7 = rolling([slot and vals.get(d, 0) >= thresh for slot, d in zip(slots, elapsed_curr_eff)], slots)
         per_habit_rolling.append({"id": hid, "title": hm["title"], "ma7": ma7})
 
     # Habit x Day completion matrix (trailing up to 35 elapsed days)
@@ -1470,16 +1542,17 @@ def build_habits_analytics(
         for d_idx, d_str in enumerate(matrix_dates):
             v = vals.get(d_str, 0)
             tier = 2 if v >= thresh else (1 if v > 0 else 0)
-            matrix_cells.append([d_idx, h_idx, tier, v, _fmt_habit_val(v, hm["unit_kind"]), d_str])
+            matrix_cells.append([d_idx, h_idx, tier, v, _fmt_habit_val(v, hm["unit_kind"]), d_str, status(hid, d_str)])
 
     insights = []
     if habits_breakdown and total_checkins > 0:
-        leader = max(habits_breakdown, key=lambda h: (h["window_completed_days"], h["current_streak"]))
+        leader = max(habits_breakdown, key=lambda h: (h["window_adherence_pct"], h["window_completed_days"]))
+        unit = "w" if leader["weekly"] else "d"
         insights.append({
             "id": "habits_leader",
             "icon": "trophy",
             "text": f"{leader['title']} has the highest consistency in this window ({leader['window_adherence_pct']:.1f}% across {leader['window_completed_days']:,} days).",
-            "meta": f"Current streak: {leader['current_streak']}d · Best streak: {leader['longest_streak']}d.",
+            "meta": f"Current streak: {leader['current_streak']}{unit} · Best streak: {leader['longest_streak']}{unit}.",
         })
         peak_wd = max(weekday_adherence, key=lambda r: (r["adherence_pct"], r["done"]))
         if peak_wd["done"] > 0:
@@ -1504,6 +1577,12 @@ def build_habits_analytics(
             "meta": "Use the check-in buttons above or sync Super Productivity to start logging daily streaks.",
         })
 
+    if not demo and active_ids:
+        from ..workspace import activity_comparisons
+        comparisons = activity_comparisons(db, [definitions[k] for k in active_ids], elapsed_curr_eff)
+        for item in habits_breakdown:
+            item["activity"] = comparisons.get(item["id"], [])
+
     return {
         "has_data": bool(raw_habits),
         "has_checkins": total_checkins > 0 or bool(raw_days),
@@ -1514,7 +1593,7 @@ def build_habits_analytics(
         "daily_series": {
             "dates": elapsed_curr_eff,
             "completed": daily_done_counts,
-            "possible": [len(active_ids)] * len(elapsed_curr_eff),
+            "possible": opportunities,
             "adherence_pct": daily_adherence_pct,
             "adherence_ma7": adherence_ma7,
         },

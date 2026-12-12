@@ -137,8 +137,10 @@ def perform_habit_action(
     delta=None,
     value=None,
     enabled=None,
+    token=None,
 ):
     """Execute interactive habit actions (toggle/step/set/add/delete/enable) cleanly in SQLite."""
+    from ..habits import options, store
     zone = get_zone(cfg["timezone"])
     today_iso = now().astimezone(zone).date().isoformat()
     stamp_iso = now().isoformat()
@@ -160,6 +162,7 @@ def perform_habit_action(
                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (new_id, clean_title, ctype, 1, 0, 1, goal, int(max_sort) + 1, stamp_iso, "local"),
             )
+            store(db, new_id, {"created": today_iso})
         return {"ok": True, "action": "add", "habit_id": new_id, "title": clean_title}
 
     hid = str(habit_id or "").strip()
@@ -173,18 +176,28 @@ def perform_habit_action(
         raise ValueError(f"Unknown habit: {hid}")
 
     if action == "delete":
+        if options(db, hid).get("timer"):
+            raise ValueError("Stop the timer before deleting.")
         if h["source"] != "local":
             raise ValueError("Synced Super Productivity habits cannot be deleted; hide them instead.")
         with transaction(db):
             db.execute("DELETE FROM sp_habit_days WHERE habit_id=?", (hid,))
             db.execute("DELETE FROM sp_habit_overrides WHERE habit_id=?", (hid,))
             db.execute("DELETE FROM sp_habits WHERE id=?", (hid,))
+            db.execute("DELETE FROM app_state WHERE key=?", ("habit:" + hid,))
         return {"ok": True, "action": "delete", "habit_id": hid}
 
     if action == "enable":
-        next_en = (0 if h["is_enabled"] else 1) if enabled is None else (1 if enabled else 0)
         with transaction(db):
-            db.execute("UPDATE sp_habits SET is_enabled=?, updated_at=? WHERE id=?", (next_en, stamp_iso, hid))
+            p = options(db, hid)
+            active = h["is_enabled"] and not p.get("archived")
+            next_en = int(not active if enabled is None else bool(enabled))
+            if p.get("timer"):
+                raise ValueError("Stop the timer before archiving.")
+            if h["source"] == "local":
+                db.execute("UPDATE sp_habits SET is_enabled=?, updated_at=? WHERE id=?", (next_en, stamp_iso, hid))
+            else:
+                store(db, hid, {**p, "archived": not next_en})
         return {"ok": True, "action": "enable", "habit_id": hid, "is_enabled": bool(next_en)}
 
     target_day = valid_day(day) if day else today_iso
@@ -195,20 +208,62 @@ def perform_habit_action(
         h = db.execute("SELECT type,streak_min_value,source FROM sp_habits WHERE id=?", (hid,)).fetchone()
         if not h:
             raise ValueError("This habit is no longer available.")
-        thresh = max(1, int(h["streak_min_value"] or 1))
+        p = options(db, hid)
+        if p.get("timer"):
+            raise ValueError("Stop the timer before changing a check-in.")
+        if p.get("auto") and target_day >= p["since"]:
+            raise ValueError("This day is tracked automatically.")
+        if target_day in p.get("skips", []):
+            raise ValueError("Resume this day before adding a check-in.")
+        thresh = p.get("goal", max(1, int(h["streak_min_value"] or 1)))
         cur_row = db.execute("SELECT value FROM sp_habit_days WHERE habit_id=? AND day=?", (hid, target_day)).fetchone()
         cur_val = int(cur_row[0]) if cur_row else 0
 
-        if action == "toggle":
+        from ..workspace import task_values
+        floor = task_values(db, p, h["type"], thresh, today_iso, zone).get(target_day, 0)
+        if floor >= thresh and action == "toggle":
+            raise ValueError("This goal is met by linked tasks. Unlink the task or reopen it in Tasks.")
+        previous = p.pop("_undo", None)
+        change = p.pop("_lastChange", None)
+        if action == "undo":
+            # A late click must never undo a newer edit or a provider correction.
+            if (not token or not change or change["token"] != token or change["day"] != target_day
+                    or change["after"] != cur_val or change["floor"] != floor):
+                raise ValueError("This entry changed. Review it before editing again.")
+            if h["source"] == "super_productivity" and not db.execute(
+                    "SELECT 1 FROM sp_habit_overrides WHERE habit_id=? AND day=? AND value=?",
+                    (hid, target_day, cur_val)).fetchone():
+                raise ValueError("This entry was updated by Super Productivity.")
+            next_val = change["before"]
+            if change.get("prior"):
+                p["_undo"] = change["prior"]
+        elif action == "toggle":
             next_val = 0 if cur_val >= thresh else thresh
+            if previous and len(previous) == 3 and previous[:2] == [target_day, cur_val] and cur_val == thresh:
+                next_val = previous[2]
+            elif 0 < cur_val < thresh:
+                p["_undo"] = [target_day, thresh, cur_val]
         elif action == "step":
             step = int(delta) if delta is not None else (900_000 if h["type"] == "StopWatch" else 1)
-            next_val = max(0, min(MAX_HABIT_VALUE, cur_val + step))
+            next_val = max(0, min(MAX_HABIT_VALUE, max(cur_val, floor) + step))
         elif action == "set":
             next_val = max(0, min(MAX_HABIT_VALUE, int(value or 0)))
         else:
             raise ValueError(f"Unsupported habit action: {action}")
 
+        if floor and action == "step" and next_val <= floor and step < 0:
+            next_val = min(cur_val, floor)
+            if previous and previous[:2] == [target_day, cur_val] and len(previous) == 4 and previous[3] == floor:
+                next_val = previous[2]
+        elif floor and action == "step" and cur_val < floor and next_val > floor:
+            p["_undo"] = [target_day, next_val, cur_val, floor]
+        receipt = None
+        if action in ("step", "toggle") and next_val != cur_val:
+            receipt = uuid.uuid4().hex
+            p["_lastChange"] = {"day": target_day, "before": cur_val, "after": next_val,
+                                "token": receipt, "prior": previous, "floor": floor}
+        if previous or change or receipt or "_undo" in p:
+            store(db, hid, p)
         if next_val > 0:
             db.execute(
                 "INSERT OR REPLACE INTO sp_habit_days(habit_id,day,value) VALUES (?,?,?)",
@@ -233,6 +288,7 @@ def perform_habit_action(
         "action": action,
         "habit_id": hid,
         "day": target_day,
-        "value": next_val,
-        "done": next_val >= thresh,
+        "value": max(floor, next_val),
+        "undo": receipt,
+        "done": max(floor, next_val) >= thresh,
     }

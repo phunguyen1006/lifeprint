@@ -258,7 +258,11 @@ def _replace_tasks_cache(db, projects, tasks):
         db.executemany("INSERT INTO sp_projects VALUES (?,?,?,?,?,?)", projects)
     old_tasks = {r[0]: tuple(r) for r in db.execute("SELECT * FROM sp_tasks")}
     incoming = {task[0]: task for task in tasks}
-    db.executemany("DELETE FROM sp_tasks WHERE id=?", [(tid,) for tid in old_tasks.keys() - incoming.keys()])
+    removed = old_tasks.keys() - incoming.keys()
+    if removed:
+        from ..workspace import retain_completions
+        retain_completions(db, {tid: {"is_done": old_tasks[tid][6], "done_on": old_tasks[tid][7]} for tid in removed})
+        db.executemany("DELETE FROM sp_tasks WHERE id=?", [(tid,) for tid in removed])
     db.executemany(
         """INSERT OR REPLACE INTO sp_tasks
            (id,title,project_id,parent_id,due_day,notes,is_done,done_on,time_spent,time_estimate,tag_ids_json,sort_order,created,modified)

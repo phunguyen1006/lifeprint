@@ -55,7 +55,7 @@ from .statistics import publish  # noqa: E402
 
 UI_ROOT = Path(__file__).resolve().parent / "ui"
 SAFE_LINK_DOMAINS = frozenset({"github.com", "chess.com", "www.chess.com", "lichess.org"})
-VALID_STATS_TABS = frozenset({"heatmaps", "schedule", "tasks", "habits", "review"})
+VALID_STATS_TABS = frozenset({"heatmaps", "schedule", "tasks", "habits", "review", "life"})
 
 
 def _norm_tab(tab: str | None) -> str:
@@ -183,9 +183,9 @@ class StatsLocalServer:
                         end_d = query.get("end", [None])[0]
                         sources = query.get("sources", [None])[0]
                         tab = _norm_tab(query.get("tab", ["heatmaps"])[0])
-                        calendars = query.get("calendars", [None])[0]
-                        projects = query.get("projects", [None])[0]
-                        habits = query.get("habits", [None])[0]
+                        calendars = query.get("calendar_id") or query.get("calendars", [None])[0]
+                        projects = query.get("project_id") or query.get("projects", [None])[0]
+                        habits = query.get("habit_id") or query.get("habits", [None])[0]
                         inc_inactive = (query.get("include_inactive_habits", ["0"])[0] or "0").lower() in ("1", "true", "yes")
                         cfg = read_config(parent.paths, recover=True)
                         demo = parent._effective_demo()
@@ -393,13 +393,14 @@ class StatsWindow:
     Gracefully degrades in headless test environments where Gtk.init_check() is False.
     """
 
-    def __init__(self, app, paths, year=0, preset="", demo=False, tab="heatmaps", week=None):
+    def __init__(self, app, paths, year=0, preset="", demo=False, tab="heatmaps", week=None, context="{}"):
         self.paths = paths
         self.requested_year = year
         self._explicit_preset = preset
         self.requested_preset = preset or "30d"
         self.requested_tab = _norm_tab(tab)
         self.requested_week = week
+        self.requested_context = context
         self.forced_demo = bool(demo)
         self.data = None
         self.server = None
@@ -488,7 +489,7 @@ class StatsWindow:
         self.webview.set_background_color(bg_rgba)
         self.webview.connect("decide-policy", self._on_decide_policy)
 
-        query = {"preset": self.requested_preset, "tab": self.requested_tab}
+        query = self._navigation()
         if self.requested_year:
             query["year"] = self.data["selected_year"]
         if self.requested_week:
@@ -521,6 +522,10 @@ class StatsWindow:
             self.webview.run_javascript(js, None, None, None)
         return False
 
+    def _navigation(self):
+        return {"preset": self.requested_preset, "tab": self.requested_tab, "context": self.requested_context,
+                "year": self.data["selected_year"], "week": self.requested_week or ""}
+
     def refresh_data(self, *, navigate=False, domains=None):
         demo = self.forced_demo or read_desklet_prefs(self.paths, default_demo=bool(self.data and self.data["demo"]))["demo"]
         replace_view = self.webview is not None and demo != self.data["demo"]
@@ -552,7 +557,7 @@ class StatsWindow:
             raw_theme = prefs.get("raw_theme") or prefs.get("theme") or "dark"
             r, g, b = theme_bg_rgb(raw_theme)
             self.webview.set_background_color(Gdk.RGBA(r, g, b, 1.0))
-            action = ("navigate(" + json.dumps(self.requested_tab) + "," + json.dumps(self.requested_week) + ")"
+            action = ("navigate(" + json.dumps(self.requested_tab) + "," + json.dumps(self.requested_week) + "," + json.dumps(self._navigation()) + ")"
                       if navigate else "reloadFromBackend(" + json.dumps(domains) + ")")
             self.webview.run_javascript(
                 f"if (window.LP_APP) window.LP_APP.{action};",
@@ -660,7 +665,7 @@ _AppBase = Gtk.Application if Gtk is not None else object
 class LifeprintStatsApp(_AppBase):
     """Single-instance GTK3 application for Lifeprint Statistics."""
 
-    def __init__(self, paths, year=0, preset="", demo=False, tab="heatmaps", self_test=False, week=None):
+    def __init__(self, paths, year=0, preset="", demo=False, tab="heatmaps", self_test=False, week=None, context="{}"):
         flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE
         if self_test:
             flags |= Gio.ApplicationFlags.NON_UNIQUE
@@ -672,6 +677,7 @@ class LifeprintStatsApp(_AppBase):
         self.tab = _norm_tab(tab)
         self.self_test = self_test
         self.week = week
+        self.context = context
         self.win = None
 
     def do_command_line(self, command_line):
@@ -681,16 +687,16 @@ class LifeprintStatsApp(_AppBase):
         p.add_argument("--preset", default="")
         p.add_argument("--tab", default="heatmaps")
         p.add_argument("--demo", action="store_true")
+        p.add_argument("--context", default="{}")
         p.add_argument("--week", type=valid_day)
         p.add_argument("--self-test", action="store_true")
         args, _ = p.parse_known_args(argv)
         self.tab = _norm_tab(args.tab)
         self.week = args.week
+        self.context = args.context
         if command_line.get_is_remote():
-            if args.year:
-                self.year = clamp_year(args.year, 9999)
-            if args.preset:
-                self.preset = args.preset
+            self.year = clamp_year(args.year, 9999) if args.year else 0
+            self.preset = args.preset
             self.demo = args.demo
             if self.win:
                 self.win.requested_year = self.year
@@ -698,6 +704,7 @@ class LifeprintStatsApp(_AppBase):
                 self.win.requested_tab = self.tab
                 self.win.forced_demo = self.demo
                 self.win.requested_week = self.week
+                self.win.requested_context = self.context
                 self.win.refresh_data(navigate=True)
         self.activate()
         return 0
@@ -705,7 +712,7 @@ class LifeprintStatsApp(_AppBase):
     def do_activate(self):
         if not self.win:
             self.win = StatsWindow(
-                self, self.paths, year=self.year, preset=self.preset, demo=self.demo, tab=self.tab, week=self.week
+                self, self.paths, year=self.year, preset=self.preset, demo=self.demo, tab=self.tab, week=self.week, context=self.context
             )
             for sig in (signal.SIGTERM, signal.SIGINT):
                 try:
@@ -725,10 +732,10 @@ class LifeprintStatsApp(_AppBase):
         return GLib.SOURCE_REMOVE
 
 
-def run_stats_ui(paths, year=0, preset="", demo=False, tab="heatmaps", self_test=False, week=None):
+def run_stats_ui(paths, year=0, preset="", demo=False, tab="heatmaps", self_test=False, week=None, context="{}"):
     norm_tab = _norm_tab(tab)
-    app = LifeprintStatsApp(paths, year=year, preset=preset, demo=demo, tab=norm_tab, self_test=self_test, week=week)
-    cmd = ["lifeprint-stats", "--year", str(year), "--tab", norm_tab]
+    app = LifeprintStatsApp(paths, year=year, preset=preset, demo=demo, tab=norm_tab, self_test=self_test, week=week, context=context)
+    cmd = ["lifeprint-stats", "--year", str(year), "--tab", norm_tab, "--context", context]
     if week:
         cmd += ["--week", week]
     if preset:

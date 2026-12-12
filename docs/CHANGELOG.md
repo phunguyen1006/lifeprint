@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.0 · 2026-12-12
+- Split Statistics into four focused reports and a shared Life Overview. Opening a report reuses the window and carries the desklet selection.
+- Added calendar coverage and free time, project estimates and on-time completion, habit recovery and milestones, and source-specific activity patterns.
+- Added cross-domain comparisons with sample counts, weekly follow-up lists, personal records and a printable Year in Review.
+- Preserved future planning dates across Heatmaps and kept each tab’s view when switching tabs. Added a collapsible day panel with progress, visible scheduled minutes and recorded focus.
+- Added direct links to related items including completed tasks, per-view project counts, completed habit markers in Calendar and a dated Undo action for manual check-ins.
+- Unified date navigation across Heatmaps, Calendar, Tasks and Habits. Tasks and Habits share compact checks, quick entry, timers and detail controls.
+- Added local Calendar blocks, opt-in links from tasks to manual goals, and recorded-day comparisons in Statistics. Calendar and pinned days now show related activity and shortcuts.
+- Rebuilt Habits with Today, Week, History and Insights. The desklet retains the previous view preference keys.
+- Added icon and color selection, daily and weekly goals, timers, drag ordering, past check-ins, skipped days and reversible archive for local and synced routines.
+- Added optional tracking from six existing activity sources. Shared habit calculations now feed the desklet, Statistics and Weekly Review.
+
 ## 1.7.0 · 2026-12-12
 - Added local daily minimums and maximums, matched-weekday observations and an inline task link editor to Weekly Review. Improved selected tab contrast and keyboard focus.
 - Paused Local Git polling for empty repository lists, added a separate sync switch, and corrected cached task status.

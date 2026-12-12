@@ -1,5 +1,7 @@
 'use strict';
 
+const UI=require('./workspace');
+
 const {Clutter, Gio, GLib, Gtk, Pango, PangoCairo, St} = imports.gi;
 const Cairo = imports.cairo;
 const Cal = require('./calendar');
@@ -23,6 +25,7 @@ const HTTPS_URL_RE = /https:\/\/[^\s<>"']+/gi;
 
 function eventKey(ev) {
     if (!ev) return '';
+    if (ev.startUTC) return [ev.cal || '',ev.id || '',ev.startUTC].join('|');
     return [ev.cal || '', ev.id || '', ev.origStartDate || ev.startDate || '', ev.origStartTime || ev.startTime || ''].join('|');
 }
 
@@ -247,7 +250,7 @@ function groupEventsByDay(events, startDate, endDate, calendarMap, hiddenSet) {
     const map = Object.create(null);
     for (const ev of (events || [])) {
         const cal = calendarMap?.[ev.cal];
-        if (cal && isCalendarHidden(cal, hiddenSet)) continue;
+        if (cal && (cal.enabled===false || isCalendarHidden(cal, hiddenSet))) continue;
         if (hiddenSet && hiddenSet.has(String(ev.cal || '').toLowerCase())) continue;
         if (ev.endDate < startDate || ev.startDate > endDate) continue;
         const from = ev.startDate < startDate ? startDate : ev.startDate;
@@ -272,6 +275,7 @@ function groupEventsByDay(events, startDate, endDate, calendarMap, hiddenSet) {
             }
             map[cur].push({
                 ...ev,
+                title: ev.completed?'✓ '+ev.title:ev.title,
                 allDay: itemAllDay,
                 startTime: itemStart,
                 endTime: itemEnd,
@@ -281,7 +285,7 @@ function groupEventsByDay(events, startDate, endDate, calendarMap, hiddenSet) {
                 origEndTime: ev.endTime || '',
                 origAllDay: Boolean(ev.allDay),
                 calName: cal?.name || 'Calendar',
-                calColor: cal?.color || '#7BA7E1',
+                calColor: ev.habitColor || cal?.color || '#7BA7E1',
                 calAccount: cal?.account || ''
             });
             cur = addDays(cur, 1);
@@ -652,6 +656,15 @@ function paintWeekCanvas(cr, width, height, state) {
             cr.setSourceRGBA(...pal.weekendBg);
             cr.rectangle(cx, headerH, colW, allDayH + bodyH);
             cr.fill();
+        }
+        if (day===state.selectedDate && !isToday) {
+            cr.setSourceRGBA(...pal.ink.slice(0,3),0.075);
+            cr.rectangle(cx,headerH,colW,allDayH+bodyH);
+            cr.fill();
+            roundedRect(cr,cx+3*scale,3*scale,colW-6*scale,headerH-6*scale,pal.sharp?0:5*scale);
+            cr.setSourceRGBA(...pal.ink.slice(0,3),0.8);
+            cr.setLineWidth(scale);
+            cr.stroke();
         }
         const labelStr = `${WEEKDAYS[dayIndices[ci]].toUpperCase()} ${dObj.getUTCDate()}`;
         if (isToday) {
@@ -1089,6 +1102,7 @@ function buildEventDetailContent(container, ev, opts) {
         body.add_actor(new St.Label({text: 'No additional details or links for this event.', style_class: 'lp-muted lp-cal-empty-msg'}));
     }
 
+    if (ev.taskId && opts.onTask) UI.add(body,UI.detailAction('Open linked task','Open linked task',()=>opts.onTask(ev.taskId)));
     scroll.add_actor(body);
     addBoxChild(container, scroll, {expand: true, x_fill: true, y_fill: true});
 
@@ -1125,7 +1139,7 @@ class ScheduleView {
         addBoxChild(this.contentArea, this.canvasWrap, {expand: true, x_fill: true, y_fill: true});
 
         // Month Day Inspector sidebar
-        this.inspector = new St.BoxLayout({vertical: true, style_class: 'lp-cal-inspector'});
+        this.inspector = UI.inspector();
         this.inspectorTitle = new St.Label({text: '', style_class: 'lp-heading lp-cal-day-title'});
         _wrapLabel(this.inspectorTitle);
         this.inspectorSub = new St.Label({text: '', style_class: 'lp-muted lp-cal-day-sub'});
@@ -1134,7 +1148,7 @@ class ScheduleView {
         this.inspectorScroll = new St.ScrollView({
             hscrollbar_policy: Gtk.PolicyType.NEVER,
             vscrollbar_policy: Gtk.PolicyType.AUTOMATIC,
-            overlay_scrollbars: true
+            overlay_scrollbars: false
         });
         this.inspectorList = new St.BoxLayout({vertical: true, style_class: 'lp-cal-agenda-list'});
         this.inspectorScroll.add_actor(this.inspectorList);
@@ -1348,6 +1362,7 @@ class ScheduleView {
         const hints = [];
         if (ev.recurrence) hints.push('↻');
         if (links.length) hints.push(links.length > 1 ? `↗ ${links.length}` : '↗ Link');
+        else if (ev.habitId) hints.push(ev.completed?'Done':'Planned');
         else if (ev.desc) hints.push('Notes');
         if (hints.length) {
             topLine.add_actor(new St.Label({
@@ -1390,7 +1405,8 @@ class ScheduleView {
     }
 
     _buildInspector(selectedDate, today, dayMap, allEvents, calendarMap, hiddenSet, listHeightPx, selectedEventKey, syncStamp) {
-        const key = JSON.stringify([selectedDate, today, dayMap[selectedDate] || [], listHeightPx, [...hiddenSet], selectedEventKey, (allEvents || []).length, syncStamp]);
+        const activity=this.summary;
+        const key = JSON.stringify([activity, selectedDate, today, dayMap[selectedDate] || [], listHeightPx, [...hiddenSet], selectedEventKey, (allEvents || []).map(e=>[e.id,e.title,e.startTime,e.startDate,e.completed,e.habitColor]), syncStamp]);
         if (key === this.inspectorKey) return;
         this.inspectorKey = key;
 
@@ -1403,19 +1419,18 @@ class ScheduleView {
 
         const isToday = selectedDate === today;
         const dText = FULL_DATE_FMT.format(asDate(selectedDate));
-        this.inspectorTitle.set_text(isToday ? `${dText}  ·  Today` : dText);
+        this.inspectorTitle.set_text(activity?.title || (isToday ? `${dText}  ·  Today` : dText));
         const dayEvs = dayMap[selectedDate] || [];
         this.inspectorSub.set_text(dayEvs.length ? `${dayEvs.length} scheduled event${dayEvs.length === 1 ? '' : 's'}` : 'No events scheduled');
         this.inspectorScroll.set_style(`max-height:${Math.max(120, listHeightPx)}px;`);
         this.inspectorList.destroy_all_children();
 
+        UI.daySummary(this.inspectorList,activity,this.callbacks.onWorkspace,{title:false,activity:false,agenda:false});
         if (dayEvs.length) {
+            UI.add(this.inspectorList,UI.label('Schedule','lp-heading lp-side-heading'));
             for (const ev of dayEvs) this.inspectorList.add_actor(this._buildEventRow(ev, false, selectedDate, selectedEventKey));
-        } else {
-            const emptyLbl = new St.Label({text: 'Nothing on this date.', style_class: 'lp-muted lp-cal-empty-msg'});
-            this.inspectorList.add_actor(emptyLbl);
         }
-
+        UI.daySummary(this.inspectorList,activity,this.callbacks.onWorkspace,{title:false,progress:false,agenda:false});
         // Next upcoming events after selectedDate
         const endPreview = addDays(selectedDate, 21);
         const upcomingMap = groupEventsByDay(allEvents, addDays(selectedDate, 1), endPreview, calendarMap, hiddenSet);
@@ -1472,9 +1487,9 @@ class ScheduleView {
 
         const bodyH = Math.max(180, height);
 
-        this.contentArea.vertical = width < Math.round(560 * (uiScale || 1));
-
-        if (mode === 'week') {
+        this.contentArea.vertical = width < Math.round(815 * (uiScale || 1));
+        this.summary=opts.summary;
+        if (opts.collapsed) {
             this.inspector.hide();
             this.canvasWrap.show();
             this.canvasW = width;
@@ -1485,7 +1500,7 @@ class ScheduleView {
             this.canvasWrap.show();
             this.inspector.show();
             const stacked = this.contentArea.vertical;
-            const inspW = stacked ? width : Math.max(Math.round(230 * (uiScale || 1)), Math.min(Math.round(350 * (uiScale || 1)), Math.round(width * 0.34)));
+            const inspW = stacked ? width : UI.sidebarWidth(width,uiScale || 1);
             const canvasW = stacked ? width : Math.max(180, width - inspW - Math.ceil(12 * (uiScale || 1)));
             const canvasH = stacked ? Math.round(bodyH * 0.62) : bodyH;
             const inspH = stacked ? Math.max(120, bodyH - canvasH - Math.ceil(8 * (uiScale || 1))) : bodyH;
@@ -1507,8 +1522,8 @@ class ScheduleView {
             showWeekends: opts.showWeekends !== false
         };
         const paintKey = JSON.stringify([nextState.mode, range.start, range.end, nextState.selectedDate, selectedEventKey, today,
-            theme?.id, width, bodyH, scale, fontSize, opts.showWeekends, nowMinutes, hiddenRaw,
-            (schedule?.events || []).length, sync.last_sync_completed]);
+            theme?.id, width, bodyH, this.canvasW, this.canvasH, scale, fontSize, opts.showWeekends, nowMinutes, hiddenRaw,
+            dayMap, sync.last_sync_completed]);
         this.state = nextState;
         if (paintKey !== this.paintKey) {
             this.paintKey = paintKey;

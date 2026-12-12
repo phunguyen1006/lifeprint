@@ -12,11 +12,27 @@ from lifeprint.stats_ui import GLib, StatsWindow, WebKit2
 
 def main():
     stages = [
-        ("heatmaps", "#kpi-strip .kpi-cell"),
-        ("schedule", "#sched-kpi-strip .kpi-cell"),
-        ("tasks", "#tasks-kpi-strip .kpi-cell"),
-        ("habits", "#habits-kpi-strip .kpi-cell"),
-        ("review", "#review-week .review-day-picker:nth-child(7)"),
+        ("heatmaps", "#kpi-strip .kpi-cell", ""),
+        ("heatmaps", ".js-src-tab[data-src=readest][aria-pressed=true]",
+         """LP_APP.navigate('heatmaps',null,{year:2025,preset:'year',context:'{"source":"readest"}'})"""),
+        ("schedule", "#load-results .report-strip", """LP_APP.navigate('schedule',null,
+            {preset:'custom',context:'{"start":"2025-05-05","end":"2025-05-11"}'})"""),
+        ("tasks", ".js-proj-chip[data-proj=proj_chinese][aria-pressed=true]",
+         """LP_APP.navigate('tasks',null,{context:'{"project":"proj_chinese"}'})"""),
+        ("habits", "#habits-extra meter", """LP_APP.navigate('habits',null,{context:'{"habit":"demo_read"}'})"""),
+        ("life", "#report-day button", "document.querySelector('#scope-home').click()"),
+        ("life", "#life-pairs meter", "document.querySelector('[data-subview=sec-correlations]').click()"),
+        ("life", "#sec-best meter", "document.querySelector('[data-subview=sec-best]').click()"),
+        ("life", "#sec-year .month-list", "document.querySelector('[data-subview=sec-year]').click()"),
+        ("life", "#sec-year .year-heading", """(() => {
+            const sel = document.getElementById('review-year');
+            sel.selectedIndex = 1;
+            sel.dispatchEvent(new Event('change'));
+        })()"""),
+        ("life", "#sec-xp .section-body", "document.querySelector('[data-subview=sec-xp]').click()"),
+        ("habits", "#habits-extra meter", "document.querySelector('#scope-home').click()"),
+        ("life", "#report-day button", "document.querySelector('#scope-home').click()"),
+        ("review", "#review-week .review-day-picker:nth-child(7)", "document.querySelector('[data-subview=sec-review]').click()"),
     ]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -38,12 +54,16 @@ def main():
             nonlocal busy
             if not busy:
                 busy = True
-                tab, selector = stages[stage]
+                tab, selector, _ = stages[stage]
                 evaluate(
-                    f"""!!document.querySelector('[data-domain="{tab}"][aria-selected="true"]')
-                        && getComputedStyle(document.querySelector('[data-domain="{tab}"][aria-selected="true"]')).color
-                           === getComputedStyle(document.body).color
-                        && !!document.querySelector('{selector}')?.getClientRects().length""",
+                    f"""document.body.dataset.report === '{tab}'
+                        && document.querySelectorAll('.domain-workspace:not([hidden])').length===1
+                        && !!document.querySelector('[data-domain="{tab}"][aria-current="page"]')
+                        && !!document.querySelector('{selector}')?.getClientRects().length
+                        && ('{selector}' !== '#sec-year .year-heading' ||
+                            document.querySelector('#sec-year h2').textContent.startsWith(
+                                document.querySelector('#review-year').options[1].value))
+                        && ('{tab}'!=='schedule' || document.querySelector('#period-caption').textContent.includes('2025-05-05'))""",
                     checked,
                 )
             return GLib.SOURCE_CONTINUE
@@ -58,11 +78,11 @@ def main():
                     if stage == len(stages):
                         evaluate("""document.querySelector('#review-week button').click();
                                     !!document.querySelector('#review-day h3')?.textContent
+                                    && document.querySelectorAll('#review-brief section').length === 3
                                     && !!document.querySelector('#review-goals li')
                                     && !document.querySelector('#edit-goals')""", check_day)
                         return
-                    tab, _ = stages[stage]
-                    evaluate(f"""document.querySelector('.domain-tab[data-domain="{tab}"]').click()""", None)
+                    evaluate(stages[stage][2], None)
             except GLib.Error as exc:
                 if "Unsupported result type" not in str(exc):
                     problem.append(str(exc))
@@ -78,7 +98,7 @@ def main():
             loop.quit()
 
         def timeout():
-            name = stages[min(stage, len(stages) - 1)][0]
+            name = str(stages[min(stage, len(stages) - 1)])
             problem.append(f"Timed out waiting for {name} in WebKit.")
             loop.quit()
             return GLib.SOURCE_REMOVE

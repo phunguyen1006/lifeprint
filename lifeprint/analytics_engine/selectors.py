@@ -107,6 +107,7 @@ def resolve_date_window(
     year: int = 0,
     start_str: str | None = None,
     end_str: str | None = None,
+    latest_plan: date | None = None,
     sources_data: dict | None = None,
     selected_sources: list[str] | None = None,
 ) -> DateWindow:
@@ -164,7 +165,7 @@ def resolve_date_window(
         else:
             if c_start > c_end:
                 c_start, c_end = c_end, c_start
-            end = min(c_end, today)
+            end = max(date(1970, 1, 1), min(c_end, latest_plan or today))
             start = min(max(date(1970, 1, 1), c_start), end)
         length = max(1, (end - start).days + 1)
         prev_end = start - timedelta(days=1)

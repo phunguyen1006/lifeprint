@@ -9,16 +9,18 @@
     schedule: 'sec-sched-overview',
     tasks: 'sec-tasks-overview',
     habits: 'sec-habits-overview',
+    life: 'sec-life',
     review: 'sec-review'
   };
 
-  const VALID_TABS = new Set(['heatmaps', 'schedule', 'tasks', 'habits', 'review']);
+  const VALID_TABS = new Set(['heatmaps', 'schedule', 'tasks', 'habits', 'review', 'life']);
 
   const SYNC_TARGETS = {
     heatmaps: { target: 'all', title: 'Sync all activity sources' },
     schedule: { target: 'gcal', title: 'Sync Google Calendar' },
     tasks: { target: 'sp_tasks', title: 'Sync Super Productivity tasks' },
     habits: { target: 'super_productivity', title: 'Sync Super Productivity habits' },
+    life: { target: 'all', title: 'Sync all sources' },
     review: { target: 'all', title: 'Sync data for Weekly Review' }
   };
 
@@ -67,21 +69,23 @@
   let dayTrigger = null;
   let expandTrigger = null;
 
-  /* Parse optional initial query string (?preset=year&year=2026&tab=tasks) */
+  const names = {heatmaps:'Activity', schedule:'Calendar', tasks:'Task', habits:'Habit'};
+  let origin = null, beforeYear = null;
+  function launch(tab, options) {
+    let c = {};
+    try { c = JSON.parse(options.context || '{}') || {}; } catch (_) {}
+    const one = id => id ? [id] : null;
+    Object.assign(appState, {year:Number(options.year)||0, preset:options.preset || '30d',
+      customStart:c.start || '', customEnd:c.end || '', week:options.week || c.day || '',
+      selectedSources:one(c.source), selectedProjects:one(c.project), selectedCalendars:one(c.calendar),
+      selectedHabits:one(c.habit), includeInactiveHabits:false});
+    appState.subviewByTab[tab] = c.source && tab==='heatmaps' ? 'sec-sources' : DEFAULT_SUBVIEWS[tab];
+    beforeYear = origin = null;
+  }
   (function initFromQuery() {
     const q = new URLSearchParams(window.location.search);
-    const qTab = q.get('tab');
-    if (qTab && VALID_TABS.has(qTab)) appState.activeTab = qTab;
-    const qSub = q.get('subview');
-    if (qSub && document.getElementById(qSub)) {
-      appState.subviewByTab[appState.activeTab] = qSub;
-    }
-    appState.week = q.get('week') || '';
-    if (q.get('preset')) appState.preset = q.get('preset');
-    if (q.get('year') && Number(q.get('year')) > 0) {
-      appState.year = Number(q.get('year'));
-      if (!q.get('preset')) appState.preset = 'year';
-    }
+    if (VALID_TABS.has(q.get('tab'))) appState.activeTab = q.get('tab');
+    launch(appState.activeTab, Object.fromEntries(q));
     if (q.get('theme') === 'light' || q.get('theme') === 'dark') {
       appState.themeOverride = q.get('theme');
     }
@@ -165,6 +169,10 @@
       cat.push(Object.assign({}, newRow, { selected: true }));
       if (hb.selected_habits) hb.selected_habits.push(id);
       hb.has_data = true;
+    } else if (act === 'enable') {
+      for (const item of [...list, ...cat]) {
+        if (item.id === body.habit_id) item.is_enabled = body.enabled;
+      }
     } else if (act === 'delete') {
       hb.habits_breakdown = list.filter((h) => h.id !== body.habit_id);
       hb.habits_catalog = cat.filter((h) => h.id !== body.habit_id);
@@ -381,23 +389,24 @@
   function applyTabLayout() {
     const tab = appState.activeTab;
     const weekly = tab === 'review';
-    for (const id of ['date-presets', 'btn-compare-toggle']) {
-      document.getElementById(id).hidden = weekly;
-    }
-    if (weekly) document.getElementById('custom-range-bar').classList.remove('is-open');
+    const family = weekly || tab === 'life';
     const activeSubview = appState.subviewByTab[tab] || DEFAULT_SUBVIEWS[tab];
-
-    document.querySelectorAll('.domain-tab').forEach((btn) => {
-      const match = btn.getAttribute('data-domain') === tab;
-      btn.classList.toggle('is-active', match);
-      btn.setAttribute('aria-selected', match ? 'true' : 'false');
-    });
-
+    const yearly = activeSubview === 'sec-year';
+    document.body.dataset.report = tab;
+    document.getElementById('scope-title').textContent = family ? 'Life Overview' : names[tab]+' Statistics';
+    const home = document.getElementById('scope-home');
+    home.hidden = family && !origin;
+    home.textContent = family && origin ? '‹ '+names[origin.tab] : 'Life Overview';
+    for (const id of ['date-presets','btn-reset-filters']) document.getElementById(id).hidden = weekly || yearly;
+    document.getElementById('btn-compare-toggle').hidden = family;
+    document.getElementById('review-year').hidden = !yearly;
+    if (weekly || yearly) document.getElementById('custom-range-bar').classList.remove('is-open');
     document.querySelectorAll('.domain-workspace').forEach((ws) => {
       const isMatch = ws.id === 'workspace-' + tab;
       if (!isMatch) {
         global.LP_CHARTS.registry.disposeSection(ws);
         ws.hidden = true;
+        ws.querySelectorAll('.is-active-view').forEach(sec => sec.classList.remove('is-active-view'));
       } else {
         ws.hidden = false;
       }
@@ -406,14 +415,15 @@
     document.querySelectorAll('.js-subview-btn').forEach((btn) => {
       const btnTab = btn.getAttribute('data-domain');
       const btnSub = btn.getAttribute('data-subview');
-      btn.hidden = btnTab !== tab;
+      btn.hidden = family ? !['review','life'].includes(btnTab) : btnTab !== tab;
+      btn.setAttribute('aria-current',btnTab === tab && btnSub === activeSubview ? 'page':'false');
       btn.classList.toggle('is-active', btnTab === tab && btnSub === activeSubview);
     });
 
     const activeWs = document.getElementById('workspace-' + tab);
     if (activeWs) {
       activeWs.querySelectorAll('.dash-section').forEach((sec) => {
-        const show = sec.id === activeSubview;
+        const show = sec.id === activeSubview || (activeSubview==='sec-trends' && sec.id==='sec-breakdown');
         if (!show) {
           global.LP_CHARTS.registry.disposeSection(sec);
           sec.hidden = true;
@@ -442,34 +452,39 @@
     const bar = document.getElementById('global-source-chips');
     if (!bar || !payload) return;
     const tab = appState.activeTab;
-    if (tab === 'review') { bar.replaceChildren(); return; }
+    if (tab === 'review' || tab === 'life' || (tab==='heatmaps' && appState.subviewByTab.heatmaps==='sec-sources')) { bar.replaceChildren(); return; }
     const tokens = global.LP_CHARTS.readTokens();
     const isMono = global.LP_CHARTS.isMonochromeStyle(tokens);
 
+    function filters(selector, attribute, selected, key) {
+      bar.querySelectorAll(selector).forEach(btn => {
+        btn.addEventListener('click', event => {
+          const id = btn.getAttribute(attribute);
+          const current = new Set(selected || []);
+          if (!event.shiftKey && !event.ctrlKey) {
+            appState[key] = current.size === 1 && current.has(id) ? null : [id];
+          } else {
+            if (!current.has(id)) current.add(id);
+            else if (current.size > 1) current.delete(id);
+            appState[key] = Array.from(current);
+          }
+          loadDashboard();
+        });
+      });
+    }
     if (tab === 'heatmaps') {
       const catalog = payload.sources_catalog || [];
       bar.innerHTML =
         '<span class="filter-label">Sources:</span>' +
         catalog.map((s) => (
           '<button type="button" class="source-chip js-global-src" data-src="' + global.LP_UI.esc(s.key) +
-          '" aria-pressed="' + (s.selected ? 'true' : 'false') + '" title="Toggle ' + global.LP_UI.esc(s.label) + '">' +
+          '" aria-pressed="' + (s.selected ? 'true' : 'false') + '" title="Click to isolate or restore defaults. Shift-click to toggle · ' + global.LP_UI.esc(s.label) + '">' +
+          (isMono?'':global.LP_UI.swatchHtml(payload.preferences.colors[s.key],'chip-swatch')) +
           global.LP_UI.esc(s.short_label) +
           '</button>'
         )).join('');
 
-      bar.querySelectorAll('.js-global-src').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const key = btn.getAttribute('data-src');
-          const current = new Set(payload.selected_sources || []);
-          if (current.has(key)) {
-            if (current.size > 1) current.delete(key);
-          } else {
-            current.add(key);
-          }
-          appState.selectedSources = Array.from(current);
-          loadDashboard();
-        });
-      });
+      filters('.js-global-src', 'data-src', payload.selected_sources, 'selectedSources');
       return;
     }
 
@@ -486,25 +501,13 @@
           const dot = !isMono ? global.LP_UI.swatchHtml(c.color, 'chip-swatch') : '';
           return (
             '<button type="button" class="source-chip js-cal-chip" data-cal="' + global.LP_UI.esc(c.id) +
-            '" aria-pressed="' + (c.selected ? 'true' : 'false') + '" title="Toggle ' + global.LP_UI.esc(c.name) + '">' +
+            '" aria-pressed="' + (c.selected ? 'true' : 'false') + '" title="Click to isolate or restore defaults. Shift-click to toggle · ' + global.LP_UI.esc(c.name) + '">' +
             dot + global.LP_UI.esc(c.name) +
             '</button>'
           );
         }).join('');
 
-      bar.querySelectorAll('.js-cal-chip').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const cid = btn.getAttribute('data-cal');
-          const current = new Set(sched.selected_calendars || []);
-          if (current.has(cid)) {
-            if (current.size > 1) current.delete(cid);
-          } else {
-            current.add(cid);
-          }
-          appState.selectedCalendars = Array.from(current);
-          loadDashboard();
-        });
-      });
+      filters('.js-cal-chip', 'data-cal', sched.selected_calendars, 'selectedCalendars');
       return;
     }
 
@@ -521,25 +524,13 @@
           const dot = !isMono ? global.LP_UI.swatchHtml(p.color, 'chip-swatch') : '';
           return (
             '<button type="button" class="source-chip js-proj-chip" data-proj="' + global.LP_UI.esc(p.id) +
-            '" aria-pressed="' + (p.selected ? 'true' : 'false') + '" title="Toggle ' + global.LP_UI.esc(p.title) + '">' +
+            '" aria-pressed="' + (p.selected ? 'true' : 'false') + '" title="Click to isolate or restore all. Shift-click to toggle · ' + global.LP_UI.esc(p.title) + '">' +
             dot + global.LP_UI.esc(p.title) +
             '</button>'
           );
         }).join('');
 
-      bar.querySelectorAll('.js-proj-chip').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const pid = btn.getAttribute('data-proj');
-          const current = new Set(tk.selected_projects || []);
-          if (current.has(pid)) {
-            if (current.size > 1) current.delete(pid);
-          } else {
-            current.add(pid);
-          }
-          appState.selectedProjects = Array.from(current);
-          loadDashboard();
-        });
-      });
+      filters('.js-proj-chip', 'data-proj', tk.selected_projects, 'selectedProjects');
       return;
     }
 
@@ -548,7 +539,8 @@
       const catalog = (hb.habits_catalog || []).filter((h) => appState.includeInactiveHabits || h.is_enabled);
       const chipsHtml = catalog.map((h) => (
         '<button type="button" class="source-chip js-habit-chip" data-habit="' + global.LP_UI.esc(h.id) +
-        '" aria-pressed="' + (h.selected ? 'true' : 'false') + '" title="Toggle ' + global.LP_UI.esc(h.title) + '">' +
+        '" aria-pressed="' + (h.selected ? 'true' : 'false') + '" title="Click to isolate or restore all. Shift-click to toggle · ' + global.LP_UI.esc(h.title) + '">' +
+        (isMono?'':global.LP_UI.swatchHtml(payload.preferences.colors[h.auto] || h.color,'chip-swatch')) +
         global.LP_UI.esc(h.title) +
         '</button>'
       )).join('');
@@ -561,19 +553,7 @@
         (chipsHtml ? '<span class="filter-label">Habits:</span>' + chipsHtml : '') +
         inactiveBtn;
 
-      bar.querySelectorAll('.js-habit-chip').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const hid = btn.getAttribute('data-habit');
-          const current = new Set(hb.selected_habits || []);
-          if (current.has(hid)) {
-            if (current.size > 1) current.delete(hid);
-          } else {
-            current.add(hid);
-          }
-          appState.selectedHabits = Array.from(current);
-          loadDashboard();
-        });
-      });
+      filters('.js-habit-chip', 'data-habit', hb.selected_habits, 'selectedHabits');
       const inactBtn = bar.querySelector('.js-habit-inactive');
       if (inactBtn) {
         inactBtn.addEventListener('click', () => {
@@ -609,10 +589,11 @@
     }
     const sInput = document.getElementById('input-custom-start');
     const eInput = document.getElementById('input-custom-end');
-    if (sInput && !sInput.value) sInput.value = win.start;
-    if (eInput && !eInput.value) eInput.value = win.end;
-    if (sInput) sInput.max = payload.today;
-    if (eInput) eInput.max = payload.today;
+    if (sInput && document.activeElement!==sInput) sInput.value = win.start;
+    if (eInput && document.activeElement!==eInput) eInput.value = win.end;
+    const max = payload.active_tab==='schedule' ? (payload.current_year+1)+'-12-31' : payload.today;
+    if (sInput) sInput.max = max;
+    if (eInput) eInput.max = max;
 
     const syncBtn = document.getElementById('btn-sync-now');
     const isSyncing = Object.values(payload.sync_states || {}).some((s) => s && s.status === 'syncing');
@@ -641,12 +622,19 @@
         'sec-trends': global.LP_SECTION_TRENDS,
         'sec-breakdown': global.LP_SECTION_BREAKDOWN,
         'sec-patterns': global.LP_SECTION_PATTERNS,
-        'sec-correlations': global.LP_SECTION_CROSS,
         'sec-records': global.LP_SECTION_RECORDS,
         'sec-sources': global.LP_SECTION_SOURCES,
-        'sec-xp': global.LP_SECTION_SOURCES
       }[appState.subviewByTab.heatmaps];
       if (section) section.render(payload, appActions);
+      if (appState.subviewByTab.heatmaps==='sec-trends') global.LP_SECTION_BREAKDOWN.render(payload, appActions);
+    } else if (tab==='life') {
+      const section=appState.subviewByTab.life;
+      if (section==='sec-correlations') global.LP_SECTION_CROSS.render(payload,appActions);
+      if (section==='sec-xp') global.LP_SECTION_SOURCES.render(payload,appActions);
+      const year=document.getElementById('review-year');
+      year.replaceChildren(...payload.available_years.slice().reverse().map(y=>new Option(y,y)));
+      year.value=payload.window.start.slice(0,4);
+
     } else if (tab === 'schedule' && global.LP_TAB_SCHEDULE) {
       global.LP_TAB_SCHEDULE.render(payload, appActions);
     } else if (tab === 'tasks' && global.LP_TAB_TASKS) {
@@ -666,6 +654,7 @@
       });
     }
 
+    global.LP_REPORTS.render(payload,appState.subviewByTab[tab],appActions);
     setTimeout(() => global.LP_CHARTS.registry.refreshVisible(), 20);
   }
 
@@ -687,13 +676,13 @@
       params.set('sources', appState.selectedSources.join(','));
     }
     if (tab === 'schedule' && Array.isArray(appState.selectedCalendars) && appState.selectedCalendars.length) {
-      params.set('calendars', appState.selectedCalendars.join(','));
+      appState.selectedCalendars.forEach(id => params.append('calendar_id', id));
     }
     if (tab === 'tasks' && Array.isArray(appState.selectedProjects) && appState.selectedProjects.length) {
-      params.set('projects', appState.selectedProjects.join(','));
+      appState.selectedProjects.forEach(id => params.append('project_id', id));
     }
     if (tab === 'habits' && Array.isArray(appState.selectedHabits) && appState.selectedHabits.length) {
-      params.set('habits', appState.selectedHabits.join(','));
+      appState.selectedHabits.forEach(id => params.append('habit_id', id));
     }
     if (tab === 'habits' && appState.includeInactiveHabits) {
       params.set('include_inactive_habits', '1');
@@ -726,6 +715,7 @@
     if (!VALID_TABS.has(nextTab)) return;
     if (appState.activeTab === nextTab) return;
     appState.activeTab = nextTab;
+    window.scrollTo(0,0);
     closeDayDrawer();
     closeExpandModal();
     document.getElementById('period-caption').textContent = 'Loading…';
@@ -762,23 +752,51 @@
       }
     });
 
-    /* Topbar 4-Domain Tabs */
-    document.querySelectorAll('.domain-tab').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        switchTab(btn.getAttribute('data-domain'));
-      });
-    });
-
-    /* Sub-view navigation inside active domain */
-    document.querySelectorAll('.js-subview-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const domain = btn.getAttribute('data-domain');
-        const subview = btn.getAttribute('data-subview');
-        if (!domain || !subview) return;
-        appState.subviewByTab[domain] = subview;
-        applyTabLayout();
-        if (domain === 'heatmaps') renderActiveDomain(appState.payload);
-      });
+    const range = () => ({preset:appState.preset,year:appState.year,
+      customStart:appState.customStart,customEnd:appState.customEnd});
+    document.getElementById('scope-home').onclick = () => {
+      if (origin) {
+        const saved=origin;
+        origin=beforeYear=null;
+        Object.assign(appState,saved.range);
+        switchTab(saved.tab);
+      } else {
+        origin={tab:appState.activeTab,range:range()};
+        appState.subviewByTab.life='sec-life';
+        if (appState.customStart>appState.payload?.today) appState.preset='30d';
+        switchTab('life');
+      }
+    };
+    document.getElementById('review-year').onchange=e=>{
+      appState.year=Number(e.target.value);
+      loadDashboard();
+    };
+    document.querySelectorAll('.js-subview-btn').forEach(btn=>{
+      btn.onclick=()=>{
+        const {domain,subview}=btn.dataset;
+        if (domain==='review' && !appState.week) appState.week=appState.payload?.window?.end || '';
+        if (subview===appState.subviewByTab[appState.activeTab]) return;
+        let reload=false;
+        if (beforeYear) {
+          Object.assign(appState,beforeYear);
+          beforeYear=null;
+          reload=true;
+        }
+        if (subview==='sec-year') {
+          beforeYear=range();
+          appState.year=Number(appState.payload?.window?.end?.slice(0,4)) || 0;
+          appState.preset='year';
+          reload=true;
+        }
+        appState.subviewByTab[domain]=subview;
+        window.scrollTo(0,0);
+        if (domain!==appState.activeTab) switchTab(domain);
+        else {
+          applyTabLayout();
+          if (reload) loadDashboard();
+          else renderActiveDomain(appState.payload);
+        }
+      };
     });
 
     /* Date preset buttons */
@@ -924,16 +942,19 @@
     reloadFromBackend: function (domains) {
       const tab = appState.activeTab;
       if (tab === 'review' && domains && document.querySelector('.target-editor, #review-day select')) return;
-      if (!domains || domains.includes(tab) || (tab === 'review' && domains.length)) loadDashboard();
+      if (!domains || domains.includes(tab) || (['review','life','habits','schedule'].includes(tab) && domains.length)) loadDashboard();
     },
     setWindowPaused: function (paused) {
       global.LP_CHARTS.registry.paused = Boolean(paused);
       if (!paused) global.LP_CHARTS.registry.refreshVisible();
     },
-    navigate: function (tabName, week) {
+    navigate: function (tabName, week, options) {
       if (!VALID_TABS.has(tabName)) return;
-      if (tabName === 'review') appState.week = week || '';
-      if (tabName === appState.activeTab) loadDashboard();
+      launch(tabName, options || {week});
+      closeDayDrawer();
+      closeExpandModal();
+      window.scrollTo(0,0);
+      if (tabName === appState.activeTab) {applyTabLayout();loadDashboard();}
       else switchTab(tabName);
     },
     setTab: switchTab

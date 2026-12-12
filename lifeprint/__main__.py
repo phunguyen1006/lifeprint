@@ -63,6 +63,7 @@ def parser():
     sui.add_argument("--year", type=int, default=0)
     sui.add_argument("--preset", default="")
     sui.add_argument("--tab", default="heatmaps")
+    sui.add_argument("--context", default="{}")
     sui.add_argument("--week", type=valid_day)
     sui.add_argument("--demo", action="store_true")
     sui.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
@@ -99,6 +100,10 @@ def parser():
     h_stp.add_argument("habit_id")
     h_stp.add_argument("--delta", type=int, default=None)
     h_stp.add_argument("--day", default="")
+    h_undo = hbt_sub.add_parser("undo")
+    h_undo.add_argument("habit_id")
+    h_undo.add_argument("token")
+    h_undo.add_argument("--day", required=True)
     h_set = hbt_sub.add_parser("set")
     h_set.add_argument("habit_id")
     h_set.add_argument("--value", type=int, required=True)
@@ -112,6 +117,13 @@ def parser():
     h_en = hbt_sub.add_parser("enable")
     h_en.add_argument("habit_id")
     h_en.add_argument("--enabled", choices=("0", "1"), default=None)
+    for action in ("edit", "skip", "move", "timer", "link", "unlink"):
+        command = hbt_sub.add_parser(action)
+        command.add_argument("habit_id", nargs="?", default="")
+        command.add_argument("argument", nargs="?", default="")
+        if action == "edit":
+            command.add_argument("--timer", action="store_true")
+            command.add_argument("--goal", type=int, default=1)
     hbt_sub.add_parser("sync")
     return cli
 
@@ -169,7 +181,7 @@ def main(argv=None):
         cfg = read_config(paths, recover=True)
     if args.cmd == "stats-ui":
         from .stats_ui import run_stats_ui
-        run_stats_ui(paths, year=args.year, preset=args.preset, demo=args.demo, tab=args.tab, self_test=args.self_test, week=args.week)
+        run_stats_ui(paths, year=args.year, preset=args.preset, demo=args.demo, tab=args.tab, self_test=args.self_test, week=args.week, context=args.context)
         return
     demo_analytics = args.cmd == "analytics" and (args.demo or read_desklet_prefs(paths)["demo"])
     with (contextlib.nullcontext() if demo_analytics else contextlib.closing(connect(paths.db))) as db:
@@ -284,8 +296,21 @@ def main(argv=None):
             return res
         if args.cmd == "habit":
             from .adapters import super_productivity_habits as sp_habits
-            if args.habit_action == "sync":
+            if args.habit_action == "edit":
+                from .habit_editor import edit
+                if not edit(db, cfg, args.habit_id, args.argument, timer=args.timer, goal=args.goal):
+                    return {"cancelled": True}
+                res = {"ok": True}
+            elif args.habit_action in ("skip", "move", "timer", "link", "unlink"):
+                from .habits import action
+                action(db, cfg, args.habit_action, args.habit_id, args.argument)
+                res = {"ok": True}
+            elif args.habit_action == "sync":
                 res = sp_habits.sync_habits_state(db, paths, cfg)
+            elif args.habit_action == "undo":
+                res = sp_habits.perform_habit_action(
+                    db, paths, cfg, "undo", habit_id=args.habit_id, day=args.day, token=args.token,
+                )
             elif args.habit_action == "toggle":
                 res = sp_habits.perform_habit_action(
                     db, paths, cfg, "toggle", habit_id=args.habit_id, day=args.day or None,

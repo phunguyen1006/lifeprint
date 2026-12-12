@@ -15,7 +15,7 @@
     const tbody = document.getElementById('tasks-proj-tbody');
     if (!tbody) return;
     if (!projs.length) {
-      tbody.innerHTML = '<tr><td colspan="7" style="color:var(--text-secondary)">No projects in selected filter.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" style="color:var(--text-secondary)">No projects in selected filter.</td></tr>';
       return;
     }
     tbody.innerHTML = projs.map((p, idx) => {
@@ -31,6 +31,7 @@
           '<td class="num tnum">' + global.LP_UI.fmtNum(p.due_today_count) + '</td>' +
           '<td class="num tnum">' + global.LP_UI.fmtNum(p.completed_count) + '</td>' +
           '<td class="num tnum">' + global.LP_UI.esc(p.focus_formatted || '0m') + '</td>' +
+          '<td class="num tnum">' + global.LP_UI.esc(p.estimate_pair) + '</td>' +
           '<td class="num tnum">' + p.completion_share_pct.toFixed(1) + '%</td>' +
         '</tr>'
       );
@@ -162,7 +163,7 @@
           ? global.LP_CHARTS.baseAxis(tk, 'value', { name: 'Minutes', nameTextStyle: { color: tk.muted, fontSize: 10, fontFamily: tk.font } })
           : [
               global.LP_CHARTS.baseAxis(tk, 'value', { name: 'Daily', minInterval: 1, nameTextStyle: { color: tk.muted, fontSize: 10, fontFamily: tk.font } }),
-              global.LP_CHARTS.baseAxis(tk, 'value', { name: 'Cumulative', splitLine: { show: false }, minInterval: 1, nameTextStyle: { color: tk.muted, fontSize: 10, fontFamily: tk.font } })
+              global.LP_CHARTS.baseAxis(tk, 'value', { splitLine: { show: false }, minInterval: 1, nameTextStyle: { color: tk.muted, fontSize: 10, fontFamily: tk.font } })
             ],
         dataZoom: dates.length > 45 ? zoom : [],
         series: series

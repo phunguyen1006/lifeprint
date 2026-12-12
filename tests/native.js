@@ -1429,8 +1429,8 @@ group('Tasks tab (Today | Open | Done), Projects filter, Quick Add, Demo isolati
         'switching to Tasks tab shows TasksView actor and hides Heatmaps/Schedule');
     assert(desk.tasksModeBar.visible && !desk.modeBar.visible && !desk.scheduleModeBar.visible,
         'Tasks tab swaps top segmented mode bar to Today|Open|Done');
-    assert(!desk.previousButton.visible && !desk.nextButton.visible && desk.periodButton.text === '1 today · 1 overdue · 3 open',
-        'Tasks tab hides prev/next year arrows and summarizes today/open counts');
+    assert(desk.previousButton.visible && desk.nextButton.visible && desk.periodButton.text === 'Dec 2, 2026',
+        'Tasks tab keeps the shared date navigation');
     assert(desk.tasksView.lastOpts?.mode === 'today' && desk.tasksView.lastOpts?.tasksData?.projects.length === 2,
         'TasksView receives current mode, date, and SP projects/tasks');
 
@@ -1438,8 +1438,8 @@ group('Tasks tab (Today | Open | Done), Projects filter, Quick Add, Demo isolati
     assert(desk._tasksViewMode() === 'open' && desk.tasksView.lastOpts?.mode === 'open',
         'switching Tasks mode updates TasksView to Open');
     desk._setYear(0);
-    assert(desk._tasksViewMode() === 'today' && ctlCalls.some(c => c[0] === 'task' && c[1] === 'sync'),
-        'clicking period summary in Tasks tab resets to Today and triggers task sync');
+    assert(desk._tasksViewMode() === 'open' && !ctlCalls.some(c => c[0] === 'task' && c[1] === 'sync'),
+        'returning to today preserves Open without triggering a sync');
 
     desk._handleTaskAdd('Practice chess endgames', 'p_study', true);
     desk._handleTaskToggle(sampleItems[0]);
@@ -1518,6 +1518,7 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     Object.assign(hv, {
         _btn: makeViewBtn,
         callbacks: {
+            onAction: (op,id,arg) => hvActions.push([op,id,arg]),
             onToggleHabit: (h, d) => hvActions.push(['toggle', h.id, d]),
             onStepHabit: (h, delta, d) => hvActions.push(['step', h.id, delta, d]),
             onAddHabit: (t, ty, g) => hvActions.push(['add', t, ty, g]),
@@ -1532,12 +1533,12 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
         actor: new St.BoxLayout({vertical: true}),
         summaryTitle: new St.Label({text: 'Habits'}),
         summaryCount: new St.Label({text: ''}),
-        newHabitBtn: makeViewBtn({}),
         composer: new St.BoxLayout(),
         typeLbl: new St.Label({text: 'Counter'}),
         goalLbl: new St.Label({text: 'Goal: 1'}),
         entry: {text: '', get_text(){ return this.text; }, set_text(v){ this.text = v; }},
         scroll: {set_style(){}},
+        sideList: new St.BoxLayout({vertical:true}),
         list: new St.BoxLayout({vertical: true})
     });
     const themeObj = themes.getTheme('seamless_dark');
@@ -1555,13 +1556,35 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     };
     for (const hMode of ['checklist', 'week', 'streaks', 'heatmap']) {
         hv.update({mode: hMode, range: yearRange, today: '2026-12-02', habitsData: sampleData, theme: themeObj, width: 640, height: 420, uiScale: 1});
-        assert(hv.list.get_children().length >= 2, 'HabitsView renders children cleanly in ' + hMode + ' mode');
+        const children = hv.list.get_children();
+        if (hMode === 'checklist') {
+            assert(children.length >= 4 && hv.sideList.get_children().length === 0,'narrow Today puts the calendar after the list in a single scroll view');
+            assert(!madeBtns.some(b=>b._opts?.accessible_name?.startsWith('Increase Reading')), 'no steppers for binary habits');
+            madeBtns.find(b=>b._opts?.accessible_name==='Inspect Standing Desk').emit('clicked');
+            assert(hv.detail==='h_stand' && hv.list.get_children().length>=3,'inspection keeps the list visible');
+        } else assert(children.length >= 2, 'HabitsView renders children cleanly in ' + hMode + ' mode');
     }
     const plusStandBtn = madeBtns.find(b => b._opts?.accessible_name?.startsWith('Increase Standing Desk'));
     assert(plusStandBtn, 'rendered Standing Desk +15m stepper button');
     plusStandBtn.emit('clicked');
     assert(hvActions.some(a => a[0] === 'step' && a[1] === 'h_stand' && a[2] === 900000),
         'clicking stepper fires onStepHabit with +15m delta');
+    assert(Object.values(habits.HABITS_MODES).join(',')==='Today,Week,History,Insights','Habits mode labels');
+    const findButton = name => madeBtns.find(b=>b._opts?.accessible_name===name);
+    findButton('Undo Reading on 2026-12-02').emit('clicked');
+    assert(hvActions.some(a=>a.join() === 'toggle,h_read,2026-12-02'), 'checkmark toggles today');
+    const many = Array.from({length:15},(_,i)=>({...sampleHabit,id:'h'+i,title:'Habit '+i}));
+    Object.assign(many[0],{auto:'readest',since:'2026-12-01',unit:'min'});
+    Object.assign(many[1],{skips:['2026-12-02'],days:{}});
+    hv.update({...hv.lastOpts,mode:'checklist',habitsData:{items:many},width:1200});
+    assert(hv.wide && !findButton('Undo Habit 0 on 2026-12-02'),'automatic goals are read-only');
+    findButton('Resume Habit 1').emit('clicked');
+    assert(hvActions.some(a=>a.join()==='skip,h1,2026-12-02'),'resume restores skipped day');
+    hv.update({...hv.lastOpts,inspect:'h0',sourceColors:{readest:'#aabbcc'}});
+    assert(hv.items[0].tint==='#aabbcc' && hv.detail==='h0','linked habit uses source accent and opens in place');
+    assert(hv.closeDetail() && !hv.detail,'inspecting from Calendar does not lock detail open');
+    hv.update({...hv.lastOpts,width:400});
+    assert(hv.tiny && !hv.wide,'narrow desklet stacks calendar below habits');
     hv.entry.set_text('Stretch 10m');
     hv._submitHabit();
     assert(hvActions.some(a => a[0] === 'add' && a[1] === 'Stretch 10m'), 'HabitsView composer submits new habit');
@@ -1617,11 +1640,54 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     };
 
     desk._setDesktopTab('habits');
-    assert(desk._activeTab() === 'habits' && desk.habitsModeBar.visible && !desk.previousButton.visible && desk.periodButton.text === '1/2 today',
-        'Habits tab defaults to Checklist mode with summary count and hidden year arrows');
+    assert(desk._activeTab() === 'habits' && desk.habitsModeBar.visible && desk.previousButton.visible && desk.periodButton.text === 'Dec 2, 2026',
+        'Habits defaults to Today with shared date arrows');
     desk._setHabitsViewMode('heatmap');
     assert(desk._habitsViewMode() === 'heatmap' && desk.previousButton.visible && desk.habitsView.lastOpts?.mode === 'heatmap',
         'Switching Habits mode to Heatmap reveals period arrows and passes mode to HabitsView');
+    const chosen='2026-11-30';
+    desk.snap.tasks={projects:[],items:[],history:{[chosen]:[
+        {id:'done',isDone:true,doneDay:chosen,dueDay:'2026-11-29',title:'Finish book'}
+    ]}};
+    desk._chooseDay(chosen);
+    desk._setDesktopTab('schedule');
+    assert(desk.scheduleSelectedDate===chosen && desk.scheduleDay===chosen,'calendar follows selected habit date');
+    desk._setDesktopTab('tasks');
+    const past=desk._tasksData().items;
+    assert(tasks.filterTasks(past,'today','ALL',desk.today,chosen).length===1 &&
+        tasks.filterTasks(past,'open','ALL',desk.today,chosen).length===0,'old completions use done day');
+    desk._handleTaskAdd('Read',null,true);
+    assert(ctlCalls.some(c=>c.join()==='task,add,Read,--due,'+chosen),'quick add uses shared date');
+    desk._setDesktopTab('heatmaps');
+    assert(desk.crossPin===chosen && desk._calendarAnchor(desk.today)===chosen,'heatmaps follow the workspace date');
+    desk._setDesktopTab('habits');
+    desk._setHabitsViewMode('week');
+    desk._setDesktopTab('tasks');
+    desk._setDesktopTab('heatmaps');
+    desk._setDesktopTab('habits');
+    assert(desk._habitsViewMode()==='week' && desk._workDay()===chosen,
+        'ordinary tab changes retain Week and the shared date');
+    desk._setDesktopTab('schedule');
+    desk._chooseDay('2026-12-14');
+    desk._setDesktopTab('heatmaps');
+    assert(desk._calendarAnchor(desk.today)===desk.today && !desk.crossPin &&
+        desk._workDay()==='2026-12-14','a report through today does not move a future planning date');
+    desk._setDesktopTab('schedule');
+    assert(desk.scheduleSelectedDate==='2026-12-14','calendar returns to the future date');
+    desk._setDesktopTab('habits');
+    desk._setHabitsViewMode('heatmap');
+    let inspected;
+    desk.tasksView.update=o=>{inspected=o;};
+    desk._inspectTask('done',desk.today);
+    assert(inspected.inspect==='done' && !inspected.tasksData.items.length &&
+        inspected.tasksData.history[chosen][0].id==='done','direct task link resolves beyond the Done limit');
+    desk._inspectHabit('h_stand',chosen);
+    assert(desk.habitsView.lastOpts.selectedDate===chosen && desk.habitsView.lastOpts.inspect==='h_stand'
+        && desk._habitsViewMode()==='checklist' && options['habits-default-view']==='heatmap',
+        'open details at the selected date without changing the saved mode');
+    desk._jumpScheduleToday();
+    assert(!desk.crossPin && desk._workDay()===desk.today && desk._tasksData().items.length===0
+        && desk._habitsViewMode()==='heatmap','Today clears temporary navigation and restores preference');
     desk._handleHabitToggle(sampleHabit, '2026-12-02');
     desk._handleHabitStep(sampleData.items[1], 900000, '2026-12-02');
     desk._handleHabitAdd('Meditation', 'ClickCounter', 1);
@@ -1803,8 +1869,13 @@ group('Statistics launcher passes active desklet tab', () => {
     let curTab = 'heatmaps';
     Object.assign(desk, {
         cli: '/tmp/fake-lifeprintctl',
-        today: '2026-12-03',
-        year: 2026,
+        today: '2026-12-12',
+        workspaceDay: '2026-12-09',
+        year: 2025,
+        selected: {src:'readest'},
+        _scheduleViewMode: () => 'week',
+        tasksView: {selectedProject:'demo:study'},
+        habitsView: {detail:'dh_read'},
         _activeTab: () => curTab,
         p: k => (k === 'demo' ? true : (k === 'display-year' ? 2026 : false)),
         _notice: msg => errors.push(msg)
@@ -1816,11 +1887,19 @@ group('Statistics launcher passes active desklet tab', () => {
             curTab = tab;
             desk._openStats();
         }
+        desk._openStats('life');
     } finally {
         GLib.spawn_async = origSpawn;
         GLib.child_watch_add = origWatch;
     }
-    assert(launched.length === 4, 'launched stats-ui once per tab');
+    assert(launched.length === 5, 'launched four scoped reports and Life Overview');
+    const arg = (i, flag) => launched[i][launched[i].indexOf(flag)+1];
+    const ctx = i => JSON.parse(arg(i,'--context'));
+    assert(ctx(0).source==='readest' && arg(0,'--year')==='2025', 'source and year');
+    assert(ctx(1).start==='2026-12-07' && ctx(1).end==='2026-12-13', 'calendar week');
+    assert(ctx(2).project==='proj_chinese' && ctx(2).end==='2026-12-09', 'project and day');
+    assert(ctx(3).habit==='demo_read', 'selected habit');
+    assert(arg(4,'--tab')==='life' && !ctx(4).habit && !ctx(4).project, 'independent Life Overview');
     for (let i = 0; i < tabs.length; i++) {
         const argv = launched[i];
         const idx = argv.indexOf('--tab');
@@ -1893,6 +1972,19 @@ group('Quiet Precision keyboard commands, day navigation, and overdue grouping',
     const groups = tasks.overdueGroups(repeated);
     assert(groups.length === 2 && groups[0].tasks.map(task => task.id).join() === 'one,two',
         'grouping preserves occurrence IDs and does not combine projects');
+});
+
+group('Shared day summaries respect visibility, interval overlap and missing data',()=>{
+    const workspace=mod('workspace');
+    const day='2026-12-12';
+    const events=[['09:00','10:00'],['09:30','11:00'],['09:35','09:50'],['23:45','24:00'],
+        ['12:00','15:00','hidden'],['12:00','13:00','disabled'],['00:00','24:00','all']].map(
+        ([startTime,endTime,cal='work'])=>({startTime,endTime,cal,allDay:cal==='all',startDate:day,endDate:day}));
+    const shown=sched.groupEventsByDay(events,day,day,{disabled:{enabled:false}},new Set(['hidden']))[day];
+    assert(shown.length===5 && workspace.plannedMinutes(shown)===135,'count overlapping timed blocks once');
+    assert(workspace.duration(0)==='0m' && workspace.duration(null)==='No recording' &&
+        workspace.duration(135)==='2h 15m','zero, missing and measured time stay distinct');
+    assert(workspace.sidebarWidth(815,1)===260 && workspace.sidebarWidth(1500,1)===350,'consistent sidebar bounds');
 });
 
 group('Poll-only changes skip unrelated workspace redraws', () => {

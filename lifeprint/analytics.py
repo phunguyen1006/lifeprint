@@ -1184,8 +1184,9 @@ def compute_dashboard_analytics(
     Compute the complete Personal Analytics Dashboard payload for any date preset,
     custom range, or activity source filter, backed by fingerprint memoization.
     """
-    active_tab = tab if tab in ("heatmaps", "schedule", "tasks", "habits", "review") else "heatmaps"
-    calculate_heatmaps = not compact or active_tab == "heatmaps"
+    active_tab = tab if tab in ("heatmaps", "schedule", "tasks", "habits", "review", "life") else "heatmaps"
+    full = not compact or active_tab == "life"
+    calculate_heatmaps = full or active_tab == "heatmaps"
     instant = moment or now()
     zone = get_zone(cfg["timezone"])
     today_date = instant.astimezone(zone).date()
@@ -1200,17 +1201,36 @@ def compute_dashboard_analytics(
         sources_data = {}
     window = resolve_date_window(
         today_date, preset=preset, year=year, start_str=start_date, end_str=end_date,
+        latest_plan=date(today_date.year+1, 12, 31) if active_tab == "schedule" else None,
         sources_data=sources_data, selected_sources=selected_sources,
     )
-    if window.preset == "all" and not demo and active_tab in ("schedule", "tasks", "habits"):
+    if window.preset == "all" and not demo and active_tab in ("schedule", "tasks", "habits", "life"):
         query = {
+            "life": """SELECT min(day) FROM (
+                SELECT min(start_date) AS day FROM calendar_events UNION ALL
+                SELECT min(day) FROM sp_task_work UNION ALL SELECT min(day) FROM sp_habit_days UNION ALL
+                SELECT date(min(created)/1000, 'unixepoch') FROM sp_tasks WHERE created>0 UNION ALL
+                SELECT date(min(done_on)/1000, 'unixepoch') FROM sp_tasks WHERE done_on>0)""",
             "schedule": "SELECT min(start_date) FROM calendar_events",
             "tasks": """SELECT min(day) FROM (
                 SELECT min(day) AS day FROM sp_task_work UNION ALL
+                SELECT date(min(done_on)/1000, 'unixepoch') FROM sp_tasks WHERE done_on>0 UNION ALL
                 SELECT date(min(created)/1000, 'unixepoch') FROM sp_tasks WHERE created>0)""",
             "habits": "SELECT min(day) FROM sp_habit_days",
         }[active_tab]
         earliest = db.execute(query).fetchone()[0]
+        if active_tab == "life":
+            earliest = min(earliest or window.start.isoformat(), window.start.isoformat())
+        if active_tab in ("habits", "schedule", "life"):
+            from .habits import rows
+            for habit in rows(db, today_iso, zone=zone):
+                key = (min([*habit["values"], habit["prefs"].get("created") or today_iso]) if active_tab == "habits" else
+                       habit["prefs"].get("block", {}).get("since"))
+                if active_tab == "life":
+                    key = min(key or earliest, min(habit["values"], default=earliest),
+                              habit["prefs"].get("created") or earliest)
+                if key and (not earliest or key < earliest):
+                    earliest = key
         if earliest:
             from dataclasses import replace
             start = min(today_date, max(date(1970, 1, 1), date.fromisoformat(earliest)))
@@ -1218,7 +1238,10 @@ def compute_dashboard_analytics(
 
     def domain_cache(domain, filters, compute):
         return cached_call(
-            ("dashboard", domain, db_fingerprint(db, paths, cfg, demo, (domain,)),
+            ("dashboard", domain, db_fingerprint(db, paths, cfg, demo, {
+                 "habits": ("habits", "tasks", "heatmaps"),
+                 "schedule": ("schedule", "habits", "tasks", "heatmaps"),
+             }.get(domain, (domain,))),
              today_iso, window, filters),
             compute,
         )
@@ -1261,6 +1284,12 @@ def compute_dashboard_analytics(
 
             })
 
+        from .analytics_engine.metrics import compute_streaks
+        for src, detail in source_details.items():
+            active = daily_matrix["active_sets"].get(src, set())
+            detail["best_streak"] = compute_streaks(active, curr_dates[0], curr_dates[-1], today_iso)["longest"]
+            hours = hourly_bundle["hourly"].get(src, [])
+            detail["peak_hour"] = hours.index(max(hours)) if any(hours) else None
         return {
             "selected_sources": selected_sources,
             "sources_catalog": all_source_meta,
@@ -1310,31 +1339,36 @@ def compute_dashboard_analytics(
     }
     if calculate_heatmaps:
         payload.update(cached_call(("dashboard_heatmaps", heat_fp, today_iso, window, tuple(selected_sources)), _compute))
-    if not compact or active_tab == "schedule":
+    if full or active_tab == "schedule":
         hidden = tuple(sorted(prefs.get("hidden_calendars") or ()))
         ids = _parse_filter_ids(calendars)
-        schedule = domain_cache("schedule", (hidden, tuple(ids) if ids is not None else None),
+        enabled = cfg.get("gcal-enabled", True)
+        schedule = domain_cache("schedule", (enabled, hidden, tuple(ids) if ids is not None else None),
                                 lambda: build_schedule_analytics(db, window, today_iso, zone,
-                                                                 hidden_calendars=hidden, selected_calendars=ids, demo=demo))
+                                                                 hidden_calendars=hidden, selected_calendars=ids,
+                                                                 schedule_enabled=enabled, demo=demo))
         if not demo:
             latest = dict(db.execute("SELECT id,updated_at FROM calendar_sources"))
             schedule = {**schedule, "calendars_catalog": [
                 {**c, "last_synced": latest.get(c["id"])} for c in schedule["calendars_catalog"]
             ]}
         payload["schedule_analytics"] = schedule
-    if not compact or active_tab == "tasks":
+    if full or active_tab == "tasks":
         ids = _parse_filter_ids(projects)
         payload["tasks_analytics"] = domain_cache(
             "tasks", tuple(ids) if ids is not None else None,
             lambda: build_tasks_analytics(db, window, today_iso, zone, selected_projects=ids, demo=demo),
         )
-    if not compact or active_tab == "habits":
+    if full or active_tab == "habits":
         ids = _parse_filter_ids(habits)
         payload["habits_analytics"] = domain_cache(
             "habits", (tuple(ids) if ids is not None else None, bool(include_inactive_habits)),
-            lambda: build_habits_analytics(db, window, today_iso, selected_habits=ids,
+            lambda: build_habits_analytics(db, window, today_iso, selected_habits=ids, zone=zone,
                                            include_inactive=include_inactive_habits, demo=demo),
         )
+    if active_tab == "life":
+        from .analytics_engine.overview import build_life
+        payload["life"] = build_life(payload, daily_matrix)
     if active_tab == "review":
         from .analytics_engine.weekly import build_weekly_review
         payload["weekly_review"] = build_weekly_review(
@@ -1352,6 +1386,7 @@ def compute_dashboard_analytics(
             for src in payload["sources_catalog"]
         ]
     return {**payload, "preferences": {
+        "colors": prefs["colors"],
         "theme": "light" if is_light_theme(prefs["theme"]) else "dark",
         "raw_theme": prefs["theme"],
         "demo": prefs["demo"],

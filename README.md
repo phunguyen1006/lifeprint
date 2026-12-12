@@ -5,15 +5,16 @@
 <h1 align="center">Lifeprint</h1>
 
 <p align="center">
-  A minimalist annual activity heatmap desklet for <strong>Linux Mint &amp; Cinnamon</strong> — uniting <strong>Chess.com / Lichess</strong>, <strong>Anki</strong>, <strong>GitHub &amp; Local Git</strong>, <strong>Obsidian Journal</strong>, <strong>Readest</strong>, <strong>Super Productivity</strong>, and <strong>ActivityWatch</strong> right on your desktop.
+  Track activity, plan your week and check off habits on your <strong>Linux Mint or Cinnamon desktop</strong>.
+  Your history stays on your machine.
 </p>
 
 <p align="center">
-  <a href="https://github.com/phunguyen1006/lifeprint/releases/latest"><strong>Download the latest release (v1.7.0)</strong></a>
+  <a href="#installation"><strong>Install Lifeprint</strong></a>
   · <a href="#what-you-can-do">Features</a>
-  · <a href="#preview">Preview</a>
-  · <a href="#installation">Installation</a>
-  · <a href="#connecting-data-sources">Data Sources</a>
+  · <a href="#preview">Screenshots</a>
+  · <a href="#connecting-data-sources">Data sources</a>
+  · <a href="https://github.com/phunguyen1006/lifeprint/releases/latest">Latest release</a>
   · <a href="https://github.com/phunguyen1006/lifeprint/issues">Report an issue</a>
 </p>
 
@@ -25,117 +26,115 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B%20stdlib-AD98DC" alt="Python 3.10+ standard library" />
 </p>
 
-![Five personal habits united on one Cinnamon desktop](docs/images/hero-banner.png)
-
-See your daily consistency at a glance across your games, flashcards, code, writing, and reading. Lifeprint runs a lightweight, zero-dependency Python background service that caches activity locally in SQLite (WAL mode) and publishes atomic JSON snapshots to a native CJS + Cairo Cinnamon desklet — keeping every calendar fast, crisp, and fully interactive even when offline or when desktop apps like Anki are closed.
+![Lifeprint Heatmaps showing a year of chess, Anki, GitHub, writing, reading, focused work and computer use](docs/images/heatmap-dark.png)
 
 ## What you can do
 
-- **Track six core habits (plus Local Git & Combined).** View dedicated annual calendars for **Chess** (Chess.com or Lichess), **Anki** (AnkiConnect), **GitHub** (`gh` GraphQL), **Journal** (Obsidian Journal Insights daily notes), **Readest** (local SQLite reading telemetry), **Super Productivity** (tracked minutes and tasks), optional **Local Git** repositories, and a **Combined** multi-habit consistency calendar.
-- **See active computer time with ActivityWatch.** Darker squares show longer use. Hover over a day for hours and minutes or open **Statistics → Sources → ActivityWatch** for daily totals, peak usage and weekday averages.
-- **Year, Month, and Week calendars.** Switch the full desklet from the fixed left-hand toolbar (`[Year | Month | Week]`) and show/hide individual mode buttons under **Display → Calendar**. Enable **Auto-hide top bar** or turn off **Show month & weekday labels** for an ultra-minimal wallpaper-native layout across **14 themes** (including borderless transparent **Seamless Black** and **Seamless White**).
-- **Desktop Google Calendar tab (`Month | Week | Agenda`).** Switch between **Heatmaps**, **Calendar**, **Tasks**, and **Habits** on the desktop top bar to inspect synced GNOME Online Accounts / Evolution Data Server (`gcalendar` CLI fallback) schedules in a minimalist black-and-white Month grid + Day Inspector, 7-day Week timeline, or Agenda stream while preserving each calendar's authentic color markers and live filter pills.
-- **Desktop Super Productivity Tasks tab (`Today | Open | Done`).** View, add, complete, move between projects, and focus-track Super Productivity tasks right on your desktop in a minimalist black-and-white workspace keeping authentic project colors. Connects two-way to Super Productivity's Local REST API (`http://127.0.0.1:3876`) when running, or reads automatic backups offline with a persistent SQLite queue that the service replays after reconnecting. An unconfirmed creation is held for review before it can be sent again.
-- **Period overview.** The first grid cell follows Year, Month, and Week automatically. Choose three statistics per period under **Display → Overview**. Weekly changes compare the same completed weekdays.
-- **Persistent fit-to-screen, custom heatmap order & guarded desktop resizing.** Arrange heatmaps in 1 column, 2 columns, or any multi-row/multi-column grid, and reorder heatmaps under **Display → Heatmap order**. **Fit to screen** automatically scales and snaps the desklet to each monitor's workarea on launch or display change, while **Allow dragging desktop edges to resize** stays disabled by default to prevent accidental drags (enable it anytime to drag any edge or corner smoothly at 60 fps).
-- **Monochrome Personal Analytics Dashboard (`stats-ui`).** Click the bar-chart button next to Sync (`↻`) or run `./scripts/stats.sh` to open the standalone GTK3 + WebKit2 analytics dashboard powered by Apache ECharts — featuring global date presets (`7 Days`–`All Time`/`Custom`), prior-period comparison, synchronized timelines, `24h × Mon–Sun` circadian heatmaps, duration-pure breakdowns, Spearman/Pearson correlations, Tukey box plots, personal records with a click-to-inspect **Daily Detail Drawer**, per-source deep-dives, and 5-branch Character XP analytics.
-- **Weekly Review.** Open a pinned day and choose **Weekly review**, or open the tab in Statistics. Review scheduled time, recorded work, completed tasks, and habit goals for the same Monday–Sunday week. Link a synced task to an individual calendar event locally. Set daily minimums or maximums under **Edit targets** and open **Week comparison** to see changes across matching recorded weekdays.
-- **Explore a day across heatmaps.** Hover any cell to outline that date across every visible calendar and preview counts from all visible heatmaps in one combined tooltip. Click to pin a day and inspect source totals, recorded events, and links in a floating panel (**Open daily note**, **View this week**, or **Esc** to close).
-- **Offline-first & instant rendering.** Synced history persists locally in `~/.local/share/lifeprint/lifeprint.sqlite3`. Closing Anki or disconnecting from Wi-Fi never blanks your heatmaps; when Anki opens again, new reviews sync incrementally within 60 seconds.
-- **Import, export, and back up freely.** Import historical CSV/JSON counts with conflict-checked previews, export filtered records to JSON or CSV, and create online SQLite backups via `lifeprintctl`.
+Pick a date once and move between **Heatmaps**, **Calendar**, **Tasks** and **Habits**. Each tab keeps its own view. The side panel brings together the day's plans, completed tasks, habit goals and recorded focus time.
+
+| Tab | On the desktop | In Statistics |
+| --- | --- | --- |
+| **Heatmaps** | Explore a year, month or week. Pin a day to see activity across sources. | Compare trends or open a source such as Readest to see reading time by book. |
+| **Calendar** | Review your week or month, filter calendars and schedule local habit blocks. | See free time, overlapping events and how planned time compares with recorded focus. |
+| **Tasks** | Add and complete Super Productivity tasks, filter by project and start a focus timer. | Track backlog changes, on-time completion and estimated versus actual time. |
+| **Habits** | Check off a routine, count progress or run a timer. Set weekdays or a weekly target. | See 7, 30 and 90 day completion rates, streaks and how often you return after a missed day. |
+
+**Try a reading goal.** Create a habit in **Habits → Options**, select Readest under **Tracking** and set a target of 15 minutes. Schedule a reading block in Calendar. Once Readest records enough time, Lifeprint marks the goal as met. Open the habit and select its source to see that day in Heatmaps. You can also [link a manual habit to a task](docs/CONFIGURATION.md#connect-a-habit).
 
 ## Preview
 
-<table>
-  <tr>
-    <td align="center"><strong>Dark appearance</strong></td>
-    <td align="center"><strong>Light appearance</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/heatmap-dark.png" alt="Lifeprint in dark appearance" /></td>
-    <td><img src="docs/images/heatmap-light.png" alt="Lifeprint in light appearance" /></td>
-  </tr>
-</table>
+These screenshots use sample data from Lifeprint 1.8.0 on Cinnamon. Open any image for a closer look.
+
+### Daily habits
+
+Click a square to check in or a name to see the habit's history. Use **Skip day** for a planned break and **Undo** to reverse a manual check-in.
+
+![Habits with daily check-ins, a weekly running target, a meditation timer and a water counter at five of eight cups](docs/images/habits-today.png)
 
 <details>
-<summary><strong>View 2-column layout &amp; consolidated Statistics overview</strong></summary>
-<br />
+<summary><strong>Calendar and Tasks on the same day</strong></summary>
 
-![Two-column grid layout with yearly Statistics overview open](docs/images/layout-2col-stats.png)
+The calendar shows the day's events alongside the week. Open a task to check its estimate, start tracking time or jump to its due date.
+
+![Calendar week with timed events and a side panel for Saturday](docs/images/calendar-week.png)
+
+![Open tasks across projects with a reading task selected and its estimate in the side panel](docs/images/tasks-open.png)
 
 </details>
 
-<details>
-<summary><strong>View interactive Day Detail panel</strong></summary>
-<br />
+### Statistics for the current tab
 
-![Expanded Day Detail panel showing recorded activity across five sources](docs/images/day-detail.png)
+Click the **bar chart beside Sync**. The report opens in one reusable window with the selected source, calendar range, project or habit. Click a filter to isolate it, click again to restore defaults, or Shift-click to compare.
+
+![Daily Reading statistics showing completion rates, recovery after missed days and progress toward milestones](docs/images/stats-habit.png)
+
+<details>
+<summary><strong>Heatmaps, Calendar and Tasks reports</strong></summary>
+
+**Heatmaps** · Select Readest to see daily reading minutes, cumulative time and the books you spent the most time reading.
+
+![Readest activity by day and by book](docs/images/stats-readest.png)
+
+**Calendar** · Choose the hours you want to count. Free time uses days with full calendar coverage and counts overlapping intervals once.
+
+![Calendar report showing available time, schedule density and planned versus recorded hours](docs/images/stats-calendar.png)
+
+**Tasks** · Select a project to review its workload, completion rate and focus time.
+
+![Task report filtered to the Chinese HSK project](docs/images/stats-tasks.png)
 
 </details>
 
-### Personal Analytics Dashboard (`stats-ui`)
+### Life Overview
 
-<table>
-  <tr>
-    <td align="center"><strong>Overview — Dark Theme</strong></td>
-    <td align="center"><strong>Overview — Light Theme</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/stats-overview-dark.png" alt="Personal Analytics Dashboard Overview in Dark Theme" /></td>
-    <td><img src="docs/images/stats-overview-light.png" alt="Personal Analytics Dashboard Overview in Light Theme" /></td>
-  </tr>
-</table>
+Click the **grid beside Lifeprint** or choose **Life Overview** inside a report. Select a bar to inspect a day. Return to the original report with its filters intact.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/stats-overview-light.png">
+  <img src="docs/images/stats-overview-dark.png" alt="Life Overview with active days, recorded focus, tasks completed, habit consistency and a daily chart">
+</picture>
 
 <details>
-<summary><strong>View Patterns, Correlations, XP Analytics &amp; Daily Detail Drawer</strong></summary>
-<br />
+<summary><strong>Weekly Review, Connections, Records and Year in Review</strong></summary>
 
-<table>
-  <tr>
-    <td align="center"><strong>Circadian &amp; Day-of-Week Patterns</strong></td>
-    <td align="center"><strong>Correlations, Scatter Explorer &amp; Co-occurrence</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/stats-patterns-dark.png" alt="Activity Patterns: 24h Hourly Heatmap, Weekday Rhythm, and Calendar Density" /></td>
-    <td><img src="docs/images/stats-correlations-dark.png" alt="Cross-Activity Analytics: Correlation Matrix, Scatter Explorer, and UpSet Overlap" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Personal Records &amp; Daily Detail Drawer</strong></td>
-    <td align="center"><strong>Monochrome XP &amp; Skill Branches</strong></td>
-  </tr>
-  <tr>
-    <td><img src="docs/images/stats-day-drawer.png" alt="Personal Records Ledger and Slide-Over Daily Detail Drawer" /></td>
-    <td><img src="docs/images/stats-xp-light.png" alt="Monochrome XP Analytics and 5-Branch Character Progression" /></td>
-  </tr>
-</table>
+**Weekly Review** brings together the week's open tasks, missed goals and upcoming deadlines. Pick a day to review its schedule and edit daily targets.
+
+![Seven days of planned time and tracked focus with open tasks and missed goals](docs/images/stats-weekly.png)
+
+**Connections** compares days when you met a goal with days when you missed it. Each group needs at least three observations. The sample counts help you judge how much evidence supports a pattern.
+
+![Connections comparing focus, completed tasks and Anki reviews across groups of days](docs/images/stats-connections.png)
+
+**Records** shows personal bests for the selected period and milestones across your habit history.
+
+![Personal records with check-in milestones and streaks](docs/images/stats-records.png)
+
+**Year in Review** summarizes each month. Pick a year and choose **Print or save PDF** to keep a local copy.
+
+![Annual report with monthly totals and personal records](docs/images/stats-year.png)
 
 </details>
+
+See [Statistics settings](docs/CONFIGURATION.md#statistics) for date ranges, filters and how the reports handle missing data.
 
 ## Installation
 
-Lifeprint runs natively on **Linux Mint** and other **Cinnamon** desktop distributions using Python 3.10+ (standard library only — no `pip` packages or `sudo` required).
+Lifeprint runs in a Cinnamon desktop session with Python 3.10 or newer. The backend uses the Python standard library. The Statistics window uses GTK 3 and WebKitGTK through the system Python bindings.
 
-### Option 1 — Install from the latest release
-
-1. Download `lifeprint-v1.7.0.tar.gz` from the [latest release](https://github.com/phunguyen1006/lifeprint/releases/latest).
-2. Extract the archive and run the user-level installer inside your Cinnamon desktop session:
-   ```bash
-   tar -xzf lifeprint-v1.7.0.tar.gz
-   cd lifeprint-1.7.0
-   ./scripts/install.sh
-   ```
-3. Optional flags let you pre-connect your Obsidian vault or custom Readest folder during install:
-   ```bash
-   ./scripts/install.sh --journal-vault "/path/to/your/ObsidianVault"
-   ```
-
-### Option 2 — Clone from GitHub
+### Install 1.8.0 from the main branch
 
 ```bash
 git clone https://github.com/phunguyen1006/lifeprint.git
 cd lifeprint
 ./scripts/install.sh
+./scripts/check.sh
 ```
+
+### Install a packaged release
+
+Download the full `lifeprint-vX.Y.Z.tar.gz` archive from [GitHub Releases](https://github.com/phunguyen1006/lifeprint/releases/latest). Extract it, open the resulting folder in a terminal and run `./scripts/install.sh`. The packaged version may differ from the screenshots on `main`.
+
+To connect an Obsidian vault during either installation, run `./scripts/install.sh --journal-vault "/path/to/your/ObsidianVault"`.
 
 The installer deploys the desklet to `~/.local/share/cinnamon/desklets/lifeprint@phu/`, installs the backend to `~/.local/share/lifeprint/app/`, enables and starts `lifeprint.service` (`systemd --user`, with XDG Autostart fallback), and loads **Lifeprint** onto your Cinnamon desktop. If Cinnamon does not place it automatically, open **System Settings → Desklets → Manage**, select **Lifeprint**, and click **+**.
 
@@ -143,16 +142,17 @@ To upgrade an existing installation while preserving all stored history and sett
 
 ## Connecting Data Sources
 
-Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess usernames save automatically shortly after typing; for other source changes, click **Save changes** and press Sync (`↻`).
+Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess usernames save automatically shortly after typing. For other source changes, click **Save changes** and press Sync (`↻`).
 
-| Source | Setup | Calendar unit |
+| Source | Setup | What Lifeprint shows |
 | --- | --- | --- |
+| **Calendar** | Add your calendar to GNOME Online Accounts and enable calendar sync in Lifeprint | Events from Evolution Data Server, shown in Calendar |
 | **Chess.com or Lichess** | Choose a provider and enter your public username | Finished games on the game end / last-move date |
 | **Anki** | Install [AnkiConnect](https://ankiweb.net/shared/info/2055492159) (`2055492159`, default port `8765`). History stays cached while Anki is closed and syncs automatically when Anki opens | Review events (respects your configured rollover hour, default `04:00`) |
 | **GitHub** | Sign in with GitHub CLI (`gh auth login --hostname github.com`). Leave username blank to use the active `gh` account | Commit contributions per repository and day |
 | **Obsidian Journal** | Enter the full path to an Obsidian vault with the **Journal Insights** plugin installed | Daily note word count in the configured Daily folder (default cuts `99, 299, 699`) |
 | **Readest** | Automatic on Linux (`~/.local/share/com.bilingify.readest/Readest/statistics.db`), or specify a custom `statistics.db` / folder path | Whole reading minutes (`>= 1` minute per active day) |
-| **Super Productivity** | Detects desktop/Flatpak automatic backups (or select a backup/JSON file in **Sources**); optionally enable Local REST API in Super Productivity, then choose **Set Super Productivity Access Token** in Lifeprint settings for live two-way task sync & focus timer | Tracked minutes & distinct tasks in Heatmaps, plus interactive Projects & Tasks workspace in the **Tasks** tab |
+| **Super Productivity** | Use automatic backups or select a backup in **Sources**. For live task edits and timers, enable the Local REST API and choose **Set Super Productivity Access Token** in Lifeprint | Tracked minutes & distinct tasks in Heatmaps, plus interactive Projects & Tasks workspace in the **Tasks** tab |
 | **ActivityWatch** | Automatically reads the local ActivityWatch server database. A custom database file can be selected in **Sources** | Active computer time per day, shown in hours and minutes. The default shade changes above 2, 4 and 6 hours. |
 | **Local Git** *(optional)* | Add local repository folder paths (one per line) and author email, then enable **Local Git** under **Display** | Unique commits authored across local branches |
 
@@ -167,11 +167,12 @@ Detailed adapter behavior and data semantics are documented in [docs/DATA_SOURCE
 
 ## CLI, Testing, and Packaging
 
-Once installed, `lifeprintctl` manages syncing, backups, imports, and exports from any terminal:
+Once installed, `lifeprintctl` manages syncing, backups, imports, and exports from your terminal.
 
 ```bash
 lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 "$lp" status
+"$lp" stats-ui --tab life
 "$lp" refresh all
 "$lp" backup "$HOME/lifeprint-$(date +%Y%m%d-%H%M%S).sqlite3"
 "$lp" export json "$HOME/lifeprint-events.json"
@@ -182,6 +183,7 @@ lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 | --- | --- |
 | `python3 -m unittest discover -s tests -v` | Run the Python backend, SQLite, migration, and adapter tests |
 | `./scripts/test-native.sh` | Run the native Cinnamon CJS + Cairo + St test groups (146,097 annual calendar days verified) |
+| `/usr/bin/python3 tests/webkit_smoke.py` | Exercise report navigation and filters in a graphical session with WebKitGTK |
 | `./scripts/check.sh` | Verify installed files, `systemd --user` health, and live Cinnamon desklet status |
 | `./scripts/package-release.sh` | Build from committed HEAD (or pass `--tag vX.Y.Z`) to produce `releases/lifeprint-vX.Y.Z.tar.gz`, `lifeprint@phu-desklet-vX.Y.Z.zip`, and `SHA256SUMS.txt` |
 | `./scripts/uninstall.sh` | Remove the desklet and service while keeping your database and settings (`--purge` deletes all data) |

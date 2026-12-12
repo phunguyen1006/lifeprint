@@ -168,9 +168,9 @@
     const list = Array.isArray(recent14) ? recent14 : [];
     const dots = list.map((d) => {
       const cls = d.done ? ' is-done' : ((d.value || 0) > 0 ? ' is-partial' : '');
-      const stateTxt = d.done ? 'Goal met' : ((d.value || 0) > 0 ? 'Partial' : 'Missed');
+      const stateTxt = d.status || (d.done ? 'Goal met' : ((d.value || 0) > 0 ? 'Partial' : 'Missed'));
       const tip = d.date + ' · ' + stateTxt + ' (' + (d.formatted || d.value || 0) + ') · Click to toggle';
-      if (habitId) {
+      if (habitId && !d.status) {
         return (
           '<button type="button" class="habit-dot js-habit-dot-cell' + cls +
           '" data-habit="' + esc(habitId) + '" data-day="' + esc(d.date) +

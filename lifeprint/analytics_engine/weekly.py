@@ -4,9 +4,10 @@ import json
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 
+from ..workspace import CALENDAR_ID, local_calendar
 from ..database import productivity_days, transaction, valid_day
 from .goals import goal_summary
-from .domains import _demo_habits_rows, _demo_schedule_rows, _demo_tasks_rows, _ts_ms_to_local_day
+from .domains import _demo_focus, _demo_habits_rows, _demo_schedule_rows, _demo_tasks_rows, _ts_ms_to_local_day
 
 
 def _union_minutes(intervals):
@@ -30,8 +31,8 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
         calendars, events = _demo_schedule_rows(monday, sunday, today, zone)
         _, tasks = _demo_tasks_rows(monday, min(today, sunday), zone)
         habits, checkins = _demo_habits_rows(monday, min(today, sunday))
-        work = {(monday + timedelta(days=i)).isoformat(): 30 + 17 * (i % 4) for i in range(7)
-                if monday + timedelta(days=i) <= today}
+        keys = [(monday + timedelta(days=i)).isoformat() for i in range(7)]
+        work = {k: _demo_focus(k) for k in keys if k <= today.isoformat()}
         links = {}
     else:
         calendars = [dict(c) for c in db.execute("SELECT * FROM calendar_sources WHERE enabled=1")]
@@ -47,8 +48,14 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
                     (parent_id='' AND done_on>=? AND done_on<?))
                ORDER BY is_done DESC,(due_day=''),due_day,title""", (low_ms, high_ms),
         )]
-        habits = [dict(h) for h in db.execute("SELECT * FROM sp_habits WHERE is_enabled=1 ORDER BY sort_order")]
-        checkins = [dict(r) for r in db.execute("SELECT * FROM sp_habit_days WHERE day BETWEEN ? AND ?", (lo, hi))]
+        from ..habits import rows, due
+        habits = [h for h in rows(db, today.isoformat(), zone=zone) if h["is_enabled"]]
+        blocks, local_events = local_calendar(db, monday, sunday, today, zone, habits)
+        calendars.extend(blocks)
+        events.extend(local_events)
+        events.sort(key=lambda e: (e["start_date"], e.get("start_time") or ""))
+        checkins = [{"habit_id": h["id"], "day": d, "value": v} for h in habits
+                    for d, v in h["values"].items() if lo <= d <= hi and due(h, d)]
         work = {r[0]: round(r[1] / 60000, 1) for r in db.execute(
             "SELECT day,sum(milliseconds) FROM sp_task_work WHERE day BETWEEN ? AND ? GROUP BY day", ((monday - timedelta(days=7)).isoformat(), hi)
         )}
@@ -61,7 +68,7 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
         )}
 
     hidden = {str(value).casefold() for value in hidden_calendars}
-    visible = {c["id"]: c for c in calendars if schedule_enabled and c.get("enabled", 1)
+    visible = {c["id"]: c for c in calendars if (schedule_enabled or c["id"] == CALENDAR_ID) and c.get("enabled", 1)
                and c["id"].casefold() not in hidden and c["name"].casefold() not in hidden}
     candidates = {t["id"]: t["title"] for t in tasks if t.get("id")}
     if not demo:
@@ -100,7 +107,7 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
                 event_time = start.astimezone(zone).strftime("%H:%M")
             agenda.append({"key": identity, "title": event["summary"], "time": event_time,
                            "calendar": visible[cid]["name"], "task_id": task_id,
-                           "task_title": candidates.get(task_id)})
+                           "task_title": candidates.get(task_id), "habit_id": event.get("habit_id")})
         covered = bool(visible) and (demo or all(
             not cal.get("sync_error") and cal.get("covered_from", "9999") <= key <= cal.get("covered_through", "")
             for cal in visible.values()
@@ -111,8 +118,26 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
         days.append({"date": key, "future": current > today, "planned_minutes": planned, "schedule_covered": covered,
                      "focus_minutes": work.get(key) if current <= today else None, "events": agenda,
                      "completed": completed[key], "habits_met": reached})
+    from ..habits import opportunities
+    pending = sorted((t["due_day"], t["title"]) for t in tasks
+                     if not t.get("is_done") and not t.get("parent_id") and t.get("due_day"))
+    next_end = (sunday + timedelta(days=7)).isoformat()
+    open_due = [{"due": d, "title": title} for d, title in pending if lo <= d <= hi]
+    upcoming = [{"due": d, "title": title} for d, title in pending if hi < d <= next_end]
+    missed = []
+    past = [r["date"] for r in days if r["date"] < today.isoformat()]
+    for h in habits:
+        prefs = h.get("prefs", {})
+        if not h.get("is_enabled", True) or (prefs.get("weekly") and sunday >= today):
+            continue
+        slots = past if demo else opportunities(h, past)
+        count = sum(logged.get((h["id"], k), 0) < h["streak_min_value"] for k in slots
+                    if not prefs.get("auto") or k < prefs["since"] or (h["id"], k) in logged)
+        if count:
+            missed.append({"title": h["title"], "count": count})
     goals = goal_summary(db, monday, today, work, demo=demo)
     return {"goals": goals, "selected": selected.isoformat(), "start": lo, "end": hi, "days": days, "can_next": sunday < today,
+            "open_due": open_due, "upcoming": upcoming, "missed": missed,
             "can_previous": monday > date(1970, 1, 1),
             "task_options": [{"id": tid, "title": candidates[tid]} for tid in candidates]}
 

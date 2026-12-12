@@ -31,45 +31,49 @@
       const doneCls = h.today_done ? ' is-done' : '';
       const mark = h.today_done ? '✓' : '○';
       const inactiveNote = h.is_enabled ? '' : ' · Inactive';
-      const customNote = h.source === 'local' ? ' · Custom' : '';
+      const customNote = h.today_status ? ' · ' + h.today_status : (h.source === 'local' ? ' · Custom' : '');
+      const editable = !h.today_status && h.is_enabled;
       const stepDelta = Number(h.step_delta || 1);
       const minusDisabled = (h.today_value || 0) <= 0 ? ' disabled' : '';
-      const plusLabel = h.unit_kind === 'duration_ms' ? '+15m' : '+1';
-      const delHtml = h.source === 'local'
-        ? '<button type="button" class="ctrl-btn habit-step-btn js-habit-delete" data-habit="' +
-            global.LP_UI.esc(h.id) + '" title="Delete custom habit" aria-label="Delete ' +
-            global.LP_UI.esc(h.title) + '">×</button>'
+      const plusLabel = h.unit_kind === 'duration_ms' ? '+' + stepDelta / 60000 + 'm' : '+1';
+      const archive = h.source === 'local' && h.today_status !== 'Timer running'
+        ? '<button type="button" class="ctrl-btn habit-step-btn js-habit-archive" data-habit="' +
+            global.LP_UI.esc(h.id) + '" data-enable="' + !h.is_enabled + '">' +
+            (h.is_enabled ? 'Archive' : 'Restore') + '</button>'
         : '';
 
       return (
         '<div class="habit-card-row">' +
           '<div class="habit-row-title">' +
-            '<button type="button" class="habit-mark habit-mark-btn js-habit-toggle' + doneCls +
+            '<button type="button" ' + (editable ? '' : 'disabled ') + 'class="habit-mark habit-mark-btn js-habit-toggle' + doneCls +
               '" data-habit="' + global.LP_UI.esc(h.id) + '" data-day="' + global.LP_UI.esc(todayStr) +
               '" aria-pressed="' + (h.today_done ? 'true' : 'false') +
               '" title="' + (h.today_done ? 'Uncheck today' : 'Mark goal completed today') +
               '" aria-label="Toggle ' + global.LP_UI.esc(h.title) + '">' + mark + '</button>' +
             '<div style="min-width:0">' +
               '<div class="ledger-title" title="' + global.LP_UI.esc(h.title) + '">' + global.LP_UI.esc(h.title) + '</div>' +
-              '<div class="ledger-meta">Goal: ' + global.LP_UI.esc(h.goal_formatted + inactiveNote + customNote) + '</div>' +
+              '<div class="ledger-meta">Goal: ' + global.LP_UI.esc(h.goal_formatted + (h.unit ? ' ' + h.unit : '') + inactiveNote + customNote) + '</div>' +
+              (h.activity?.length ? '<details class="ledger-meta"><summary>Activity on goal days</summary>' +
+                h.activity.map(a => '<div>' + global.LP_UI.esc(a.label) + ' · ' + a.met + ' vs ' + a.other +
+                  ' ' + global.LP_UI.esc(a.unit) + ' per day (' + a.met_days + ' vs ' + a.other_days + ' recorded days)</div>').join('') +
+                '<div>Goal met vs unmet. Only dates with recorded activity are compared.</div></details>' : '') +
             '</div>' +
           '</div>' +
-          '<div title="Last 14 days (click any square to toggle)">' +
+          '<div title="Last 14 days">' +
             global.LP_UI.habitStripHtml(h.recent_14d, h.id, h.title) +
           '</div>' +
           '<div class="habit-stats-inline tnum">' +
             '<span>Today <strong>' + global.LP_UI.esc(h.today_formatted) + '</strong></span>' +
-            '<span>Streak <strong>' + h.current_streak + 'd</strong></span>' +
-            '<span>Best <strong>' + h.longest_streak + 'd</strong></span>' +
+            '<span>Streak <strong>' + h.current_streak + (h.weekly ? 'w' : 'd') + '</strong></span>' +
+            '<span>Best <strong>' + h.longest_streak + (h.weekly ? 'w' : 'd') + '</strong></span>' +
             '<span>Period <strong>' + h.window_adherence_pct.toFixed(0) + '%</strong></span>' +
             '<div class="habit-stepper-group">' +
-              '<button type="button" class="ctrl-btn habit-step-btn js-habit-step" data-habit="' + global.LP_UI.esc(h.id) +
+              (editable && h.streak_min_value > 1 ? '<button type="button" class="ctrl-btn habit-step-btn js-habit-step" data-habit="' + global.LP_UI.esc(h.id) +
                 '" data-delta="' + (-stepDelta) + '" data-day="' + global.LP_UI.esc(todayStr) + '"' + minusDisabled +
                 ' title="Decrease today" aria-label="Decrease ' + global.LP_UI.esc(h.title) + '">−</button>' +
               '<button type="button" class="ctrl-btn habit-step-btn js-habit-step" data-habit="' + global.LP_UI.esc(h.id) +
                 '" data-delta="' + stepDelta + '" data-day="' + global.LP_UI.esc(todayStr) +
-                '" title="Add ' + plusLabel + ' today" aria-label="Add ' + plusLabel + ' to ' + global.LP_UI.esc(h.title) + '">' + plusLabel + '</button>' +
-              delHtml +
+                '" title="Add ' + plusLabel + ' today" aria-label="Add ' + plusLabel + ' to ' + global.LP_UI.esc(h.title) + '">' + plusLabel + '</button>' : '') + archive +
             '</div>' +
           '</div>' +
         '</div>'
@@ -104,10 +108,10 @@
         });
       });
     });
-    el.querySelectorAll('.js-habit-delete').forEach((btn) => {
+    el.querySelectorAll('.js-habit-archive').forEach((btn) => {
       btn.addEventListener('click', () => {
         runHabitAction(actions, {
-          action: 'delete',
+          action: 'enable', enabled: btn.getAttribute('data-enable') === 'true',
           habit_id: btn.getAttribute('data-habit')
         });
       });
@@ -129,8 +133,8 @@
         '</div></td>' +
         '<td class="num tnum">' + global.LP_UI.esc(h.goal_formatted) + '</td>' +
         '<td class="num tnum">' + global.LP_UI.esc(h.today_formatted) + '</td>' +
-        '<td class="num tnum">' + h.current_streak + 'd</td>' +
-        '<td class="num tnum">' + h.longest_streak + 'd</td>' +
+        '<td class="num tnum">' + h.current_streak + (h.weekly ? 'w' : 'd') + '</td>' +
+        '<td class="num tnum">' + h.longest_streak + (h.weekly ? 'w' : 'd') + '</td>' +
         '<td class="num tnum">' + global.LP_UI.fmtNum(h.window_completed_days) + 'd</td>' +
         '<td class="num tnum">' + h.window_adherence_pct.toFixed(1) + '%</td>' +
       '</tr>'
@@ -366,11 +370,11 @@
             if (!c) return '';
             const hName = mx.habits[c[1]] || '';
             const dStr = c[5] || '';
-            const st = c[2] === 2 ? 'Goal met' : (c[2] === 1 ? 'Partial' : 'Missed');
+            const st = c[6] || (c[2] === 2 ? 'Goal met' : (c[2] === 1 ? 'Partial' : 'Missed'));
             return (
               '<div style="font-weight:600">' + global.LP_UI.esc(hName) + '</div>' +
               '<div>' + global.LP_UI.esc(dStr) + ' · ' + st + ' (' + global.LP_UI.esc(c[4]) + ')</div>' +
-              '<div style="color:' + tk.muted + ';font-size:11px;margin-top:2px">Click to toggle check-in</div>'
+              (c[6] ? '' : '<div style="color:' + tk.muted + ';font-size:11px;margin-top:2px">Click to toggle check-in</div>')
             );
           }
         }),
@@ -406,7 +410,7 @@
       };
     }, (params) => {
       const c = params && params.data;
-      if (Array.isArray(c) && mx.habit_ids && mx.habit_ids[c[1]] && c[5]) {
+      if (Array.isArray(c) && mx.habit_ids && mx.habit_ids[c[1]] && c[5] && !c[6]) {
         runHabitAction(actions, {
           action: 'toggle',
           habit_id: mx.habit_ids[c[1]],

@@ -620,13 +620,13 @@
   "habits-default-view": {
     "type": "combobox",
     "description": "Default Habits tab view",
-    "tooltip": "Choose whether the Habits tab opens on Checklist, Week matrix, Streaks, or full Heatmap view.",
+    "tooltip": "Choose whether the Habits tab opens on Today, Week, History, or Insights.",
     "default": "checklist",
     "options": {
-      "Checklist": "checklist",
+      "Today": "checklist",
       "Week": "week",
-      "Streaks": "streaks",
-      "Heatmap": "heatmap"
+      "History": "heatmap",
+      "Insights": "streaks"
     }
   },
   "auto-hide-header": {
@@ -1154,7 +1154,7 @@
   },
   "gcal-description": {
     "type": "label",
-    "description": "Reads calendars synced via GNOME Online Accounts (Evolution Data Server) or gcalendar CLI for Month, Week, and Agenda views."
+    "description": "Reads calendars synced via GNOME Online Accounts (Evolution Data Server) or gcalendar CLI for Month and Week views."
   },
   "interval-gcal": {
     "type": "spinbutton",

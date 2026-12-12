@@ -128,6 +128,11 @@
     const list = (title, rows, empty) => '<section><h3>' + title + '</h3>' +
       (rows.length ? '<ul>' + rows.map(row => '<li>' + esc(row) + '</li>').join('') + '</ul>'
         : '<p class="muted">' + empty + '</p>') + '</section>';
+    const due = row => row.due.slice(5) + ' · ' + row.title;
+    document.getElementById('review-brief').innerHTML =
+      list('Still open · due this week', review.open_due.map(due), 'No open tasks due.') +
+      list('Missed goals', review.missed.map(row => row.title + ' · ' + row.count), 'No recorded misses.') +
+      list('Due next week', review.upcoming.map(due), 'No open tasks due.');
     detail.innerHTML = '<div class="review-toolbar"><h3>' + esc(day.date) + '</h3>' +
       (day.future ? '' : '<button class="ctrl-btn" id="review-open-day" type="button">Open activity records</button>') +
       '</div><div class="review-records"><section><h3>Schedule</h3>' +
@@ -135,7 +140,7 @@
         '<li><strong>' + esc(event.time) + '</strong> ' + esc(event.title) +
         '<div class="muted">' + esc(event.calendar) + '</div>' +
         (event.task_title ? '<div>Linked task · ' + esc(event.task_title) + '</div>' : '') +
-        (payload.demo ? '' : '<button class="ctrl-btn" type="button" data-link="' + i + '">' +
+        (payload.demo || event.habit_id ? '' : '<button class="ctrl-btn" type="button" data-link="' + i + '">' +
           (event.task_id ? 'Edit task link' : 'Link task') + '</button>') + '</li>'
       ).join('') + '</ul>' : '<p class="muted">No cached events</p>') + '</section>' +
       list('Completed tasks', day.completed, 'No recorded completions') +
