@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 
 from ..database import productivity_days, transaction, valid_day
+from .goals import goal_summary
 from .domains import _demo_habits_rows, _demo_schedule_rows, _demo_tasks_rows, _ts_ms_to_local_day
 
 
@@ -49,12 +50,10 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
         habits = [dict(h) for h in db.execute("SELECT * FROM sp_habits WHERE is_enabled=1 ORDER BY sort_order")]
         checkins = [dict(r) for r in db.execute("SELECT * FROM sp_habit_days WHERE day BETWEEN ? AND ?", (lo, hi))]
         work = {r[0]: round(r[1] / 60000, 1) for r in db.execute(
-            "SELECT day,sum(milliseconds) FROM sp_task_work WHERE day BETWEEN ? AND ? GROUP BY day", (lo, hi)
+            "SELECT day,sum(milliseconds) FROM sp_task_work WHERE day BETWEEN ? AND ? GROUP BY day", ((monday - timedelta(days=7)).isoformat(), hi)
         )}
-        if len(work) < 7:
-            for day, (minutes, _) in productivity_days(db, start=lo, end=hi).items():
-                if lo <= day <= hi:
-                    work.setdefault(day, minutes)
+        for day, (minutes, _) in productivity_days(db, start=lo, end=hi).items():
+            work.setdefault(day, minutes)
         links = {(r[0], r[1], r[2]): r[3] for r in db.execute(
             """SELECT l.calendar_id,l.event_id,l.start_utc,l.task_id FROM calendar_task_links l
                JOIN calendar_events e ON e.calendar_id=l.calendar_id AND e.id=l.event_id AND e.start_utc=l.start_utc
@@ -112,10 +111,10 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
         days.append({"date": key, "future": current > today, "planned_minutes": planned, "schedule_covered": covered,
                      "focus_minutes": work.get(key) if current <= today else None, "events": agenda,
                      "completed": completed[key], "habits_met": reached})
-    task_options = list(dict.fromkeys([*list(candidates)[:160], *links.values()]))
-    return {"start": lo, "end": hi, "days": days, "can_next": sunday < today,
+    goals = goal_summary(db, monday, today, work, demo=demo)
+    return {"goals": goals, "selected": selected.isoformat(), "start": lo, "end": hi, "days": days, "can_next": sunday < today,
             "can_previous": monday > date(1970, 1, 1),
-            "task_options": [{"id": tid, "title": candidates[tid]} for tid in task_options if tid in candidates]}
+            "task_options": [{"id": tid, "title": candidates[tid]} for tid in candidates]}
 
 
 def set_calendar_task_link(db, event, task_id):

@@ -41,6 +41,8 @@ def main():
                 tab, selector = stages[stage]
                 evaluate(
                     f"""!!document.querySelector('[data-domain="{tab}"][aria-selected="true"]')
+                        && getComputedStyle(document.querySelector('[data-domain="{tab}"][aria-selected="true"]')).color
+                           === getComputedStyle(document.body).color
                         && !!document.querySelector('{selector}')?.getClientRects().length""",
                     checked,
                 )
@@ -55,7 +57,9 @@ def main():
                     stage += 1
                     if stage == len(stages):
                         evaluate("""document.querySelector('#review-week button').click();
-                                    !!document.querySelector('#review-day h3')?.textContent""", check_day)
+                                    !!document.querySelector('#review-day h3')?.textContent
+                                    && !!document.querySelector('#review-goals li')
+                                    && !document.querySelector('#edit-goals')""", check_day)
                         return
                     tab, _ = stages[stage]
                     evaluate(f"""document.querySelector('.domain-tab[data-domain="{tab}"]').click()""", None)

@@ -657,6 +657,9 @@
       global.LP_TAB_REVIEW.render(payload, {
         loadWeek: day => { appState.week = day; return loadDashboard(); },
         openDay: appActions.openDayDetail,
+        saveGoals: body => fetchJson('/api/goals', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        }),
         saveLink: body => fetchJson('/api/review-link', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         })
@@ -920,6 +923,7 @@
   global.LP_APP = {
     reloadFromBackend: function (domains) {
       const tab = appState.activeTab;
+      if (tab === 'review' && domains && document.querySelector('.target-editor, #review-day select')) return;
       if (!domains || domains.includes(tab) || (tab === 'review' && domains.length)) loadDashboard();
     },
     setWindowPaused: function (paused) {

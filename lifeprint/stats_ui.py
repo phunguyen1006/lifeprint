@@ -279,6 +279,19 @@ class StatsLocalServer:
                     self._send_json({"queued": target})
                     return
 
+                if subpath == "/api/goals":
+                    if parent._effective_demo():
+                        self._send_json({"error": "Goals are read-only in Demo mode."}, HTTPStatus.FORBIDDEN)
+                        return
+                    from .analytics_engine.goals import save_goals
+                    try:
+                        with contextlib.closing(connect(parent.paths.db)) as db:
+                            save_goals(db, decode_json(raw_body))
+                        self._send_json({"saved": True})
+                    except (ValueError, TypeError):
+                        self._send_json({"error": "Check the daily targets."}, HTTPStatus.BAD_REQUEST)
+                    return
+
                 if subpath == "/api/review-link":
                     if parent._effective_demo():
                         self._send_json({"error": "Task links are unavailable in Demo mode."}, HTTPStatus.FORBIDDEN)

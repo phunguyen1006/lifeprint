@@ -639,6 +639,17 @@ class AnalyticsTests(unittest.TestCase):
         # Live server persists habit creation and toggle cleanly
         live_srv = StatsLocalServer(self.paths, forced_demo=False).start()
         self.addCleanup(live_srv.stop)
+        targets = {"readest": {"target": 30, "direction": "min"}}
+        def save(server, obj):
+            with urllib.request.urlopen(server.base_url + "/api/goals", data=json.dumps(obj).encode(), timeout=5) as response:
+                return json.load(response)
+        with self.assertRaises(urllib.error.HTTPError) as forbidden:
+            save(demo_srv, targets)
+        self.assertEqual(forbidden.exception.code, 403)
+        self.assertTrue(save(live_srv, targets)["saved"])
+        with urllib.request.urlopen(live_srv.base_url + "/api/dashboard?tab=review", timeout=5) as response:
+            metrics = json.load(response)["weekly_review"]["goals"]["metrics"]
+            self.assertEqual(next(m["goal"] for m in metrics if m["source"] == "readest"), targets["readest"])
         req_add = urllib.request.Request(
             f"{live_srv.base_url}/api/habit",
             data=json.dumps({"action": "add", "title": "Morning Mobility", "type": "ClickCounter", "goal": 1}).encode("utf-8"),

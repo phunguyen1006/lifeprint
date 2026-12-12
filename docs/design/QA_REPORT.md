@@ -44,3 +44,7 @@ The scores describe the reviewed workflows at the tested sizes. Short event tile
 ## Live deployment
 
 `deploy.py install` and `deploy.py check` passed. Cinnamon reported the desklet loaded and the user service active. The installed native files match the workspace. SQLite remains at schema v9 and `quick_check` returned `ok`. The default Super Productivity connection still works. The local branch is `main`, with the redesign left uncommitted and unpushed.
+
+## 1.7.0 release checks
+
+The updated suite passed 137 Python tests and 25 CJS groups. A GTK/WebKit test verified active tab text against the workspace foreground across all five tabs. The Weekly Review was rendered on an isolated display at 1366×768 and 1920×1080, and the target editor at 800×650. A temporary database received a target through the editor. Demo data cannot write targets. No production captures are included.

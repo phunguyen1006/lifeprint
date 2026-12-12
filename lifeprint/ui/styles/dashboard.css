@@ -1342,9 +1342,52 @@ button.habit-dot {
 
 .review-week, .review-records {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0.5rem;
   margin-block: 0.75rem;
+}
+
+#sec-review {
+  font-variant-numeric: tabular-nums;
+}
+
+#review-goals {
+  margin-block: 16px;
+  border-block: 1px solid var(--border-primary);
+  padding-block: 12px;
+}
+
+#review-goals summary {
+  cursor: pointer;
+}
+
+#review-goals p, #review-status {
+  color: var(--text-secondary);
+}
+
+.target-editor > div {
+  display: grid;
+  grid-template-columns: minmax(12em, 1fr) 9em 8em;
+  max-width: 36rem;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.target-editor .ctrl-input, .review-records select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+
+.review-records .ctrl-btn, .review-records select {
+  margin: 4px 4px 0 0;
+}
+
+@media (max-width: 1040px) {
+  .review-week {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .review-day-picker {
@@ -1361,6 +1404,7 @@ button.habit-dot {
 }
 
 .review-day-picker[aria-pressed="true"] {
+  background: var(--bg-active);
   border-color: var(--border-strong);
 }
 
@@ -1407,6 +1451,7 @@ button.habit-dot {
 
 .domain-tab[aria-selected="true"] {
   border-bottom-color: var(--text-primary);
+  color: var(--text-primary);
 }
 
 button:focus-visible,

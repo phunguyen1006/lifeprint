@@ -27,3 +27,7 @@ Use Cinnamon and Pango typography on the desklet. Keep the dashboard’s bundled
 - **Keyboard.** Within the desklet, Ctrl+K opens commands; arrows select, Enter runs, and Escape restores focus. In heatmaps, arrows move the day, Home returns to Today, and Enter uses the configured click action. Text-entry fields keep their native keys.
 - **Feedback.** Retain the last good snapshot during sync. Name errors and recovery actions. Prefer immediate feedback for daily actions. Keep motion optional and brief.
 - **Desktop verification.** Test at 1366×768 and a larger size. Check both light and dark contrast and a narrow layout. Use isolated Demo fixtures for publishable screenshots.
+
+## Weekly Review
+
+Keep all seven days in chronological order, wrapping to four columns on narrow windows. The selected tab uses primary text and an underline on the actual workspace background. Keep the target editor inline with visible units, native inputs and a Cancel action. Distinguish an unrecorded value from zero and show the number of matched days beside a comparison. Preserve in-progress edits during background data updates.

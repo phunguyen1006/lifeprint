@@ -3,6 +3,7 @@
 
   const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   let selected = '';
+  let anchor = '';
 
   function shiftDay(value, offset) {
     const day = new Date(value + 'T00:00:00Z');
@@ -10,15 +11,88 @@
     return day.toISOString().slice(0, 10);
   }
 
+  function renderGoals(payload, day, actions) {
+    const { metrics, insights } = payload.weekly_review.goals;
+    const root = document.getElementById('review-goals');
+    const { esc, fmtNum } = global.LP_UI;
+    const progress = metrics.filter(m => m.goal && !day.future).map(m => {
+      const value = m.values[day.date];
+      const { target, direction } = m.goal;
+      const min = direction === 'min';
+      const gap = value == null ? null : Math.abs(target - value);
+      const result = value == null ? 'No recording' : min
+        ? (value >= target ? 'Reached' : fmtNum(gap) + ' to go')
+        : (value > target ? fmtNum(gap) + ' over limit' : 'Within limit');
+      return '<li><strong>' + esc(m.label) + '</strong> · ' + fmtNum(value) + ' / ' + fmtNum(target) +
+        ' ' + esc(m.unit) + (min ? ' minimum' : ' maximum') + ' · ' + result + '</li>';
+    });
+    root.innerHTML = '<div class="review-toolbar"><h3>Daily targets · ' + esc(day.date) + '</h3>' +
+      (payload.demo ? '' : '<button type="button" class="ctrl-btn" id="edit-goals">Edit targets</button>') +
+      '</div>' + (progress.length ? '<ul>' + progress.join('') + '</ul>' :
+        '<p>' + (day.future ? 'Upcoming day' : 'Choose Edit targets to set a daily minimum or limit.') + '</p>') +
+      '<details><summary>Week comparison</summary>' +
+      (insights.length ? '<ul>' + insights.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
+      '<p>Changes require at least three completed weekdays recorded in both weeks. Missing days are excluded.</p></details>';
+    const edit = document.getElementById('edit-goals');
+    if (!edit) return;
+    edit.onclick = () => {
+      const form = document.createElement('form');
+      form.className = 'target-editor';
+      form.innerHTML = '<p>Use whole numbers. Leave a field blank to remove its target. Targets apply to every week.</p>' +
+        metrics.map(m => {
+          const label = esc(m.label + ' (' + m.unit + ')');
+          return '<div><label for="goal-' + m.source + '">' + label + '</label>' +
+            '<select class="ctrl-input" aria-label="' + label + ' direction"><option value="min">Minimum</option>' +
+            '<option value="max"' + (m.goal?.direction === 'max' ? ' selected' : '') + '>Maximum</option></select>' +
+            '<input class="ctrl-input" id="goal-' + m.source + '" type="number" min="1" max="1000000" value="' +
+            (m.goal?.target ?? '') + '"></div>';
+        }).join('') + '<button class="ctrl-btn" type="submit">Save targets</button> ' +
+        '<button class="ctrl-btn" type="button">Cancel</button><p role="status"></p>';
+      root.replaceChildren(form);
+      form.querySelector('select').focus();
+      const close = () => {
+        renderGoals(payload, day, actions);
+        document.getElementById('edit-goals').focus();
+      };
+      form.querySelector('[type=button]').onclick = close;
+      form.onkeydown = e => { if (e.key === 'Escape') close(); };
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const next = {};
+        metrics.forEach(m => {
+          const input = form.querySelector('#goal-' + m.source);
+          if (input.value) next[m.source] = {
+            direction: input.previousElementSibling.value, target: input.valueAsNumber
+          };
+        });
+        const submit = form.querySelector('[type=submit]');
+        submit.disabled = true;
+        try {
+          await actions.saveGoals(next);
+          metrics.forEach(m => { m.goal = next[m.source] || null; });
+          if (form.isConnected) close();
+        } catch (_) {
+          form.querySelector('[role=status]').textContent = 'Could not save targets. Check the values and try again.';
+          submit.disabled = false;
+        }
+      };
+    };
+  }
+
   function render(payload, actions) {
     const review = payload.weekly_review;
     if (!review) return;
     const { esc, fmtMinutes } = global.LP_UI;
     const minutes = (value) => value == null ? '—' : fmtMinutes(value);
+    if (anchor !== review.selected) {
+      anchor = review.selected;
+      selected = anchor;
+    }
     const day = review.days.find(row => row.date === selected)
       || review.days.find(row => row.date === payload.today)
       || review.days[0];
     selected = day.date;
+    renderGoals(payload, day, actions);
     document.getElementById('review-title').textContent = review.start + ' → ' + review.end;
     const prev = document.getElementById('review-prev');
     const next = document.getElementById('review-next');
@@ -46,8 +120,10 @@
     });
 
     const status = document.getElementById('review-status');
-    status.textContent = review.days.some(row => !row.schedule_covered)
-      ? '* Calendar coverage is incomplete. Available scheduled time is shown.' : '';
+    const notes = ['— No recording'];
+    if (review.days.some(row => !row.schedule_covered)) notes.push('* Partial calendar coverage');
+    if (payload.sync_states?.sp_tasks?.status === 'cached') notes.push('Cached tasks · Open Super Productivity to reconnect');
+    status.textContent = notes.join('   ·   ');
     const detail = document.getElementById('review-day');
     const list = (title, rows, empty) => '<section><h3>' + title + '</h3>' +
       (rows.length ? '<ul>' + rows.map(row => '<li>' + esc(row) + '</li>').join('') + '</ul>'
@@ -79,16 +155,33 @@
         save.className = 'ctrl-btn';
         save.type = 'button';
         save.textContent = 'Save link';
-        button.replaceWith(picker, save);
+        const cancel = document.createElement('button');
+        cancel.className = 'ctrl-btn';
+        cancel.type = 'button';
+        cancel.textContent = 'Cancel';
+        cancel.onclick = () => {
+          picker.replaceWith(button);
+          save.remove();
+          cancel.remove();
+          button.focus();
+        };
+        picker.onkeydown = e => { if (e.key === 'Escape') cancel.click(); };
+        picker.className = 'ctrl-input';
+        button.replaceWith(picker, save, cancel);
         picker.focus();
         save.onclick = async () => {
-          save.disabled = true;
+          save.disabled = cancel.disabled = picker.disabled = true;
           try {
             await actions.saveLink({ event: event.key, task_id: picker.value });
-            await actions.loadWeek(review.start);
+            event.task_id = picker.value;
+            event.task_title = picker.value ? picker.selectedOptions[0].textContent : '';
+            if (save.isConnected) {
+              render(payload, actions);
+              detail.querySelectorAll('[data-link]')[Number(button.dataset.link)].focus();
+            }
           } catch (error) {
             status.textContent = 'Could not save the task link. Sync your sources and try again.';
-            save.disabled = false;
+            save.disabled = cancel.disabled = picker.disabled = false;
           }
         };
       };
