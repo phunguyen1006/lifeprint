@@ -73,12 +73,16 @@ class Planning(Store):
         from lifeprint.stats_ui import StatsWindow
 
         window = Mock(paths=self.paths, last_revision=None)
-        publish(self.db, self.paths, self.cfg)
-        StatsWindow._debounced_reload(window)
-        self.change("goal", title="Read", metric="readest", period="week", target=30)
-        publish(self.db, self.paths, self.cfg)
-        StatsWindow._debounced_reload(window)
-        window.refresh_data.assert_called_with(domains=["habits"])
+        with patch("lifeprint.stats_ui.GLib", SOURCE_REMOVE=False):
+            publish(self.db, self.paths, self.cfg)
+            self.assertFalse(StatsWindow._debounced_reload(window))
+            window.refresh_data.assert_called_once_with(domains=None)
+            window.refresh_data.reset_mock()
+
+            self.change("goal", title="Read", metric="readest", period="week", target=30)
+            publish(self.db, self.paths, self.cfg)
+            self.assertFalse(StatsWindow._debounced_reload(window))
+            window.refresh_data.assert_called_once_with(domains=["habits"])
 
     def test_desktop_snapshot_matches_planner_and_can_reverse_completion(self):
         self.change("goal", title="Study", metric="focus", target=80, period="week")
