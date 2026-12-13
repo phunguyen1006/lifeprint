@@ -63,7 +63,7 @@ def rpc_reviews(request, url, deck, after, all_types, add):
         params["cursor"] = cursor
 
 
-def anki(cfg, net, history, add):
+def anki(cfg, net, history, add, *, deck_filters=()):
     url = f"http://127.0.0.1:{cfg['anki-port']}"
     key = None
 
@@ -139,7 +139,13 @@ def anki(cfg, net, history, add):
         cursors = dict(old.get("rpc-cursors", {}))
         complete = verify_profile and not wanted and not cursors
         try:
-            for deck in (chosen if wanted else [""]):
+            # Keep the complete all-deck stream and enrich only selected reviews.
+            # Stage upserts by review ID, so a subdeck can never inflate the total.
+            selected = [d for d in chosen if any(d.casefold() == q or d.casefold().startswith(q+"::")
+                                                for q in deck_filters)]
+            requested = chosen if wanted else ["", *selected]
+            cursors = {d:c for d,c in cursors.items() if d in requested}
+            for deck in requested:
                 cursors[deck] = rpc_reviews(request, url, deck, cursors.get(deck, 0), cfg["anki-all-types"], add)
             return finish({"mode": "rpc", "rpc-cursors": cursors, "complete": complete}, f"Review log · {len(chosen)} decks")
         except Unsupported:

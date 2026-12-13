@@ -140,7 +140,7 @@
         '<li><strong>' + esc(event.time) + '</strong> ' + esc(event.title) +
         '<div class="muted">' + esc(event.calendar) + '</div>' +
         (event.task_title ? '<div>Linked task · ' + esc(event.task_title) + '</div>' : '') +
-        (payload.demo || event.habit_id ? '' : '<button class="ctrl-btn" type="button" data-link="' + i + '">' +
+        (payload.demo || event.local || event.habit_id ? '' : '<button class="ctrl-btn" type="button" data-link="' + i + '">' +
           (event.task_id ? 'Edit task link' : 'Link task') + '</button>') + '</li>'
       ).join('') + '</ul>' : '<p class="muted">No cached events</p>') + '</section>' +
       list('Completed tasks', day.completed, 'No recorded completions') +

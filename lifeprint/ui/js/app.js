@@ -9,17 +9,19 @@
     schedule: 'sec-sched-overview',
     tasks: 'sec-tasks-overview',
     habits: 'sec-habits-overview',
+    planner: 'sec-today',
     life: 'sec-life',
     review: 'sec-review'
   };
 
-  const VALID_TABS = new Set(['heatmaps', 'schedule', 'tasks', 'habits', 'review', 'life']);
+  const VALID_TABS = new Set(['heatmaps', 'schedule', 'tasks', 'habits', 'review', 'life','planner']);
 
   const SYNC_TARGETS = {
     heatmaps: { target: 'all', title: 'Sync all activity sources' },
     schedule: { target: 'gcal', title: 'Sync Google Calendar' },
     tasks: { target: 'sp_tasks', title: 'Sync Super Productivity tasks' },
     habits: { target: 'super_productivity', title: 'Sync Super Productivity habits' },
+    planner: {target:'all',title:'Sync planner sources'},
     life: { target: 'all', title: 'Sync all sources' },
     review: { target: 'all', title: 'Sync data for Weekly Review' }
   };
@@ -69,7 +71,7 @@
   let dayTrigger = null;
   let expandTrigger = null;
 
-  const names = {heatmaps:'Activity', schedule:'Calendar', tasks:'Task', habits:'Habit'};
+  const names = {planner:'Today',heatmaps:'Activity', schedule:'Calendar', tasks:'Task', habits:'Habit'};
   let origin = null, beforeYear = null;
   function launch(tab, options) {
     let c = {};
@@ -80,6 +82,9 @@
       selectedSources:one(c.source), selectedProjects:one(c.project), selectedCalendars:one(c.calendar),
       selectedHabits:one(c.habit), includeInactiveHabits:false});
     appState.subviewByTab[tab] = c.source && tab==='heatmaps' ? 'sec-sources' : DEFAULT_SUBVIEWS[tab];
+    if (tab==='planner') {
+      appState.subviewByTab.planner=global.LP_PLANNER.launch(c);
+    }
     beforeYear = origin = null;
   }
   (function initFromQuery() {
@@ -389,18 +394,20 @@
   function applyTabLayout() {
     const tab = appState.activeTab;
     const weekly = tab === 'review';
+    const planner = tab === 'planner';
+    document.getElementById('planner-home').hidden=planner;
     const family = weekly || tab === 'life';
     const activeSubview = appState.subviewByTab[tab] || DEFAULT_SUBVIEWS[tab];
     const yearly = activeSubview === 'sec-year';
     document.body.dataset.report = tab;
-    document.getElementById('scope-title').textContent = family ? 'Life Overview' : names[tab]+' Statistics';
+    document.getElementById('scope-title').textContent = planner?'Lifeprint':family ? 'Life Overview' : names[tab]+' Statistics';
     const home = document.getElementById('scope-home');
     home.hidden = family && !origin;
     home.textContent = family && origin ? '‹ '+names[origin.tab] : 'Life Overview';
-    for (const id of ['date-presets','btn-reset-filters']) document.getElementById(id).hidden = weekly || yearly;
-    document.getElementById('btn-compare-toggle').hidden = family;
+    for (const id of ['date-presets','btn-reset-filters']) document.getElementById(id).hidden = planner || weekly || yearly;
+    document.getElementById('btn-compare-toggle').hidden = planner || family;
     document.getElementById('review-year').hidden = !yearly;
-    if (weekly || yearly) document.getElementById('custom-range-bar').classList.remove('is-open');
+    if (planner || weekly || yearly) document.getElementById('custom-range-bar').classList.remove('is-open');
     document.querySelectorAll('.domain-workspace').forEach((ws) => {
       const isMatch = ws.id === 'workspace-' + tab;
       if (!isMatch) {
@@ -452,7 +459,7 @@
     const bar = document.getElementById('global-source-chips');
     if (!bar || !payload) return;
     const tab = appState.activeTab;
-    if (tab === 'review' || tab === 'life' || (tab==='heatmaps' && appState.subviewByTab.heatmaps==='sec-sources')) { bar.replaceChildren(); return; }
+    if (tab==='planner' || tab === 'review' || tab === 'life' || (tab==='heatmaps' && appState.subviewByTab.heatmaps==='sec-sources')) { bar.replaceChildren(); return; }
     const tokens = global.LP_CHARTS.readTokens();
     const isMono = global.LP_CHARTS.isMonochromeStyle(tokens);
 
@@ -570,7 +577,7 @@
     const cap = document.getElementById('period-caption');
     if (cap) {
       const weekly = payload.weekly_review;
-      cap.textContent = weekly ? weekly.start + ' → ' + weekly.end
+      cap.textContent = payload.planner ? payload.today : weekly ? weekly.start + ' → ' + weekly.end
         : win.label + ' · ' + win.start + ' → ' + win.end + ' (' + win.days + 'd)';
     }
     const demoBadge = document.getElementById('demo-badge');
@@ -612,6 +619,18 @@
     applyTabLayout();
 
     const tab = appState.activeTab;
+    global.LP_PLANNER.stopClock();
+    if (tab==='planner') {
+      global.LP_PLANNER.render(payload, appState.subviewByTab.planner, {
+        load:loadDashboard, post:async body=>{
+          const res=await fetch(apiBase()+'/api/planner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+          if(!res.ok) throw Error((await res.json()).error);
+        },
+        open:(domain,context)=>global.LP_APP.navigate(domain,null,{context:JSON.stringify(context)}),
+        show:page=>document.querySelector('[data-subview="sec-'+page+'"]').click()
+      });
+      return;
+    }
     if (tab === 'heatmaps') {
       const noSourcesBanner = document.getElementById('no-sources-banner');
       if (noSourcesBanner) {
@@ -754,6 +773,7 @@
 
     const range = () => ({preset:appState.preset,year:appState.year,
       customStart:appState.customStart,customEnd:appState.customEnd});
+    document.getElementById('planner-home').onclick=()=>global.LP_APP.navigate('planner');
     document.getElementById('scope-home').onclick = () => {
       if (origin) {
         const saved=origin;
@@ -941,8 +961,9 @@
   global.LP_APP = {
     reloadFromBackend: function (domains) {
       const tab = appState.activeTab;
+      if(tab==='planner' && global.LP_PLANNER.editing()) return;
       if (tab === 'review' && domains && document.querySelector('.target-editor, #review-day select')) return;
-      if (!domains || domains.includes(tab) || (['review','life','habits','schedule'].includes(tab) && domains.length)) loadDashboard();
+      if (!domains || domains.includes(tab) || (['review','life','habits','schedule','planner'].includes(tab) && domains.length)) loadDashboard();
     },
     setWindowPaused: function (paused) {
       global.LP_CHARTS.registry.paused = Boolean(paused);

@@ -211,7 +211,7 @@ def perform_habit_action(
         p = options(db, hid)
         if p.get("timer"):
             raise ValueError("Stop the timer before changing a check-in.")
-        if p.get("auto") and target_day >= p["since"]:
+        if p.get("rules") or (p.get("auto") and target_day >= p["since"]):
             raise ValueError("This day is tracked automatically.")
         if target_day in p.get("skips", []):
             raise ValueError("Resume this day before adding a check-in.")

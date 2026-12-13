@@ -1,6 +1,6 @@
 'use strict';
 
-const {Clutter, Gtk, Pango, St} = imports.gi;
+const {Clutter, GLib, Gtk, Pango, St} = imports.gi;
 
 const UI=require('./workspace');
 
@@ -90,6 +90,8 @@ class TasksView {
         this.expandedGroups = new Set();
         this.inspectedTaskId = null;
         this.listButtons = new Map();
+        this.rows = new Map();
+        this.pendingRows = [];
 
         this.actor = new St.BoxLayout({vertical: true, style_class: 'lp-tasks-root', x_expand: true, y_expand: true});
         this.mainRow = new St.BoxLayout({style_class: 'lp-tasks-main', x_expand: true, y_expand: true});
@@ -139,7 +141,14 @@ class TasksView {
         searchText.connect('text-changed', () => {
             this.query = this.search.get_text().trim().toLocaleLowerCase();
             this.pageSize = 80;
-            this._refreshList();
+            if (this.searchTimer) GLib.source_remove(this.searchTimer);
+            this.searchTimer=0;
+            if (!this.query) this._refreshList();
+            else this.searchTimer=GLib.timeout_add(GLib.PRIORITY_DEFAULT,90,()=>{
+                this.searchTimer=0;
+                this._refreshList();
+                return GLib.SOURCE_REMOVE;
+            });
         });
         searchText.connect('key-press-event', (_actor,event) => {
             if (event.get_key_symbol() !== Clutter.KEY_Escape) return Clutter.EVENT_PROPAGATE;
@@ -187,6 +196,7 @@ class TasksView {
         });
         this.taskList = new St.BoxLayout({vertical: true, style_class: 'lp-tasks-list'});
         this.listScroll.add_actor(this.taskList);
+        this.actor.connect('notify::mapped',()=>this._queueRows());
         addBoxChild(this.pane, this.listScroll, {expand: true, x_fill: true, y_fill: true});
 
         this.footer = new St.BoxLayout({style_class: 'lp-tasks-footer'});
@@ -246,7 +256,10 @@ class TasksView {
     _syncComposerChrome() {
         const map = projectMap(this.projects);
         const p = map[this.composeProjectId] || map.INBOX_PROJECT;
-        this.pickDot.set_style(`background-color:${p.color};`);
+        if (this.pickColor!==p.color) {
+            this.pickColor=p.color;
+            this.pickDot.set_style(`background-color:${p.color};`);
+        }
         this.pickLabel.set_text(p.title);
         this.projPickBtn.accessible_name = 'Project ' + p.title + ' · change project';
         const due = this.day && this.day !== this.lastOpts?.today ? this.day : 'Today';
@@ -313,6 +326,21 @@ class TasksView {
         }
     }
 
+    // Build the viewport first. Fill the rest of a long page in short idle
+    // slices, stopping when hidden. A new filter discards any unfinished work.
+    _queueRows() {
+        if (this.rowTimer || !this.pendingRows.length || !this.actor.is_mapped()) return;
+        this.rowTimer=GLib.timeout_add(GLib.PRIORITY_DEFAULT_IDLE,16,()=>{
+            this.rowTimer=0;
+            if (!this.actor.is_mapped()) return GLib.SOURCE_REMOVE;
+            const until=GLib.get_monotonic_time()+4000;
+            while (this.pendingRows.length && GLib.get_monotonic_time()<until)
+                this.pendingRows.shift()();
+            this._queueRows();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _buildTaskRow(task, pMap, subs, today, apiConnected, isDemo, theme) {
         const proj = pMap[task.projectId] || pMap.INBOX_PROJECT;
         const tracking = this.currentTaskId && this.currentTaskId === task.id;
@@ -357,7 +385,7 @@ class TasksView {
             return Clutter.EVENT_STOP;
         });
         UI.tooltip(detailsBtn,task.title+' · Open details',this.callbacks.onHover);
-        this.listButtons.set(task.id, detailsBtn);
+        row.titleButton=detailsBtn;
         mid.add_actor(detailsBtn);
         addBoxChild(row, mid, {expand: true, x_fill: true});
 
@@ -448,6 +476,11 @@ class TasksView {
             const tracking=task.id===this.currentTaskId;
             UI.add(controls,UI.timer(tracking,()=>this.callbacks.onToggleTrack?.(task,tracking)));
         }
+        if (!task.isDone && !task.id.startsWith('pending:') && this.callbacks.onPlanner) {
+            const plan = UI.add(detail,new St.BoxLayout({style_class:'lp-task-meta'}));
+            for (const page of ['Plan','Focus']) UI.add(plan,UI.control(page,page+' on '+task.title,
+                ()=>this.callbacks.onPlanner(page.toLowerCase(),'task',task.id)));
+        }
         const links = new St.BoxLayout({style_class:'lp-task-meta'});
         const day = task.doneDay || task.dueDay;
         if (day) links.add_actor(UI.control('Calendar','View '+day,()=>this.callbacks.onCalendar?.(day)));
@@ -520,18 +553,32 @@ class TasksView {
         const listCss=Math.max(108,bodyCss-chrome);
         this.sidebar.set_width(paneW);
         this.pane.set_width(paneW);
-        this.listScroll.set_style('max-height:'+listCss+'px;');
+        if (listCss!==this.listHeight) {
+            this.listHeight=listCss;
+            this.listScroll.set_style('max-height:'+listCss+'px;');
+        }
         this.details.visible=wide && showDetails;
         this.details.set_width(sideW);
-        this.detailsScroll.set_style('max-height:'+Math.max(130,bodyCss-28)+'px;');
+        if (bodyCss!==this.bodyHeight) {
+            this.bodyHeight=bodyCss;
+            this.detailsScroll.set_style('max-height:'+Math.max(130,bodyCss-28)+'px;');
+        }
         const pMap=projectMap(this.projects);
         const subs=subtaskCounts(data.items || []);
         const scope=filterTasks(data.items || [],mode,'ALL',today,day).filter(t=>
             !this.query || (t.title+' '+(pMap[t.projectId]?.title || '')).toLocaleLowerCase().includes(this.query));
         const filtered=this.selectedProject==='ALL'?scope:scope.filter(t=>(t.projectId || 'INBOX_PROJECT')===this.selectedProject);
         const shown=filtered.slice(0,this.pageSize);
+        const overdueGroupsToShow=mode==='today' && day===today
+            ? overdueGroups(shown.filter(t=>t.dueDay<today)) : [];
+        const collapsedIds=new Set();
+        for (const group of overdueGroupsToShow) {
+            group.expanded=this.expandedGroups.has(group.key) || group.tasks.some(t=>t.id===this.currentTaskId);
+            if (!group.expanded && group.tasks.length>1)
+                for (const t of group.tasks) collapsedIds.add(t.id);
+        }
         const project=pMap[this.selectedProject];
-        this._buildSidebar(this.projects,scope,sideCss);
+        if (this.sidebar.visible) this._buildSidebar(this.projects,scope,sideCss);
         this.projectButton.get_child().set_text(this.sidebar.visible?'Close projects':'Projects');
         const scopeTitle=project?.title || 'All projects';
         const overdue=mode==='today' && day===today?filtered.filter(t=>t.dueDay<today).length:0;
@@ -546,7 +593,7 @@ class TasksView {
         const selected=this.inspectedTaskId && (data.items.find(t=>t.id===this.inspectedTaskId) ||
             Object.values(data.history || {}).flat().find(t=>t.id===this.inspectedTaskId));
         if (!selected) this.inspectedTaskId=this.linking=null;
-        const detailKey=JSON.stringify([selected,this.linking,day,opts.habits?.map(h=>[h.id,h.title,h.auto,h.tasks,h.tint]),
+        const detailKey=JSON.stringify([selected,pMap[selected?.projectId],this.linking,day,opts.habits?.map(h=>[h.id,h.title,h.auto,h.tasks,h.tint,h.type,h.streakMinValue]),
             opts.events,opts.summary,showDetails,wide,theme?.id,this.currentTaskId,this.apiConnected,isDemo]);
         const renderDetails=panel=>{
             if (selected) this._taskDetails(panel,selected,pMap,isDemo);
@@ -560,31 +607,70 @@ class TasksView {
                 this.detailsScroll.vscroll.adjustment.value=0;
             this.lastDetail=this.inspectedTaskId;
         }
-        const listKey = JSON.stringify([
-            mode,today,day,this.linking,detailKey,
-            this.selectedProject, theme?.id, this.currentTaskId, this.apiConnected, isDemo, listCss, paneW,
-            this.query, this.pageSize, filtered.length, [...this.expandedGroups], this.inspectedTaskId,
-            shown.map(t => [t.id, t.title, t.projectId, t.isDone, t.dueDay, t.timeSpent, t.pending, subs[t.id],
-                t.id === this.inspectedTaskId ? t.timeEstimate : null])
-        ]);
+        const rowKeys=new Map(shown.filter(t=>!collapsedIds.has(t.id)).map(t=>{
+            const h=this.linkedHabits.get(t.id)?.[0], p=pMap[t.projectId] || pMap.INBOX_PROJECT;
+            return [t.id,JSON.stringify([t.title,t.isDone,t.doneDay,t.dueDay,t.timeSpent,t.pending,subs[t.id],
+                p.id,p.title,p.color,this.projects.length>1,h?.id,h?.title,h?.tint,
+                t.id===this.currentTaskId,t.id===this.inspectedTaskId,this.compact,mode,
+                today,theme?.id,this.apiConnected,isDemo])];
+        }));
+        const listKey = JSON.stringify([mode,today,day,stacked && showDetails ? detailKey : null,
+            this.selectedProject,this.query,this.pageSize,filtered.length,
+            overdueGroupsToShow.map(g=>[g.key,g.tasks[0].title,g.tasks.length,g.expanded]),[...rowKeys]]);
         if (listKey !== this.listKey) {
             this.listKey = listKey;
-            this.taskList.destroy_all_children();
+            this.pendingRows=[];
             this.listButtons.clear();
-            const addTask=t=>this.taskList.add_actor(this._buildTaskRow(t,pMap,subs,today,this.apiConnected,isDemo,theme));
+            const viewport=Math.ceil(listCss/38)+2;
+            const removed=this.taskList.get_children().filter(child=>!child.rowKey ||
+                rowKeys.get(child.taskId)!==child.rowKey);
+            // Batch large filter/mode changes while unmapped. Small edits keep
+            // their existing rows and keyboard focus in the mapped list.
+            const batch=removed.length>4 || rowKeys.size-this.rows.size>4;
+            if (batch) this.taskList.hide();
+            // Keep unchanged rows mounted when only the selection, a single
+            // task, the inspector or the page boundary changed.
+            for (const child of removed) {
+                if (child.rowKey) this.rows.delete(child.taskId);
+                child.destroy();
+            }
+            let index=0, built=0;
+            const append=actor=>{
+                if (!actor.get_parent()) this.taskList.insert_child_at_index(actor,index);
+                else if (this.taskList.get_child_at_index(index)!==actor)
+                    this.taskList.set_child_at_index(actor,index);
+                index++;
+            };
+            const enqueue=build=>{
+                if (this.pendingRows.length || built>=viewport) this.pendingRows.push(build);
+                else build();
+            };
+            const addTask=t=>enqueue(()=>{
+                let actor=this.rows.get(t.id);
+                if (!actor) {
+                    actor=this._buildTaskRow(t,pMap,subs,today,this.apiConnected,isDemo,theme);
+                    actor.taskId=t.id;
+                    actor.rowKey=rowKeys.get(t.id);
+                    this.rows.set(t.id,actor);
+                    built++;
+                }
+                this.listButtons.set(t.id,actor.titleButton);
+                append(actor);
+            });
             if (stacked && showDetails && selected) {
-                const panel=UI.add(this.taskList,UI.inspector());
+                const panel=UI.inspector();
+                append(panel);
                 panel.set_style('spacing:8px;');
                 renderDetails(panel);
                 if (this.listScroll.vscroll?.adjustment) this.listScroll.vscroll.adjustment.value=0;
             }
-            const addHeading = text => this.taskList.add_actor(new St.Label({text, style_class:'lp-heading lp-list-section'}));
+            const addHeading = text => enqueue(()=>append(new St.Label({text, style_class:'lp-heading lp-list-section'})));
             if (!shown.length) {
                 const msg = this.query ? 'No tasks match your search.'
                     : day!==today ? 'No matching tasks on this date.'
                     : mode === 'today' ? 'Nothing due today. Add a task or browse Open.'
                     : mode === 'done' ? 'No completed tasks in this project.' : 'No open tasks in this project.';
-                this.taskList.add_actor(new St.Label({text:msg, style_class:'lp-muted lp-cal-empty-msg'}));
+                append(new St.Label({text:msg, style_class:'lp-muted lp-cal-empty-msg'}));
             } else if (day!==today) {
                 for (const completed of [false,true]) {
                     const matches=shown.filter(t=>Boolean(t.isDone)===completed);
@@ -595,38 +681,38 @@ class TasksView {
                 }
             } else if (mode === 'today') {
                 const due = shown.filter(task => task.dueDay === today);
-                const overdue = shown.filter(task => task.dueDay < today);
                 if (due.length) {
                     addHeading('Due today');
                     due.forEach(addTask);
                 }
-                if (overdue.length) {
+                if (overdueGroupsToShow.length) {
                     addHeading('Overdue');
-                    for (const {key,tasks} of overdueGroups(overdue)) {
+                    for (const {key,tasks,expanded} of overdueGroupsToShow) {
                         if (tasks.length === 1) { addTask(tasks[0]); continue; }
-                        const expanded = this.expandedGroups.has(key) || tasks.some(task => task.id === this.currentTaskId);
-                        const group = new St.Button({
-                            accessible_name:`${expanded ? 'Collapse' : 'Show'} ${tasks.length} overdue tasks titled ${tasks[0].title}`,
-                            style_class:'lp-button lp-task-group',can_focus:true,x_expand:true,x_fill:true});
-                        const title = new St.Label({text:`${tasks[0].title} · ${tasks.length} overdue`,
-                            x_align:Clutter.ActorAlign.START});
-                        title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-                        group.set_child(title);
-                        if (tasks.some(task => task.id === this.currentTaskId)) { group.reactive = false; group.can_focus = false; }
-                        group.connect('clicked', () => {
-                            if (tasks.some(task => task.id === this.currentTaskId)) return;
-                            if (expanded) this.expandedGroups.delete(key);
-                            else this.expandedGroups.add(key);
-                            this._refreshList();
-                            this.listButtons.get(key)?.grab_key_focus();
+                        enqueue(()=>{
+                            const group = new St.Button({
+                                accessible_name:`${expanded ? 'Collapse' : 'Show'} ${tasks.length} overdue tasks titled ${tasks[0].title}`,
+                                style_class:'lp-button lp-task-group',can_focus:true,x_expand:true,x_fill:true});
+                            const title = new St.Label({text:`${tasks[0].title} · ${tasks.length} overdue`,
+                                x_align:Clutter.ActorAlign.START});
+                            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+                            group.set_child(title);
+                            if (tasks.some(task => task.id === this.currentTaskId)) { group.reactive = false; group.can_focus = false; }
+                            group.connect('clicked', () => {
+                                if (tasks.some(task => task.id === this.currentTaskId)) return;
+                                if (expanded) this.expandedGroups.delete(key);
+                                else this.expandedGroups.add(key);
+                                this._refreshList();
+                                this.listButtons.get(key)?.grab_key_focus();
+                            });
+                            this.listButtons.set(key,group);
+                            append(group);
                         });
-                        this.listButtons.set(key,group);
-                        this.taskList.add_actor(group);
                         if (expanded) tasks.forEach(addTask);
                     }
                 }
             } else shown.forEach(addTask);
-            if (filtered.length > shown.length) {
+            if (filtered.length > shown.length) enqueue(()=>{
                 const more = new St.Button({label:`Show more · ${filtered.length - shown.length} remaining`,
                     style_class:'lp-button lp-task-group',can_focus:true,x_fill:true});
                 more.get_child().x_align = Clutter.ActorAlign.START;
@@ -636,10 +722,16 @@ class TasksView {
                     this._refreshList();
                     this.listButtons.get(firstNew)?.grab_key_focus();
                 });
-                this.taskList.add_actor(more);
-            }
-            if (stacked && showDetails && !selected) renderDetails(UI.add(this.taskList,UI.inspector()));
+                append(more);
+            });
+            if (stacked && showDetails && !selected) enqueue(()=>{
+                const panel=UI.inspector();
+                append(panel);
+                renderDetails(panel);
+            });
+            if (batch) this.taskList.show();
         }
+        this._queueRows();
 
         let status = '';
         if (isDemo) status = '';
@@ -656,7 +748,14 @@ class TasksView {
         this.footer.visible = Boolean(status);
     }
 
-    dispose() { this.addBtn = null; this.listButtons.clear(); }
+    dispose() {
+        if (this.searchTimer) GLib.source_remove(this.searchTimer);
+        if (this.rowTimer) GLib.source_remove(this.rowTimer);
+        this.pendingRows=[];
+        this.rows.clear();
+        this.addBtn = null;
+        this.listButtons.clear();
+    }
 }
 
 module.exports = {

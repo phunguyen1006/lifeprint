@@ -46,6 +46,8 @@ def task_values(db, prefs, kind, goal, today, zone):
                                       (tid, today)):
                 if ms > 0:
                     totals[day] = totals.get(day, 0) + ms
+            for day, ms in db.execute("SELECT day,sum(ms) FROM focus_log WHERE kind='task' AND target=? AND remote=0 GROUP BY day", (tid,)):
+                totals[day] = totals.get(day,0) + ms
         else:
             task = db.execute("SELECT is_done,done_on FROM sp_tasks WHERE id=?", (tid,)).fetchone()
             stamp = (task[1] if task[0] else None) if task else link.get("completed")
@@ -58,14 +60,15 @@ def task_values(db, prefs, kind, goal, today, zone):
 def local_calendar(db, start, end, today, zone, definitions=None):
     """Expand opt-in time blocks only for the requested window, in local wall time."""
     from .habits import due, rows
+    from .planner import blocks
+    events = blocks(db,start,end,zone)
     if definitions is None:
-        if not db.execute("SELECT 1 FROM app_state WHERE key LIKE 'habit:%' AND value LIKE '%\"block\"%'").fetchone():
+        if not events and not db.execute("SELECT 1 FROM app_state WHERE key LIKE 'habit:%' AND value LIKE '%\"block\"%'").fetchone():
             return [], []
         definitions = rows(db, today.isoformat(), zone=zone)
     plans = [h for h in definitions if h["is_enabled"] and h["prefs"].get("block")]
-    if not plans:
+    if not plans and not events:
         return [], []
-    events = []
     for h in plans:
         block = h["prefs"]["block"]
         current = max(start, date.fromisoformat(block["since"]))
@@ -89,7 +92,7 @@ def local_calendar(db, start, end, today, zone, definitions=None):
                 "description": "Local habit schedule · Open Habits to edit this time.",
                 "color": h["prefs"].get("color", "#90B9E5"),
             })
-    calendar = {"id": CALENDAR_ID, "name": "Lifeprint habits", "color": "#90B9E5", "backend": "local",
+    calendar = {"id": CALENDAR_ID, "name": "Lifeprint plans" if any(e.get("block") for e in events) else "Lifeprint habits", "color": "#90B9E5", "backend": "local",
                 "account": "", "enabled": True, "count": len(events), "syncError": "", "lastSynced": None,
                 "covered_from": start.isoformat(), "covered_through": end.isoformat()}
     return [calendar], sorted(events, key=lambda e: e["start_utc"])
@@ -109,7 +112,7 @@ def activity_comparisons(db, habits, days):
         if len(met) < 3 or len(other) < 3:
             continue
         for src, (label, unit) in SOURCES.items():
-            if not src or src == p.get("auto") or (src == "super_productivity" and p.get("tasks")):
+            if not src or p.get("rules") or src == p.get("auto") or (src == "super_productivity" and p.get("tasks")):
                 continue
             if src not in series:
                 if src in ("anki", "super_productivity"):

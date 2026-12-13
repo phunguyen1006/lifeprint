@@ -147,7 +147,8 @@ function setStyleClass(actor, cls) {
 
 class SummaryCard {
     constructor() {
-        this.actor = new St.BoxLayout({vertical:true,style_class:'lp-section',clip_to_allocation:true});
+        this.actor = new St.BoxLayout({vertical:true,style_class:'lp-section',clip_to_allocation:true,
+            y_align:Clutter.ActorAlign.START});
         this.header = new St.BoxLayout({style_class:'lp-section-head lp-summary-head'});
         this.heading = textLabel('lp-heading');
         this.header.add(this.heading,{expand:true,x_fill:true});
@@ -170,15 +171,14 @@ class SummaryCard {
         this.band.add_actor(this.empty);
     }
 
-    update(metrics, width, height, uiScale, font, {mode,showHeading,tooltips}) {
-        const headerH = Math.ceil((font * 1.55 + 4) * uiScale);
+    update(metrics, width, height, uiScale, font, {mode,showHeading,tooltips,lineHeight}) {
         this.actor.set_width(width);
-        this.header.set_height(headerH);
+        this.header.set_height(lineHeight);
         const weekly = mode === 'week';
         const title = {week:'Week overview',month:'Month overview',year:'Year overview'}[mode];
         this.heading.set_text(title);
         this.heading.visible = showHeading;
-        this.header.visible = showHeading;
+        this.header.visible = lineHeight > 0;
         this.band.set_size(width,height);
         this.empty.visible = !metrics.length;
         if (!metrics.length) this.empty.set_text('Choose ' + mode + ' statistics in Settings.');

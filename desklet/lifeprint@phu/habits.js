@@ -9,7 +9,8 @@ const HABITS_MODES = {
     checklist: 'Today',
     week: 'Week',
     heatmap: 'History',
-    streaks: 'Insights'
+    streaks: 'Insights',
+    rules: 'Rules'
 };
 
 const WEEKDAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -122,7 +123,7 @@ function paintHabitHeatmap(cr, width, height, opts) {
 }
 
 const CENTER = Clutter.ActorAlign.CENTER;
-const SOURCES = {anki:'Anki', journal:'Journal', readest:'Readest', github:'GitHub', chess:'Chess', super_productivity:'Super Productivity'};
+const SOURCES = {rules:'Smart Habits',anki:'Anki', journal:'Journal', readest:'Readest', github:'GitHub', chess:'Chess', super_productivity:'Super Productivity'};
 const TONES = ['#8FB8E8','#89C5A2','#83C9D9','#B5A1DD','#DBC588','#969FDE','#E5AF78','#D99CA8'];
 
 function weekday(key) { return (new Date(key + 'T00:00:00Z').getUTCDay()+6)%7; }
@@ -310,10 +311,10 @@ class HabitsView {
         });
     }
 
-    _clearCanvases() {
+    _clearCanvases(clearSide=true) {
         this.canvases=[];
         this.list.destroy_all_children();
-        this.sideList?.destroy_all_children();
+        if (clearSide) this.sideList?.destroy_all_children();
         this.dragRows=[];
     }
     _refresh() {
@@ -527,9 +528,15 @@ class HabitsView {
             if (!this.demo && !h.timer) put(links,this._control(h.block?h.block.at+' · Edit time':'Schedule',
                 'Schedule in Lifeprint Calendar',()=>this._act('edit',h)));
             if (h.block) put(links,this._control('Calendar','Show scheduled habit',()=>this.callbacks.onWorkspace?.('schedule',d)));
+            if (this.callbacks.onPlanner) {
+                const planner=put(panel,box(false,5));
+                const pages=isDurationHabit(h)||Object.keys(h.tasks||{}).length?['Plan','Focus']:['Plan','Focus','Rules'];
+                for (const page of pages) put(planner,this._control(page,page+' · '+h.title,
+                    ()=>this.callbacks.onPlanner(page.toLowerCase(),'habit',h.id)));
+            }
             const tasks=Object.entries(h.tasks || {});
             if (h.auto && d<=this.day) UI.fact(panel,SOURCES[h.auto],Object.hasOwn(h.days,d)?
-                h.days[d]+' '+h.unit:'No data',()=>this.callbacks.onWorkspace?.('heatmaps',d,h.auto),h.tint,o=>this._btn(o));
+                h.days[d]+' '+h.unit:'No data',()=>h.rules?this.callbacks.onPlanner?.('rules','habit',h.id):this.callbacks.onWorkspace?.('heatmaps',d,h.auto),h.tint,o=>this._btn(o));
             else if (!h.auto && !tasks.length) put(links,this._control('Tasks','Link from a task’s details',
                 ()=>this.callbacks.onWorkspace?.('tasks',d)));
             if (tasks.length) {
@@ -581,7 +588,7 @@ class HabitsView {
             }
         }
         if (!visible.length) put(this.list,UI.label('All completed habits are hidden.','lp-muted'));
-        if (!this.lastOpts.collapsed && (this.wide || !detail)) this._sidebar(d,detail);
+        if (!this.wide && !detail && !this.lastOpts.collapsed) this._sidebar(d,null);
     }
 
     _week(d) {
@@ -823,12 +830,15 @@ class HabitsView {
             this.detail=opts.inspect;
             this.archivedOpen=this.manageLinks=false;
         }
+        // Normalize transient inspection requests before comparing views.
+        // The first visit otherwise compares undefined with null/false.
+        if (!data.items.some(h=>h.id===this.detail)) this.detail=null;
+        if (!data.archived?.length) this.archivedOpen=false;
         this.sideDetail=this.detail;
-        const key=JSON.stringify([opts,this.detail,this.archivedOpen]);
+        const key=JSON.stringify([{...opts,inspect:null},this.detail,!!this.archivedOpen,!!this.manageLinks,
+            !!this.hideDone,this.month]);
         if (key===this.lastKey) return;
         this.lastKey=key;
-        this._clearCanvases();
-        this.titleButtons=new Map();
         this.demo=data.mode==='demo';
         this.ui=ui;
         this.width=width/ui;
@@ -843,11 +853,30 @@ class HabitsView {
         this.accent=theme.strictMono?this.ink:this.light?'#315F91':'#90B9E5';
         this.items=data.items.map((h,i)=>decorate(h,i,theme,opts.sourceColors));
         const detail=this.items.find(h=>h.id===this.detail);
-        if (!detail) this.detail=null;
         const archived=data.archived || [];
-        if (!archived.length) this.archivedOpen=false;
         const daily=mode==='checklist' && !this.archivedOpen;
         const sidebar=!opts.collapsed && !this.archivedOpen;
+        // A wide inspector has its own scroll area. Today and Week share the
+        // same month grid, and inspecting a habit need not rebuild the list.
+        const monthView=this.items.length && (daily || mode==='week');
+        const sideKey=this.wide && sidebar ? JSON.stringify([d,today,ui,theme.id,opts.summary,
+            monthView?this.items:null,daily?this.detail:null,this.month,!!this.manageLinks,this.demo]) : null;
+        const refreshSide=sideKey!==this.sideKey;
+        const listKey=this.wide && daily && this.items.length
+            ? JSON.stringify([d,today,ui,width,theme.id,this.items,!!this.hideDone,sidebar,this.demo,
+                this.hideDone?this.detail:null]) : null;
+        const refreshList=!listKey || listKey!==this.listKey;
+        if (refreshSide) {
+            this.sideList.hide();
+            this.sideList.destroy_all_children();
+        }
+        if (refreshList) {
+            this.list.hide();
+            this._clearCanvases(false);
+            this.titleButtons=new Map();
+        }
+        this.listKey=listKey;
+        this.sideKey=sideKey;
         const sideW=UI.sidebarWidth(width,ui);
         const mainWidth=(sidebar && this.wide?width-sideW-12*ui:width)/ui;
         this.inlineWeek=mainWidth>=540;
@@ -857,14 +886,17 @@ class HabitsView {
         this.tiny=mainWidth<460;
         if (mode==='streaks') this.wideTrend=mainWidth>=795;
         this.actionsWidth=this.tiny?72:123;
-        this.summaryTitle.set_text(this.archivedOpen?'Archived':HABITS_MODES[mode]);
+        if (refreshList) this.summaryTitle.set_text(this.archivedOpen?'Archived':HABITS_MODES[mode]);
         if (mode==='week') this.summaryTitle.set_text('Week of '+UI.dayLabel(monday(d)));
         if (this.layout) {
             this.side.visible=sidebar && this.wide;
             this.side.set_width(this.wide?sideW:width);
             this.pane.set_width(Math.floor(mainWidth*ui));
             const heightCss=Math.floor(height/ui);
-            this.sideScroll.set_style('max-height:'+Math.max(150,heightCss-50)+'px;');
+            if (heightCss!==this.bodyHeight) {
+                this.bodyHeight=heightCss;
+                this.sideScroll.set_style('max-height:'+Math.max(150,heightCss-50)+'px;');
+            }
             this.summaryRow.visible=daily || mode==='week' || !!archived.length;
             this.hideBtn.visible=daily && !!this.items.length && !this.tiny;
             this.hideBtn.get_child().set_text(this.hideDone?'Show completed':'Hide completed');
@@ -876,8 +908,16 @@ class HabitsView {
             this._syncComposerChrome();
         }
         if (this.tiny) this.hideDone=false;
-        this.scroll.set_style('max-height:'+Math.max(100,Math.floor(height/ui)-(daily?95:40))+'px;');
-        if (this.archivedOpen) {
+        const listHeight=Math.max(100,Math.floor(height/ui)-(daily?95:40));
+        if (this.listHeight!==listHeight) this.scroll.set_style('max-height:'+listHeight+'px;');
+        this.listHeight=listHeight;
+        if (!refreshList) {
+            for (const [id,button] of this.titleButtons) {
+                const row=button.get_parent();
+                if (id===this.detail) row.add_style_class_name('lp-task-tracking');
+                else row.remove_style_class_name('lp-task-tracking');
+            }
+        } else if (this.archivedOpen) {
             for(const h of archived) put(this.list,this._control('Restore '+h.title,'Restore '+h.title,
                 ()=>this.callbacks.onSetHabitEnabled?.(h,true)));
         } else if (!this.items.length) {
@@ -886,9 +926,13 @@ class HabitsView {
         else if (mode==='heatmap') this._renderHeatmaps(this.items,{...opts,width:mainWidth*ui});
         else if (mode==='streaks') this._insights();
         else this._today(d,detail);
-        if (sidebar && this.items.length && mode==='week') this._sidebar(d,null);
-        else if (sidebar && (!daily || !this.items.length) && opts.summary)
-            UI.daySummary(this.wide?this.sideList:put(this.list,UI.inspector()),opts.summary,this.callbacks.onWorkspace);
+        if (sidebar && (!this.wide || refreshSide)) {
+            if (monthView && (this.wide || !daily)) this._sidebar(d,daily?detail:null);
+            else if (!monthView && opts.summary)
+                UI.daySummary(this.wide?this.sideList:put(this.list,UI.inspector()),opts.summary,this.callbacks.onWorkspace);
+        }
+        if (refreshSide) this.sideList.show();
+        if (refreshList) this.list.show();
         this.recent=null;
     }
 

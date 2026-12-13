@@ -115,7 +115,10 @@ class Heatmap {
         if (typeof mark.set_style === 'function' && this.grid?.cellRadius !== undefined) {
             const sharp = ['bw_pattern', 'brutalist', 'pixel', 'chamfer'].includes(this.cellShape);
             const r = sharp ? 0 : Math.max(0, Math.round(this.grid.cellRadius));
-            mark.set_style('border-radius:' + r + 'px;');
+            if (mark._radius!==r) {
+                mark._radius=r;
+                mark.set_style('border-radius:' + r + 'px;');
+            }
         }
     }
 
@@ -163,23 +166,7 @@ class Heatmap {
     dispose() {
         this.canvas.disconnect(this.paintId);
         for (const id of this.ids) this.actor.disconnect(id);
-        this.ids = [
-            this.actor.connect('key-focus-in', () => {
-                if (this.grid && this.view) focusDate(this.selected || this.keyDay || keyboardDay(this.grid, null, this.view.today, Clutter.KEY_Home));
-            }),
-            this.actor.connect('key-focus-out', () => { this.keyMark.hide(); }),
-            this.actor.connect('key-press-event', (_actor, event) => {
-                if (!this.grid || !this.view) return Clutter.EVENT_PROPAGATE;
-                const key = event.get_key_symbol();
-                if ((key === Clutter.KEY_Return || key === Clutter.KEY_KP_Enter || key === Clutter.KEY_space) && this.keyDay) {
-                    onSelect(this.keyDay);
-                    return Clutter.EVENT_STOP;
-                }
-                const day = keyboardDay(this.grid,this.keyDay,this.view.today,key);
-                if (!day) return Clutter.EVENT_PROPAGATE;
-                focusDate(day);
-                return Clutter.EVENT_STOP;
-            }),];
+        this.ids = [];
     }
 }
 module.exports = {Heatmap, keyboardDay};

@@ -7,7 +7,7 @@ const Cairo = imports.cairo;
 const Cal = require('./calendar');
 
 const DAY = 86400000;
-const SCHEDULE_MODES = {month: 'Month', week: 'Week'};
+const SCHEDULE_MODES = {month: 'Month', week: 'Week', plan:'Plan'};
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'];
@@ -178,6 +178,8 @@ function parseMinutes(hhmm) {
 
 function periodRange(mode, anchorDay) {
     const anchor = anchorDay || '2026-01-01';
+    if (mode==='plan') return {mode, start:anchor, end:anchor, dates:[anchor],
+        title:MONTH_SHORT[Number(anchor.slice(5,7))-1]+' '+Number(anchor.slice(8))+', '+anchor.slice(0,4), year:Number(anchor.slice(0,4))};
     const d = asDate(anchor);
     if (mode === 'week') {
         const start = addDays(anchor, -weekdayMon0(d));
@@ -215,6 +217,7 @@ function periodRange(mode, anchorDay) {
 }
 
 function movePeriod(mode, anchorDay, delta) {
+    if (mode==='plan') return addDays(anchorDay,delta);
     if (mode === 'week') return addDays(anchorDay, delta * 7);
     const d = asDate(anchorDay);
     const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + delta, 1));
@@ -249,10 +252,10 @@ function sortDayEvents(a, b) {
 function groupEventsByDay(events, startDate, endDate, calendarMap, hiddenSet) {
     const map = Object.create(null);
     for (const ev of (events || [])) {
+        if (ev.endDate < startDate || ev.startDate > endDate) continue;
         const cal = calendarMap?.[ev.cal];
         if (cal && (cal.enabled===false || isCalendarHidden(cal, hiddenSet))) continue;
         if (hiddenSet && hiddenSet.has(String(ev.cal || '').toLowerCase())) continue;
-        if (ev.endDate < startDate || ev.startDate > endDate) continue;
         const from = ev.startDate < startDate ? startDate : ev.startDate;
         const to = ev.endDate > endDate ? endDate : ev.endDate;
         let cur = from;
@@ -1404,9 +1407,20 @@ class ScheduleView {
         return box;
     }
 
-    _buildInspector(selectedDate, today, dayMap, allEvents, calendarMap, hiddenSet, listHeightPx, selectedEventKey, syncStamp) {
+    _buildInspector(selectedDate, today, dayMap, allEvents, calendarMap, hiddenSet, listHeightPx, selectedEventKey) {
         const activity=this.summary;
-        const key = JSON.stringify([activity, selectedDate, today, dayMap[selectedDate] || [], listHeightPx, [...hiddenSet], selectedEventKey, (allEvents || []).map(e=>[e.id,e.title,e.startTime,e.startDate,e.completed,e.habitColor]), syncStamp]);
+        // Next upcoming events after selectedDate
+        const endPreview = addDays(selectedDate, 21);
+        const upcomingMap = groupEventsByDay(allEvents, addDays(selectedDate, 1), endPreview, calendarMap, hiddenSet);
+        const nextItems = [];
+        for (const d of Object.keys(upcomingMap).sort()) {
+            for (const ev of upcomingMap[d]) {
+                nextItems.push({date: d, ev});
+                if (nextItems.length >= 4) break;
+            }
+            if (nextItems.length >= 4) break;
+        }
+        const key = JSON.stringify([activity, selectedDate, today, dayMap[selectedDate], listHeightPx, selectedEventKey, nextItems]);
         if (key === this.inspectorKey) return;
         this.inspectorKey = key;
 
@@ -1423,6 +1437,7 @@ class ScheduleView {
         const dayEvs = dayMap[selectedDate] || [];
         this.inspectorSub.set_text(dayEvs.length ? `${dayEvs.length} scheduled event${dayEvs.length === 1 ? '' : 's'}` : 'No events scheduled');
         this.inspectorScroll.set_style(`max-height:${Math.max(120, listHeightPx)}px;`);
+        this.inspectorList.hide();
         this.inspectorList.destroy_all_children();
 
         UI.daySummary(this.inspectorList,activity,this.callbacks.onWorkspace,{title:false,activity:false,agenda:false});
@@ -1431,17 +1446,6 @@ class ScheduleView {
             for (const ev of dayEvs) this.inspectorList.add_actor(this._buildEventRow(ev, false, selectedDate, selectedEventKey));
         }
         UI.daySummary(this.inspectorList,activity,this.callbacks.onWorkspace,{title:false,progress:false,agenda:false});
-        // Next upcoming events after selectedDate
-        const endPreview = addDays(selectedDate, 21);
-        const upcomingMap = groupEventsByDay(allEvents, addDays(selectedDate, 1), endPreview, calendarMap, hiddenSet);
-        const nextItems = [];
-        for (const d of Object.keys(upcomingMap).sort()) {
-            for (const ev of upcomingMap[d]) {
-                nextItems.push({date: d, ev});
-                if (nextItems.length >= 4) break;
-            }
-            if (nextItems.length >= 4) break;
-        }
         if (nextItems.length) {
             const sep = new St.Widget({style_class: 'lp-cal-divider'});
             this.inspectorList.add_actor(sep);
@@ -1468,6 +1472,7 @@ class ScheduleView {
                 this.inspectorList.add_actor(upBtn);
             }
         }
+        this.inspectorList.show();
     }
 
     update(opts) {
@@ -1482,7 +1487,6 @@ class ScheduleView {
         const queryStart = mode === 'month' ? range.gridStart : range.start;
         const queryEnd = mode === 'month' ? range.gridEnd : range.end;
         const dayMap = groupEventsByDay(schedule?.events || [], queryStart, queryEnd, calendarMap, hiddenSet);
-        const sync = schedule?.sync || {};
         this.canvasWrap.accessible_name = `Calendar ${mode} · ${selectedDate || today}`;
 
         const bodyH = Math.max(180, height);
@@ -1512,7 +1516,7 @@ class ScheduleView {
             const inspTitleH = Math.ceil(46 * (uiScale || 1));
             const inspScrollCss = Math.max(96, Math.floor((inspH - inspTitleH) / (uiScale || 1)));
             const activeSelected = selectedDate || today;
-            this._buildInspector(activeSelected, today, dayMap, schedule?.events || [], calendarMap, hiddenSet, inspScrollCss, selectedEventKey, sync.last_sync_completed);
+            this._buildInspector(activeSelected, today, dayMap, schedule?.events || [], calendarMap, hiddenSet, inspScrollCss, selectedEventKey);
         }
 
         const nextState = {
@@ -1522,8 +1526,8 @@ class ScheduleView {
             showWeekends: opts.showWeekends !== false
         };
         const paintKey = JSON.stringify([nextState.mode, range.start, range.end, nextState.selectedDate, selectedEventKey, today,
-            theme?.id, width, bodyH, this.canvasW, this.canvasH, scale, fontSize, opts.showWeekends, nowMinutes, hiddenRaw,
-            dayMap, sync.last_sync_completed]);
+            theme?.id, width, bodyH, this.canvasW, this.canvasH, scale, fontSize, opts.showWeekends, mode==='week' && nowMinutes, hiddenRaw,
+            dayMap]);
         this.state = nextState;
         if (paintKey !== this.paintKey) {
             this.paintKey = paintKey;
@@ -1551,6 +1555,7 @@ module.exports = {
     layoutDayTimedEvents,
     weekHourBounds,
     parseHexRgb,
+    drawPango,
     eventKey,
     eventLinks,
     formatEventWhen,

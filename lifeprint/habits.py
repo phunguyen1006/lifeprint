@@ -81,6 +81,20 @@ def configure_habit(db, hid, *, title, icon, color, weekdays, weekly, goal, unit
     return hid
 
 
+def add_progress(db, hid, day, amount, instant):
+    """Apply a local timer segment or completed round in the caller's transaction."""
+    row = db.execute("SELECT source FROM sp_habits WHERE id=?", (hid,)).fetchone()
+    if not row or amount <= 0:
+        return
+    db.execute("""INSERT INTO sp_habit_days VALUES (?,?,min(86400000,?)) ON CONFLICT(habit_id,day)
+                  DO UPDATE SET value=min(86400000,value+excluded.value)""", (hid, day, amount))
+    if row[0] != "local":
+        db.execute("""INSERT INTO sp_habit_overrides
+            SELECT habit_id,day,value,max(0,value-?),? FROM sp_habit_days WHERE habit_id=? AND day=?
+            ON CONFLICT(habit_id,day) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at""",
+            (amount, instant.isoformat(), hid, day))
+
+
 def action(db, cfg, op, hid, arg=""):
     with transaction(db):
         h = db.execute("SELECT * FROM sp_habits WHERE id=?", (hid,)).fetchone()
@@ -95,7 +109,7 @@ def action(db, cfg, op, hid, arg=""):
             if op == "unlink":
                 links.pop(arg, None)
             else:
-                if not h["is_enabled"] or p.get("archived") or p.get("auto"):
+                if not h["is_enabled"] or p.get("archived") or p.get("auto") or p.get("rules"):
                     raise ValueError("Choose an active manual habit.")
                 task = db.execute("SELECT title FROM sp_tasks WHERE id=?", (arg,)).fetchone()
                 if not task or arg.startswith("pending:"):
@@ -127,16 +141,13 @@ def action(db, cfg, op, hid, arg=""):
                     midnight = datetime.combine(current + timedelta(days=1), datetime.min.time(), zone)
                     stop = min(instant, midnight.astimezone(instant.tzinfo))
                     elapsed = int((stop - start).total_seconds() * 1000)
-                    db.execute("""INSERT INTO sp_habit_days VALUES (?,?,?) ON CONFLICT(habit_id,day)
-                                  DO UPDATE SET value=min(86400000,value+excluded.value)""",
-                               (hid, current.isoformat(), elapsed))
-                    if h["source"] != "local":
-                        db.execute("""INSERT INTO sp_habit_overrides
-                            SELECT habit_id,day,value,value-?,? FROM sp_habit_days WHERE habit_id=? AND day=?
-                            ON CONFLICT(habit_id,day) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at""",
-                                   (elapsed, instant.isoformat(), hid, current.isoformat()))
+                    add_progress(db, hid, current.isoformat(), elapsed, instant)
                     start = stop
             else:
+                from .focus import state
+                session = state(db, "focus")
+                if session and session["kind"] == "habit" and session["target"] == hid:
+                    raise ValueError("Finish the focus session on this habit first.")
                 if today in p.get("skips", []):
                     raise ValueError("Resume today first.")
                 p["timer"] = instant.isoformat()
@@ -172,6 +183,14 @@ def rows(db, today, source_days=None, zone=None):
                     sources[src] = effective(db, src)
             days = {k: v for k, v in days.items() if k < p["since"]}
             days.update({k: v for k, v in sources[src].items() if p["since"] <= k <= today})
+        if p.get("rules"):
+            from .routines import evaluate
+            rule = p["rules"]
+            p.update(auto="rules", since=rule["since"], unit="goal", goal=1)
+            # Preserve pre-rule success and misses for counters with a higher threshold.
+            days = {k: int(v >= h["streak_min_value"]) for k, v in days.items() if k < rule["since"]}
+            h["streak_min_value"] = 1
+            days.update(evaluate(db, rule, today, zone or get_zone(), sources))
         linked = task_values(db, p, h["type"], h["streak_min_value"], today, zone)
         if linked:
             h["linked"] = linked

@@ -114,6 +114,8 @@ def build_life(payload, matrix):
 
     past = [r for r in rows if r["day"] < payload["today"]]
     for h in habits["habits_breakdown"]:
+        if h["auto"] == "rules":
+            continue
         p = h["progress"]
         known = [r for r in past if r["day"] in p["states"]]
         metrics = [("Focus", "focus", "min"), ("Completed tasks", "done", "tasks"),

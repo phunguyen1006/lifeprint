@@ -77,6 +77,10 @@ def edit(db, cfg, hid, initial="", *, timer=False, goal=1):
     if h is None:
         raise ValueError("This habit is no longer available.")
     p = h.get("prefs", {})
+    if p.get("rules"):
+        from .habits import options
+        p = options(db, hid)
+        h["streak_min_value"] = p.get("goal", db.execute("SELECT streak_min_value FROM sp_habits WHERE id=?", (hid,)).fetchone()[0])
     dialog = Gtk.Dialog(title="Edit habit" if hid else "New habit", resizable=False)
     dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
     dialog.add_button("Save habit", Gtk.ResponseType.OK)
@@ -152,6 +156,10 @@ def edit(db, cfg, hid, initial="", *, timer=False, goal=1):
 
     source.connect("changed", tracking)
     tracking(source)
+    if p.get("rules"):
+        source.set_sensitive(False)
+        target.set_sensitive(False)
+        field(10, "Smart Habits", Gtk.Label(label="Manage automatic goals in Rules."))
     weekdays = field(5, "Schedule", Gtk.Box(spacing=3))
     buttons = []
     for i, text in enumerate(("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")):

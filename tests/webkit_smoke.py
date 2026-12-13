@@ -13,6 +13,16 @@ from lifeprint.stats_ui import GLib, StatsWindow, WebKit2
 def main():
     stages = [
         ("heatmaps", "#kpi-strip .kpi-cell", ""),
+        ("planner", "#sec-today .pl-overview", "document.querySelector('#planner-home').click()"),
+        ("planner", "#pl-grid", "document.querySelector('[data-subview=sec-plan]').click()"),
+        ("planner", "#pl-setup", "document.querySelector('[data-subview=sec-focus]').click()"),
+        ("planner", "#plan-status:not(:empty)", "document.querySelector('#pl-setup .pl-primary').click()"),
+        ("planner", "#pl-rule .metric", "document.querySelector('[data-subview=sec-rules]').click()"),
+        ("planner", "#pl-checks .pl-condition:nth-child(2)", "document.querySelector('#pl-rule .pl-tools button').click()"),
+        ("planner", "#sec-goals .pl-heat", "document.querySelector('[data-subview=sec-goals]').click()"),
+        ("planner", "#sec-insights .pl-observation", "document.querySelector('[data-subview=sec-insights]').click()"),
+        ("life", "#report-day button", "document.querySelector('#scope-home').click()"),
+        ("planner", "#sec-insights h2", "document.querySelector('#scope-home').click()"),
         ("heatmaps", ".js-src-tab[data-src=readest][aria-pressed=true]",
          """LP_APP.navigate('heatmaps',null,{year:2025,preset:'year',context:'{"source":"readest"}'})"""),
         ("schedule", "#load-results .report-strip", """LP_APP.navigate('schedule',null,

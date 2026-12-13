@@ -34,16 +34,27 @@ Pick a date once and move between **Heatmaps**, **Calendar**, **Tasks** and **Ha
 
 | Tab | On the desktop | In Statistics |
 | --- | --- | --- |
+| **Lifeprint** (Today) | Check off tasks and habits, start Focus, set goals and review insights. | Open Life Overview for a combined report. |
 | **Heatmaps** | Explore a year, month or week. Pin a day to see activity across sources. | Compare trends or open a source such as Readest to see reading time by book. |
-| **Calendar** | Review your week or month, filter calendars and schedule local habit blocks. | See free time, overlapping events and how planned time compares with recorded focus. |
+| **Calendar** | Review your week or month and drag tasks or habits onto the day in Plan. | See free time, overlapping events and how planned time compares with recorded focus. |
 | **Tasks** | Add and complete Super Productivity tasks, filter by project and start a focus timer. | Track backlog changes, on-time completion and estimated versus actual time. |
 | **Habits** | Check off a routine, count progress or run a timer. Set weekdays or a weekly target. | See 7, 30 and 90 day completion rates, streaks and how often you return after a missed day. |
+
+Click **Lifeprint** to open Today or press **Ctrl+K → Open Today**. Start a session in **Lifeprint → Focus** and select **Mini** to keep the countdown visible while you work. Use **Calendar → Plan** to make time for a task and **Habits → Rules** to automate check-ins. These actions run directly on the Cinnamon desktop. [Set up the planner](docs/CONFIGURATION.md#daily-planner).
 
 **Try a reading goal.** Create a habit in **Habits → Options**, select Readest under **Tracking** and set a target of 15 minutes. Schedule a reading block in Calendar. Once Readest records enough time, Lifeprint marks the goal as met. Open the habit and select its source to see that day in Heatmaps. You can also [link a manual habit to a task](docs/CONFIGURATION.md#connect-a-habit).
 
 ## Preview
 
-These screenshots use sample data from Lifeprint 1.8.0 on Cinnamon. Open any image for a closer look.
+These screenshots use sample data on Cinnamon. Open any image for a closer look.
+
+### Daily planner
+
+![Today in Lifeprint 1.9.1 with tasks, habits, the next event and goal progress](docs/images/planner-today.png)
+
+![A large centered countdown with Pause, Stop and Mini controls](docs/images/planner-focus.png)
+
+![Calendar Plan with local blocks, open time and recorded minutes](docs/images/planner-plan.png)
 
 ### Daily habits
 
@@ -121,7 +132,7 @@ See [Statistics settings](docs/CONFIGURATION.md#statistics) for date ranges, fil
 
 Lifeprint runs in a Cinnamon desktop session with Python 3.10 or newer. The backend uses the Python standard library. The Statistics window uses GTK 3 and WebKitGTK through the system Python bindings.
 
-### Install 1.8.0 from the main branch
+### Install from the main branch
 
 ```bash
 git clone https://github.com/phunguyen1006/lifeprint.git

@@ -40,6 +40,28 @@ class ActivityWatchTests(Store):
     def sync(self):
         return run_source(self.db, self.paths, self.cfg, "activitywatch")
 
+    def test_opt_in_filters_intersect_active_spans_and_store_no_urls(self):
+        from lifeprint.focus import save
+        from lifeprint.routines import measure
+        from lifeprint.config import get_zone
+        self.insert(1, "2024-03-01 00:00:00+00:00", 600)
+        self.aw.execute("INSERT INTO bucketmodel VALUES (5,'web.tab.current',?)", (self.host,))
+        for bid,data in [(3,{"app":"Code","title":"private"}), (5,{"url":"https://sub.example.org/private"})]:
+            self.aw.execute("INSERT INTO eventmodel VALUES (?,?,?,?)",
+                            (bid,"2024-03-01 00:05:00+00:00",900,json.dumps(data)))
+        self.aw.commit()
+        self.assertTrue(self.sync())
+        zone = get_zone(self.cfg["timezone"])
+        self.assertEqual(measure(self.db,"app","Code","2024-03-01",zone),{})
+        save(self.db, "plans:goals", [
+            dict(id=metric, title=query, period="week", metric=metric, query=query, target=30)
+            for metric, query in [("app", "code"), ("site", "example.org")]
+        ])
+        self.assertTrue(self.sync())
+        for k,q in [("site","example.org"),("app","Code")]:
+            self.assertEqual(measure(self.db,k,q,"2024-03-01",zone),{"2024-03-01":5})
+        self.assertNotIn("private", self.db.execute("SELECT metadata_json FROM activity_events").fetchone()[0])
+
     def test_local_intervals_cross_midnight_overlap_and_round_once_per_day(self):
         self.insert(1, "2024-02-28 16:30:00+00:00", 5400)
         self.insert(2, "2024-02-28 16:50:00+00:00", 1500)

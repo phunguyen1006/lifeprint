@@ -552,9 +552,10 @@
   "desktop-tab": {
     "type": "combobox",
     "description": "Default desklet tab",
-    "tooltip": "Choose whether Lifeprint opens on the habit Heatmaps, live Google Calendar, or Super Productivity Tasks tab.",
+    "tooltip": "Choose the main workspace that opens on the desktop.",
     "default": "heatmaps",
     "options": {
+      "Lifeprint (Today)": "today",
       "Heatmaps": "heatmaps",
       "Calendar": "schedule",
       "Tasks": "tasks",
@@ -593,11 +594,12 @@
   "schedule-view": {
     "type": "combobox",
     "description": "Default Calendar tab view",
-    "tooltip": "Choose Month or Week layout inside the Google Calendar tab.",
+    "tooltip": "Choose Month, Week or Plan in Calendar.",
     "default": "month",
     "options": {
       "Month": "month",
-      "Week": "week"
+      "Week": "week",
+      "Plan": "plan"
     }
   },
   "schedule-show-weekends": {
@@ -620,13 +622,14 @@
   "habits-default-view": {
     "type": "combobox",
     "description": "Default Habits tab view",
-    "tooltip": "Choose whether the Habits tab opens on Today, Week, History, or Insights.",
+    "tooltip": "Choose whether the Habits tab opens on Today, Week, History, Insights or Rules.",
     "default": "checklist",
     "options": {
       "Today": "checklist",
       "Week": "week",
       "History": "heatmap",
-      "Insights": "streaks"
+      "Insights": "streaks",
+      "Rules": "rules"
     }
   },
   "auto-hide-header": {

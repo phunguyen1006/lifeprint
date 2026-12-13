@@ -179,7 +179,9 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
             fetch = chess.chesscom if cfg["chess-provider"] == "chess.com" else chess.lichess
             result = fetch(cfg, http, history, add)
         elif src == "anki":
-            result = anki.anki(cfg, http, history, add)
+            from .routines import active_filters
+            decks = {q for _, q in active_filters(db, 'deck')}
+            result = anki.anki(cfg, http, history, add, deck_filters=decks)
         elif src == "github":
             result = github.github(cfg, history, add, gh_query)
         elif src == "journal":
@@ -299,6 +301,9 @@ def daemon(db, paths):
                     except (OSError, ValueError):
                         logging.warning("Invalid configuration. The service is using the previous valid settings.")
                 moment, zone = now(), get_zone(cfg["timezone"])
+                from .focus import tick
+                if tick(db, paths, cfg, moment):
+                    publish(db, paths, cfg, cache=cache)
                 clock = (moment.astimezone(zone).date(), local_day(moment, zone, cfg["anki-rollover"]))
                 if changed or clock != previous_clock:
                     publish(db, paths, cfg, cache=cache)

@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.9.1 · 2026-12-13
+- Aligned heatmap rows and centered the year grid. Day details float over the grid and leave its size and position unchanged.
+- Reused unchanged views and rows when switching tabs, loaded visible tasks first and batched navigation preference writes.
+- The Lifeprint tab opens Today with Overview, Focus, Goals and Insights. All tabs share one frame and content area.
+- Added Plan beside Week in Calendar. Drag, resize and edit local blocks, check overlaps and compare scheduled time with recordings.
+- Added Rules in Habits and shortcuts from task and habit details. The command palette opens the corresponding desklet view.
+- Centered the Focus countdown, progress and controls. Mini keeps the timer available in the toolbar while you switch tabs.
+- Kept Statistics available separately, with Life Overview as the report for Today.
+
+## 1.9.0 · 2026-12-13
+- Select the Lifeprint title to open Today. Review the next event, active work, tasks, habits, and progress toward your goals.
+- Drag a task or habit onto Plan, move or resize its local Calendar block, and compare planned minutes with recorded time. An editable form supports the same actions.
+- Run a timed Focus session or stopwatch from a task or habit. Use the compact Cinnamon timer, optional Super Productivity tracking, break reminders, and optional counter check-ins.
+- Combine up to eight conditions for a Smart Habit. Filter by deck, project, recurring task, tag, title, app, or website.
+- Track weekly, monthly, quarterly, and yearly Goals with daily history and projected completion. Log books, puzzles, and ratings by date.
+- See local Insights in Today’s workspace and Life Overview. Fixed automatic report refresh after desktop changes.
+- Database version 10 adds local session segments and completed task history. Upgrades automatically back up the previous database.
+
 ## 1.8.0 · 2026-12-12
 - Split Statistics into four focused reports and a shared Life Overview. Opening a report reuses the window and carries the desklet selection.
 - Added calendar coverage and free time, project estimates and on-time completion, habit recovery and milestones, and source-specific activity patterns.

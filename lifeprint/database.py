@@ -9,7 +9,7 @@ from pathlib import Path
 from .config import file_lock, get_zone, now
 from .english_migration import migrate_text
 
-VERSION = 9
+VERSION = 10
 BASE = """
 CREATE TABLE activity_events (
   id INTEGER PRIMARY KEY, stream TEXT NOT NULL, external_id TEXT NOT NULL,
@@ -244,6 +244,15 @@ def connect(path):
                                 db.execute(f"""CREATE TRIGGER revision_{table}_{event} AFTER {event} ON {table} {condition}
                                     BEGIN UPDATE analytics_revisions SET revision=revision+1 WHERE domain='{domain}'; END""")
                     db.execute("PRAGMA user_version=9")
+            if version < 10:
+                with transaction(db):
+                    db.execute("""CREATE TABLE focus_log (
+                        session TEXT, day TEXT, started REAL, ms INTEGER, kind TEXT,
+                        target TEXT, project TEXT, remote INTEGER)""")
+                    db.execute("CREATE INDEX focus_day ON focus_log(day)")
+                    db.execute("""CREATE TABLE routine_history (
+                        id TEXT PRIMARY KEY, done_on INTEGER, title TEXT, tags TEXT, parent_id TEXT)""")
+                    db.execute("PRAGMA user_version=10")
         return db
     except BaseException:
         db.close()

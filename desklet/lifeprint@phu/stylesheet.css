@@ -10,6 +10,7 @@
 .lp-title { font-weight: 600; }
 
 .lp-actions { spacing: 4px; }
+.lp-date-actions { min-height: 26px; }
 .lp-segmented {
     background-color: rgba(255, 255, 255, 0.045);
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -67,7 +68,6 @@
 
 .lp-section { spacing: 2px; }
 .lp-section-head { spacing: 6px; }
-.lp-summary-head { min-height: 24px; }
 .lp-source { spacing: 6px; }
 .lp-source-dot { width: 6px; height: 6px; border-radius: 6px; }
 .lp-heading { font-weight: 600; }
@@ -107,6 +107,7 @@
     background-color: #f8fafc;
     border-color: #aeb8c5;
 }
+.lp-day-section { spacing: 4px; }
 .lp-day-content { spacing: 4px; padding-right: 6px; }
 .lp-day-actions { spacing: 16px; }
 .lp-records-title { padding-top: 6px; }
@@ -609,7 +610,6 @@
     color: #edeff2;
     border: 1px solid #2b2d33;
     border-radius: 10px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
 }
 .lp-popup-seamless_dark .lp-muted { color: #858a94; }
 .lp-popup-seamless_dark .lp-link { color: #a6c3ee; }
@@ -659,7 +659,6 @@
     color: #14161a;
     border: 1px solid #d5d8de;
     border-radius: 10px;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.10);
 }
 .lp-popup-seamless_light .lp-muted { color: #6d727c; }
 .lp-popup-seamless_light .lp-link { color: #2563eb; }
@@ -727,9 +726,9 @@
     border-right: 0px solid transparent;
     border-bottom: 0px solid transparent;
     border-radius: 10px 0 0 10px;
-    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45);
+    box-shadow: -2px 0 4px rgba(0, 0, 0, 0.25);
 }
-.lp-light.lp-cal-drawer { box-shadow: -8px 0 22px rgba(0, 0, 0, 0.14); }
+.lp-light.lp-cal-drawer { box-shadow: -2px 0 4px rgba(0, 0, 0, 0.10); }
 .lp-cal-pop-head { spacing: 8px; }
 .lp-cal-pop-showall { font-size: 0.86em; padding: 0 4px; }
 .lp-cal-pop-list { spacing: 2px; padding-right: 4px; }
@@ -1030,6 +1029,9 @@
     border-radius: 0;
     font-weight: 600;
 }
+.lifeprint .lp-tab-modes.lp-tabs-compact { spacing: 1px; }
+.lifeprint .lp-tab-modes.lp-tabs-compact .lp-mode-button { padding: 0 3px; }
+.lifeprint .lp-tab-modes .lp-mode-button:first-child { padding-left: 0; }
 .lifeprint .lp-tab-modes .lp-active {
     background-color: transparent;
 }
@@ -1092,7 +1094,6 @@
 .lp-task-track-btn { min-width: 26px; min-height: 26px; }
 .lp-task-group { min-height: 28px; padding: 3px 8px; text-align: left; font-weight: 600; }
 .lp-task-detail { padding: 6px 8px 8px 36px; spacing: 4px; background-color: rgba(167, 175, 184, 0.11); }
-.lp-habits-host { padding-top: 1px; }
 .lp-theme-seamless_dark .lp-tasks-sidebar, .lp-theme-seamless_dark .lp-cal-inspector {
     background-color: rgba(23, 26, 30, 0.70);
     border-radius: 6px;
@@ -1165,6 +1166,23 @@
 .lp-fact-action { padding: 0; border-radius: 4px; }
 .lp-side-heading { padding-top: 8px; }
 .lp-side-body { spacing: 6px; padding-right: 4px; }
-.lp-day-docked { spacing: 8px; }
 .lp-feedback { spacing: 8px; max-width: 320px; }
 .lp-source-button { padding: 6px; border-radius: 4px; }
+
+/* Today, Focus and the inline planning editors. */
+.lp-pl-heading { font-size: 1.14em; padding: 9px 0 4px 0; }
+.lp-pl-title { font-size: 1.55em; font-weight: 600; padding: 10px 0; }
+.lp-pl-today { font-size: 1.25em; font-weight: 600; }
+.lp-pl-strip { spacing: 24px; padding: 0 0 4px 0; }
+.lp-pl-primary { padding: 4px 14px; font-weight: 600; }
+.lp-pl-entry { padding: 6px 8px; border: 1px solid rgba(150,156,167,0.38); border-radius: 6px; }
+.lp-pl-select { padding: 4px 8px; }
+.lp-pl-entry:focus, .lp-pl-select:focus { border-color: #90b9e5; }
+.lp-light .lp-pl-entry:focus, .lp-light .lp-pl-select:focus { border-color: #315f91; }
+.lp-clock-mini { padding: 4px 10px; font-weight: 600; border-radius: 6px; }
+.lp-pl-digits { font-family: 'DejaVu Sans'; font-weight: 400; }
+.lp-pl-item { spacing: 7px; padding: 7px 5px; border-radius: 5px; }
+
+.lp-light .lp-planner .lp-muted, .lp-light .lp-planner .lp-task-due-chip { color: #525f6a; }
+.lp-pl-item:focus { box-shadow: inset 0 0 0 1px #90b9e5; }
+.lp-light .lp-pl-item:focus { box-shadow: inset 0 0 0 1px #315f91; }

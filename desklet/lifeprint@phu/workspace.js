@@ -196,26 +196,49 @@ function fact(parent,name,value,run=null,tint=null,make=null) {
     const row=new St.BoxLayout({style_class:'lp-fact'});
     if (tint) add(row,dot(tint));
     add(row,label(name,'lp-muted'),true);
-    add(row,label(value,'lp-heading'));
-    if (!run) return add(parent,row);
-    const opts={style_class:'lp-button lp-fact-action',can_focus:true,x_fill:true,accessible_name:name+' · '+value};
-    const b=add(parent,make?make(opts):new St.Button(opts));
-    b.set_child(row);
-    b.connect('clicked',run);
-    return b;
+    const valueLabel=add(row,label(value,'lp-heading'));
+    let actor=row;
+    if (run) {
+        const opts={style_class:'lp-button lp-fact-action',can_focus:true,x_fill:true,accessible_name:name+' · '+value};
+        actor=make?make(opts):new St.Button(opts);
+        actor.set_child(row);
+        actor.connect('clicked',run);
+    }
+    actor.updateValue=next=>{
+        if (valueLabel.get_text()===next) return;
+        valueLabel.set_text(next);
+        if (run) actor.accessible_name=name+' · '+next;
+    };
+    return add(parent,actor);
+}
+
+// A pinned day can change while the panel stays open. Keep its four rows
+// mounted while the available actions are the same, including keyboard focus.
+function dayProgress(panel,ctx,route) {
+    const key=[ctx.tab,!!ctx.future,ctx.tab!=='heatmaps' && ctx.focus!=null].join('/');
+    panel.day=ctx.day;
+    if (panel.progressKey!==key) {
+        panel.destroy_all_children();
+        const open=(id,source)=>ctx.tab===id?null:()=>route(id,panel.day,source);
+        panel.tasks=fact(panel,'Tasks',ctx.tasks,open('tasks'));
+        panel.habits=fact(panel,'Habits',ctx.habits,open('habits'));
+        panel.planned=fact(panel,'Planned time',ctx.planned,open('schedule'));
+        panel.recorded=ctx.future?null:fact(panel,'Recorded focus',duration(ctx.focus),
+            ctx.focus==null?null:open('heatmaps','super_productivity'));
+        panel.progressKey=key;
+        return;
+    }
+    panel.tasks.updateValue(ctx.tasks);
+    panel.habits.updateValue(ctx.habits);
+    panel.planned.updateValue(ctx.planned);
+    panel.recorded?.updateValue(duration(ctx.focus));
 }
 function daySummary(panel,ctx,route,{title=true,activity=true,agenda=true,progress=true}={}) {
     if (!ctx) return;
     const {day,tab}=ctx;
     const open=(id,source)=>tab===id?null:()=>route(id,day,source);
     if (title) add(panel,label(ctx.title,'lp-heading lp-cal-day-title'));
-    if (progress) {
-        const facts=add(panel,new St.BoxLayout({vertical:true,style_class:'lp-facts'}));
-        fact(facts,'Tasks',ctx.tasks,open('tasks'));
-        fact(facts,'Habits',ctx.habits,open('habits'));
-        fact(facts,'Planned time',ctx.planned,open('schedule'));
-        if (!ctx.future) fact(facts,'Recorded focus',duration(ctx.focus),ctx.focus==null?null:open('heatmaps','super_productivity'));
-    }
+    if (progress) dayProgress(add(panel,new St.BoxLayout({vertical:true,style_class:'lp-facts'})),ctx,route);
     if (activity && ctx.sources.length) {
         add(panel,label('Activity','lp-heading lp-side-heading'));
         const group=add(panel,new St.BoxLayout({vertical:true,style_class:'lp-facts'}));
@@ -229,4 +252,4 @@ function daySummary(panel,ctx,route,{title=true,activity=true,agenda=true,progre
     }
 }
 
-module.exports={minutes,plannedMinutes,duration,dot,fact,daySummary,shift,monday,dayLabel,add,label,control,detailAction,tooltip,inspector,sidebarWidth,scroll,feedback,checkbox,title,timer,quickAdd,monthGrid};
+module.exports={minutes,plannedMinutes,duration,dot,fact,dayProgress,daySummary,shift,monday,dayLabel,add,label,control,detailAction,tooltip,inspector,sidebarWidth,scroll,feedback,checkbox,title,timer,quickAdd,monthGrid};

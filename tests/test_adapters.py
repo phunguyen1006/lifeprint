@@ -160,6 +160,25 @@ class AnkiTests(Store):
             self.assertTrue(run_source(self.db,self.paths,self.cfg,"anki",net=net))
         self.assertEqual(sum(effective(self.db,"anki").values()),2)
 
+    def test_rpc_enriches_only_selected_decks_without_counting_twice(self):
+        from lifeprint.focus import save
+        from lifeprint.routines import measure
+        from lifeprint.config import get_zone
+        net = self.net()
+        calls = []
+        def page(params):
+            calls.append(params.get("deck"))
+            item = {"id":"1709164800000","cardId":"1640000000000","rating":"good","kind":"review","elapsedMs":1200}
+            return {"jsonrpc":"2.0","result":{"items":[item],"nextCursor":None}}
+        net.values["http://127.0.0.1:8765/api/v1"] = page
+        save(self.db, "plans:goals", [
+            dict(id="reviews", title="Reviews", period="week", metric="deck", query="study", target=20)
+        ])
+        self.assertTrue(run_source(self.db,self.paths,self.cfg,"anki",net=net))
+        self.assertEqual(calls,[None,{"name":"Study"},{"name":"Study::Unit"}])
+        self.assertEqual(sum(effective(self.db,"anki").values()),1)
+        self.assertEqual(sum(measure(self.db,"deck","Study","2024-03-02",get_zone()).values()),1)
+
     def test_readonly_rpc_all_reviews_paged_and_incremental(self):
         net=self.net()
         rid=1709164800000

@@ -116,13 +116,15 @@ def daily_minutes(records, zone, until, checkpoint):
     return minutes, complete
 
 
-def read_minutes(path, host, zone, checkpoint):
+def read_minutes(path, host, zone, checkpoint, filters=(), watch=None):
     if not stat.S_ISREG(path.lstat().st_mode):
         raise SyncError("disconnected", "ActivityWatch requires a regular database file.")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
+        if filters:
+            watch.update(filtered_minutes(db, host, zone, filters, checkpoint))
         return daily_minutes(intervals(db, host), zone, now(), checkpoint)
 
 
@@ -132,33 +134,137 @@ def sync(cfg, history, add, checkpoint, *, paths, stage):
     host = local_host()
     stream = stream_for(configured, host)
     files = sqlite_source_stamp(path, "ActivityWatch")
-    stamp = [signature(str(path), str(stage.zone)), files]
+    filters = watch_filters(stage.db)
+    stamp = [signature(str(path), str(stage.zone)), files, filters]
     previous = history(stream)
     if previous.get("stamp") == stamp and previous.get("days") == stage.count_existing(stream):
         stage.unchanged = True
         return stream, previous, NOTE
 
+    watch = {}
+
+    def read(path):
+        if filters:
+            return read_minutes(path, host, stage.zone, checkpoint, filters, watch)
+        return read_minutes(path, host, stage.zone, checkpoint)
+
     try:
-        totals, complete = read_minutes(path, host, stage.zone, checkpoint)
+        totals, complete = read(path)
     except sqlite3.OperationalError as exc:
         # A checkpointed WAL database may still need a -shm file to open. On a read-only
         # volume SQLite cannot create it. Read a stable private copy in that case.
         if os.access(path.parent, os.W_OK) or files[2] is not None:
-            raise SyncError("disconnected", "Could not read the ActivityWatch database. Lifeprint will retry.") from exc
+            raise SyncError(
+                "disconnected", "Could not read the ActivityWatch database. Lifeprint will retry."
+            ) from exc
         with tempfile.TemporaryDirectory(prefix="lifeprint-activitywatch-") as tmp:
             copied = Path(tmp) / "activitywatch.db"
             try:
                 if not copy_sqlite_part(path, copied, files[0], checkpoint):
-                    raise SyncError("disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry.") from exc
+                    raise SyncError(
+                        "disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry."
+                    ) from exc
                 if files[1] is not None and not copy_sqlite_part(
                     Path(str(path) + "-wal"), Path(str(copied) + "-wal"), files[1], checkpoint
                 ):
-                    raise SyncError("disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry.") from exc
+                    raise SyncError(
+                        "disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry."
+                    ) from exc
                 if sqlite_source_stamp(path, "ActivityWatch") != files:
-                    raise SyncError("disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry.") from exc
-                totals, complete = read_minutes(copied, host, stage.zone, checkpoint)
+                    raise SyncError(
+                        "disconnected", "ActivityWatch data changed during the copy. Lifeprint will retry."
+                    ) from exc
+                totals, complete = read(copied)
             except (sqlite3.DatabaseError, FileNotFoundError) as copy_exc:
-                raise SyncError("disconnected", "Could not read the ActivityWatch database. Lifeprint will retry.") from copy_exc
+                raise SyncError(
+                    "disconnected", "Could not read the ActivityWatch database. Lifeprint will retry."
+                ) from copy_exc
     for day, minutes in totals.items():
-        add(Event("day:" + day, day=day, count=minutes, kind="summary", title="Active computer time"))
+        add(
+            Event(
+                "day:" + day,
+                day=day,
+                count=minutes,
+                kind="summary",
+                title="Active computer time",
+                meta={"watch": watch[day]} if day in watch else {},
+            )
+        )
     return stream, {"stamp": stamp if complete else None, "days": len(totals)}, NOTE
+
+
+def watch_filters(db):
+    from ..routines import active_filters
+
+    return sorted({metric + ":" + name for metric, name in active_filters(db, "app", "site")})
+
+
+def filtered_minutes(db, host, zone, wanted, checkpoint):
+    """Intersect selected application/domain intervals with local non-AFK periods."""
+    import json
+    from urllib.parse import urlsplit
+    from bisect import bisect_right
+
+    active = []
+    for start, end, status in sorted(intervals(db, host)):
+        if status != "not-afk":
+            continue
+        if active and active[-1][1] >= start:
+            active[-1] = (active[-1][0], max(end, active[-1][1]))
+        else:
+            active.append((start, end))
+    ends = [b for _, b in active]
+    classic = db.execute("SELECT 1 FROM sqlite_master WHERE name='eventmodel'").fetchone()
+    if classic:
+        buckets = "SELECT key,type FROM bucketmodel WHERE hostname=? COLLATE NOCASE"
+        records = "SELECT timestamp,duration,datastr FROM eventmodel WHERE bucket_id=?"
+    else:
+        buckets = "SELECT id,type FROM buckets WHERE hostname=? COLLATE NOCASE"
+        records = "SELECT starttime,endtime,data FROM events WHERE bucketrow=?"
+    matches = defaultdict(list)
+    coverage = defaultdict(set)
+    until = now()
+    for bid, kind in db.execute(buckets, (host,)):
+        prefix = {"currentwindow": "app:", "web.tab.current": "site:"}.get(kind)
+        filters = [k for k in wanted if prefix and k.startswith(prefix)]
+        if not filters:
+            continue
+        for first, second, raw in db.execute(records, (bid,)):
+            checkpoint()
+            if classic:
+                a = datetime.fromisoformat(first.replace("Z", "+00:00"))
+                a = a.astimezone(timezone.utc) if a.tzinfo else a.replace(tzinfo=timezone.utc)
+                b = a + timedelta(seconds=second)
+            else:
+                a, b = (EPOCH + timedelta(microseconds=t // 1000) for t in (first, second))
+            try:
+                data = json.loads(raw)
+                name = (data.get("app") if prefix == "app:" else urlsplit(data.get("url", "")).hostname) or ""
+                name = name.casefold()
+            except (AttributeError, TypeError, ValueError):
+                continue
+            b = min(b, until)
+            i = bisect_right(ends, a)
+            while i < len(active) and active[i][0] < b:
+                start, end = active[i]
+                left, right = max(start, a), min(end, b)
+                if left >= right:
+                    i += 1
+                    continue
+                current = left.astimezone(zone).date()
+                last = (right - timedelta(microseconds=1)).astimezone(zone).date()
+                while current <= last:
+                    coverage[prefix].add(current.isoformat())
+                    current += timedelta(days=1)
+                for key in filters:
+                    term = key[len(prefix) :]
+                    hit = name == term or (prefix == "site:" and name.endswith("." + term))
+                    if hit:
+                        matches[key].append((left, right, "not-afk"))
+                i += 1
+    result = defaultdict(dict)
+    for key in wanted:
+        totals = daily_minutes(matches[key], zone, until, checkpoint)[0]
+        for day in coverage[key.split(":", 1)[0] + ":"]:
+            result[day][key] = totals.get(day, 0)
+    return result

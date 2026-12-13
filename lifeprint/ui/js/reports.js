@@ -95,6 +95,8 @@
         panel(heading('Habit progress','Completed goals on scheduled days.')+
         (habits.map(h=>bar(h.title,rate(h.window_completed_days,h.opportunities),h.window_adherence_pct,
           p.preferences.colors[h.auto]||h.progress.color)).join('')||empty('No active habits.'))))+
+      (p.life.recommendations?.length?heading('Recent insights','Based on recent activity and current goals.')+
+        p.life.recommendations.map(([title,value])=>row(title,value)).join(''):'')+
       heading('Observations')+p.life.observations.map(([title,value])=>row(title,value)).join('')+
       (peakFocus?row('Highest recorded focus · '+peakFocus.day,fmt(peakFocus.focus)):'')+
       (best?row('Most tasks completed · '+best.day,best.done):'')+

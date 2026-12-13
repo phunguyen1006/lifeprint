@@ -68,6 +68,8 @@ def parser():
     sui.add_argument("--demo", action="store_true")
     sui.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("backup").add_argument("path", type=Path)
+    planner = sub.add_parser("planner")
+    planner.add_argument("request")
     tsk = sub.add_parser("task")
     tsk_sub = tsk.add_subparsers(dest="task_action", required=True)
     t_add = tsk_sub.add_parser("add")
@@ -183,6 +185,8 @@ def main(argv=None):
         from .stats_ui import run_stats_ui
         run_stats_ui(paths, year=args.year, preset=args.preset, demo=args.demo, tab=args.tab, self_test=args.self_test, week=args.week, context=args.context)
         return
+    if args.cmd == "planner" and read_desklet_prefs(paths)["demo"]:
+        raise ValueError("Demo data is read-only.")
     demo_analytics = args.cmd == "analytics" and (args.demo or read_desklet_prefs(paths)["demo"])
     with (contextlib.nullcontext() if demo_analytics else contextlib.closing(connect(paths.db))) as db:
         if args.cmd == "serve":
@@ -205,6 +209,11 @@ def main(argv=None):
                     demo=demo_analytics,
                 )
             return compute_analytics(db, paths, cfg, year=args.year, demo=demo_analytics)
+        if args.cmd == "planner":
+            from .planner import change
+            change(db, paths, cfg, json.loads(args.request))
+            publish(db, paths, cfg)
+            return {"ok": True}
         if args.cmd == "init":
             initialize(db, cfg)
             publish(db, paths, cfg)

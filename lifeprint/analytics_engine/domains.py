@@ -675,11 +675,8 @@ def build_schedule_analytics(
     if demo:
         work = {k: _demo_focus(k) for k in curr_dates if k <= today_str}
     else:
-        from ..database import productivity_days
-        work = dict(db.execute("SELECT day,sum(milliseconds)/60000.0 FROM sp_task_work "
-                               "WHERE day BETWEEN ? AND ? GROUP BY day", (curr_dates[0], curr_dates[-1])))
-        for k, (value, _) in productivity_days(db, start=curr_dates[0], end=curr_dates[-1]).items():
-            work.setdefault(k, value)
+        from ..focus import work_days
+        work = work_days(db)
     for day in load:
         day["focus"] = work.get(day["date"]) if day["date"] <= today_str else None
     dur_order = ("< 30m", "30-60m", "1-2h", "2h+", "All-day")
@@ -812,6 +809,11 @@ def build_tasks_analytics(
                    FROM sp_tasks"""
             )
         ]
+
+        from ..focus import task_totals
+        local = task_totals(db)
+        for task in raw_tasks:
+            task["time_spent"] += local.get(task["id"], 0)
 
     proj_map: dict[str, dict] = {}
     for idx, p in enumerate(raw_projects):
@@ -984,6 +986,15 @@ def build_tasks_analytics(
                     "WHERE day BETWEEN ? AND ? GROUP BY day,project_id",
                     (overall_start.isoformat(), window.end.isoformat()),
                 ) if selected_projects is None or row["project_id"] in active_set]
+        if selected_projects is None:
+            # Summary-only days have no reliable project allocation.
+            from ..database import productivity_days
+            detailed = {d for d, _, _ in work}
+            summaries = productivity_days(db, start=overall_start.isoformat(), end=window.end.isoformat())
+            work.extend((day, "", value[0]) for day, value in summaries.items() if day not in detailed)
+        work.extend((day, pid, ms / 60000) for day, pid, ms in db.execute(
+            "SELECT day,project,sum(ms) FROM focus_log WHERE remote=0 AND day BETWEEN ? AND ? GROUP BY day,project",
+            (overall_start.isoformat(), window.end.isoformat())) if selected_projects is None or pid in active_set)
     prev_focus_days = set()
     for day, pid, minutes in work:
         if day in curr_set:
@@ -1147,7 +1158,7 @@ def build_tasks_analytics(
                  "on_time": sum(r["done_day"] <= r["due_day"] for r in recent_completed if r["due_day"]),
                  "dated": sum(bool(r["due_day"]) for r in recent_completed),
                  "daily_focus": round(focus_total_min / len(curr_focus_by_day)) if curr_focus_by_day else None},
-        "has_data": bool(root_tasks),
+        "has_data": bool(root_tasks or curr_focus_by_day),
         "subtask_count": subtask_count,
         "kpis": kpis,
         "projects_catalog": projects_catalog,

@@ -71,6 +71,28 @@ group('Settings schema, callbacks, and actual Cinnamon bindings',() => {
     native.finalize();
     assert(errors.length===0, errors.join('\n'));
 });
+group('Rapid navigation applies immediately and saves one set of preferences',()=>{
+    const desk=Object.create(ui.Lifeprint.prototype);
+    const settings=desk.settings=new Settings.DeskletSettings(desk,meta.uuid,1);
+    for (const k of ['desktop-tab','calendar-mode']) settings.bind(k,'option_'+k);
+    let flush,writes=0;
+    desk._timer=(name,ms,run)=>{ assert(name==='save-views' && ms>0,'defer disk access');flush=run; };
+    const save=settings._saveToFile.bind(settings);
+    settings._saveToFile=()=>{writes++;save();};
+    desk._rememberView('desktop-tab','today');
+    desk._rememberView('calendar-mode','week');
+    desk._rememberView('desktop-tab','habits');
+    assert(desk._activeTab()==='habits' && desk.p('calendar-mode')==='week' && !writes,'use latest pending choice');
+    flush();
+    assert(writes===1 && desk['option_desktop-tab']==='habits' &&
+        desk['option_calendar-mode']==='week','one write updates both Cinnamon bindings');
+    desk._rememberView('desktop-tab','tasks');
+    desk._rememberView('desktop-tab','habits');
+    flush();
+    assert(writes===1,'returning to the persisted tab needs no write');
+    desk._setSettings([['desktop-tab',schema['desktop-tab'].default],['calendar-mode',schema['calendar-mode'].default]]);
+    settings.finalize();
+});
 group('Calendar coordinates across 400 Gregorian years',() => {
     let count=0;
     for(let year=2000;year<2400;year++) {
@@ -314,6 +336,7 @@ group('Calendar mode changes through the desklet render path',() => {
     for (const field of ['root','title','tip','body','scroll','header','periodButton','previousButton','nextButton'])
         desk[field] = actor();
     desk.calendarButtons = {year:actor(),month:actor(),week:actor()};
+    desk.heatPane = actor();
     desk.gridBox = {remove_all_children(){}};
     desk.gridLayout = {attach(child){ child.parent=desk.gridBox; },set_column_spacing(){},set_row_spacing(){}};
     desk.summaryCard = {actor:actor(),update(values,w,h,uiScale,font,view){ this.values=values; this.width=w; this.height=h; this.view=view; }};
@@ -342,6 +365,39 @@ group('Calendar mode changes through the desklet render path',() => {
     const width = desk.root.width, plot = watch.chart.grid.width;
     const summaryW = desk.summaryCard.width, summaryH = desk.summaryCard.height;
     assert(desk.periodButton.text==='2025' && !desk.nextButton.reactive && desk.summaryCard.view.mode==='year','year overview on launch');
+    for (const id of desk._gridItems().slice(1)) {
+        const row=desk.rows[id];
+        assert(row.line.height===desk.summaryCard.view.lineHeight && row.chart.grid.height===summaryH,
+            'aligned heading and year grid for '+id);
+    }
+    const fullWidth=desk.heatPane.width, grid=watch.chart.grid;
+    const update=watch.chart.update.bind(watch.chart);
+    let updates=0;
+    watch.chart.update=v=>{updates++;update(v);};
+    desk.detailBox=actor();
+    desk.detailScroll={vscroll:{adjustment:{value:0}}};
+    desk._renderDayPopup=()=>desk.detailBox.show();
+    desk._focusDay=()=>{};
+    let reads=0;
+    desk._ctl=(_args,done)=>{reads++;done({details:{}});};
+    options.animations=false;
+    options['click-behavior']='detail';
+    desk._toggleInspector();
+    assert(desk.detailBox.visible && desk.selected.day===desk.today,'date opens in the inspector');
+    desk._render();
+    assert(desk.heatPane.width===fullWidth && watch.chart.grid===grid && !updates,
+        'the open inspector never changes heatmap geometry');
+    desk._toggleInspector();
+    desk._toggleInspector();
+    assert(reads===1 && !updates,'reopening an unchanged date reuses its response and charts');
+    desk._toggleInspector();
+    assert(!desk.detailBox.visible && !desk.selected && !updates,'closing does not re-render the grid');
+    desk.snap={...desk.snap,sources:{...desk.snap.sources}};
+    desk._render();
+    desk._toggleInspector();
+    assert(reads===2 && updates===1,'a new snapshot invalidates cached rows and day records');
+    desk._toggleInspector();
+    options['click-behavior']='select';
     desk.selected = {src:'activitywatch',day:'2025-01-01'};
     desk._setCalendarMode('month');
     assert(desk.periodButton.text==='Jan 2025' && desk.summaryCard.view.mode==='month',
@@ -606,6 +662,18 @@ group('Header, multi-column grid layout, year floor 2023, and spinning sync',() 
     header._layoutHeader(650,1);assert(!header.header.vertical && !header.compact,'wide toolbar');
     header._layoutHeader(275,1);assert(header.header.vertical && !header.compact,'stacked toolbar');
     header._layoutHeader(200,1);assert(header.header.vertical && header.compact,'compact toolbar');
+    const measured = w=>({get_preferred_width:()=>[0,w],set_style_class_name(){}});
+    Object.assign(header,{tabBar:measured(368),modeBars:[measured(161),measured(296)],
+        toolbarTools:{...measured(183),get_children:()=>[]},stateBadge:{visible:false},
+        miniClock:{visible:false},today:'2026-12-13'});
+    for (const activeWidth of [153,320,451]) {
+        header.actions.get_preferred_width=()=>[130,activeWidth];
+        for (const [content,stack,wrap] of [[1312,false,false],[940,true,false],[596,true,true],[406,true,true],[316,true,true]]) {
+            header._layoutHeader(content,1,13);
+            assert(header.header.vertical===stack && header.brand.vertical===wrap && header.actions.vertical===(content<327),
+                'toolbar rows stay fixed for different active commands at '+content);
+        }
+    }
     assert(!('footer' in header) && typeof ui.Lifeprint.prototype._openStats === 'function' &&
         typeof ui.Lifeprint.prototype._toggleStats === 'function' &&
         typeof ui.Lifeprint.prototype._renderStats === 'undefined','standalone stats launcher without footer or inline stats');
@@ -1065,7 +1133,7 @@ group('Persistent fit-to-screen, hover class isolation, and settings throttling'
 });
 group('Calendar tab (Month, Week), B&W + calendar colors, live Week clock, and Demo isolation',() => {
     // 1. Period navigation (month, week, including future periods; Agenda removed cleanly)
-    assert(Object.keys(sched.SCHEDULE_MODES).join(',') === 'month,week', 'SCHEDULE_MODES only exposes Month and Week');
+    assert(Object.keys(sched.SCHEDULE_MODES).join(',') === 'month,week,plan', 'Calendar offers Month, Week and Plan');
     const mr = sched.periodRange('month', '2026-12-02');
     assert(mr.start === '2026-12-01' && mr.end === '2026-12-31' && mr.title === 'December 2026' && mr.gridDates.length === 35,
         'month range aligns Monday..Sunday grid');
@@ -1569,7 +1637,7 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     plusStandBtn.emit('clicked');
     assert(hvActions.some(a => a[0] === 'step' && a[1] === 'h_stand' && a[2] === 900000),
         'clicking stepper fires onStepHabit with +15m delta');
-    assert(Object.values(habits.HABITS_MODES).join(',')==='Today,Week,History,Insights','Habits mode labels');
+    assert(Object.values(habits.HABITS_MODES).join(',')==='Today,Week,History,Insights,Rules','Habits mode labels');
     const findButton = name => madeBtns.find(b=>b._opts?.accessible_name===name);
     findButton('Undo Reading on 2026-12-02').emit('clicked');
     assert(hvActions.some(a=>a.join() === 'toggle,h_read,2026-12-02'), 'checkmark toggles today');
@@ -1582,7 +1650,12 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     assert(hvActions.some(a=>a.join()==='skip,h1,2026-12-02'),'resume restores skipped day');
     hv.update({...hv.lastOpts,inspect:'h0',sourceColors:{readest:'#aabbcc'}});
     assert(hv.items[0].tint==='#aabbcc' && hv.detail==='h0','linked habit uses source accent and opens in place');
+    const firstTitle=hv.titleButtons.get('h0'),firstPanel=hv.sideList.get_first_child();
+    hv.update({...hv.lastOpts,inspect:null});
+    assert(firstTitle && firstPanel && firstTitle===hv.titleButtons.get('h0') && firstPanel===hv.sideList.get_first_child(),
+        'resuming an inspected habit retains the list and month grid');
     assert(hv.closeDetail() && !hv.detail,'inspecting from Calendar does not lock detail open');
+    assert(firstTitle===hv.titleButtons.get('h0'),'a wide inspector can close without rebuilding the list');
     hv.update({...hv.lastOpts,width:400});
     assert(hv.tiny && !hv.wide,'narrow desklet stacks calendar below habits');
     hv.entry.set_text('Stretch 10m');
@@ -1697,6 +1770,42 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     assert(ctlCalls.some(c => c[0] === 'habit' && c[1] === 'add' && c[2] === 'Meditation'), 'add invokes lifeprintctl habit add');
     assert(ctlCalls.some(c => c[0] === 'habit' && c[1] === 'enable' && c[2] === 'h_stand'), 'archiving only disables the local habit');
 
+    // Render the same frame through each workspace, including planner-hosted subviews.
+    desk.todayModeBar=makeMock();
+    desk.todayButtons={overview:makeMock()};
+    desk.tabButtons.today={...makeMock(),indicator:makeMock()};
+    desk.habitsHost=makeMock();
+    desk.gridBox.remove_child=child=>{child.parent=null;};
+    desk.root.set_width=w=>desk.root.width=w;
+    desk.root.set_height=h=>desk.root.height=h;
+    desk.actor={...makeMock(),set_size(w,h){this.size=[w,h];}};
+    desk.planner={actor:makeMock(),open(){},hide(){this.actor.hide();},update(o){this.lastOpts=o;}};
+    desk.scheduleView.update=o=>desk.scheduleView.lastOpts=o;
+    for (const [fit,w,h] of [[true,1342,633],[true,776,400],[true,330,433],[true,1342,633],[false,850,510],[false,0,0]]) {
+        Object.assign(options,{'fit-screen':fit,'custom-width':w,'custom-height':h,'grid-columns':2});
+        desk._setDesktopTab('heatmaps');
+        desk._render();
+        const frame=[desk.root.width,desk.root.height];
+        assert(desk.actor.size.join()===frame.join(),'Cinnamon host and inner frame must resize together');
+        if (w) assert(frame.join()===[w,h].join(),'honor saved frame even when charts are short');
+        desk._setDesktopTab('schedule');
+        const panel=desk.scheduleView.lastOpts;
+        desk._setDesktopTab('tasks');
+        desk._setDesktopTab('habits');
+        assert(desk.habitsHost.visible && desk.habitsView.lastOpts.height===panel.height,'Habits uses the shared viewport');
+        desk.scroll.vscroll.adjustment.value=15;
+        desk._openPlanner('today');
+        assert(desk.todayModeBar.visible && desk.tabButtons.today.styleClass.includes('lp-active') &&
+            !desk.habitsHost.visible && !desk.scroll.vscroll.adjustment.value,'home replaces previous content at the same origin');
+        assert(desk.planner.lastOpts.height===panel.height && desk.planner.lastOpts.width===panel.width,
+            'Today and Calendar have identical panel dimensions');
+        for (const tab of ['schedule','tasks','habits','today','heatmaps']) {
+            desk._setDesktopTab(tab);
+            assert([desk.root.width,desk.root.height].join()===frame.join() &&
+                [desk.lastRenderWidth,desk.lastRenderHeight].join()===frame.join(),'stable frame on '+tab);
+        }
+    }
+    desk._setDesktopTab('habits');
     const beforeDemoCount = ctlCalls.length;
     options.demo = true;
     desk._setHabitsViewMode('week');
@@ -1987,6 +2096,42 @@ group('Shared day summaries respect visibility, interval overlap and missing dat
     assert(workspace.sidebarWidth(815,1)===260 && workspace.sidebarWidth(1500,1)===350,'consistent sidebar bounds');
 });
 
+group('Large task lists reuse unchanged rows and drop obsolete deferred work',()=>{
+    // Use non-interactive St rows. A real St.Button needs a running shell.
+    const view=Object.create(tasks.TasksView.prototype);
+    const box=()=>new St.BoxLayout({vertical:true});
+    let created=0;
+    Object.assign(view,{actor:box(),taskList:box(),sidebar:box(),mainRow:box(),pane:box(),
+        listScroll:box(),details:box(),detailsList:box(),detailsScroll:box(),
+        projectButton:{get_child:()=>new St.Label()},viewLabel:new St.Label(),statusText:new St.Label(),
+        search:{visible:false},footer:box(),rows:new Map(),pendingRows:[],listButtons:new Map(),
+        expandedGroups:new Set(),pageSize:80,query:'',selectedProject:'ALL',_syncComposerChrome(){},
+        _buildTaskRow(){created++;const r=box();r.titleButton=new St.Label();r.add_actor(r.titleButton);return r;}});
+    view.sidebar.hide();
+    const items=Array.from({length:60},(_,i)=>({id:'t'+i,title:'Item '+i}));
+    const opts={mode:'open',today:'2026-12-13',width:1220,height:500,uiScale:1,collapsed:true,
+        theme:themes.getTheme('seamless_dark'),tasksData:{items}};
+    view.update(opts);
+    const first=view.rows.get('t0');
+    assert(first && created<items.length && view.pendingRows.length && !view.rowTimer,
+        'draw a viewport and defer offscreen work while unmapped');
+    view.query='item 0';
+    view.update(opts);
+    assert(!view.pendingRows.length && view.rows.size===1 && view.rows.get('t0')===first,
+        'search discards pending rows and retains matching controls');
+    view.query='';
+    view.update(opts);
+    while (view.pendingRows.length) view.pendingRows.shift()();
+    assert(view.taskList.get_children().map(a=>a.taskId).join()===items.map(t=>t.id).join(),
+        'deferred rows preserve task order');
+    const built=created;
+    items[3].title='Renamed';
+    view.update(opts);
+    assert(created===built+1 && view.rows.get('t0')===first && view.listButtons.size===items.length,
+        'only a changed task needs a new control');
+    view.dispose();
+    assert(view.rows.size===0 && view.pendingRows.length===0,'dispose releases cached rows and pending work');
+});
 group('Poll-only changes skip unrelated workspace redraws', () => {
     const state = Object.create(ui.Lifeprint.prototype);
     state.p = () => false;
@@ -2001,5 +2146,93 @@ group('Poll-only changes skip unrelated workspace redraws', () => {
     assert(!state._workspaceChanged(next),'heatmaps do not interrupt task entry');
     next.tasks.pendingOps++;
     assert(state._workspaceChanged(next),'queued change redraws tasks');
+    state._activeTab=()=>'schedule';
+    state.today=state.snap.today;
+    state.snap.schedule={calendars:[{id:'demo',lastSynced:'before'}],events:[],
+        sync:{status:'connected',last_sync_completed:'before'}};
+    const fresh=JSON.parse(JSON.stringify(state.snap));
+    fresh.schedule.calendars[0].lastSynced=fresh.schedule.sync.last_sync_completed='after';
+    assert(!state._workspaceChanged(fresh),'calendar timestamps do not redraw the grid');
+    state.schedulePopupMode='calendars';
+    assert(state._workspaceChanged(fresh),'the calendar popover shows freshness');
+    state.schedulePopupMode=null;
+    fresh.schedule.events.push({title:'New event',startDate:state.today});
+    assert(state._workspaceChanged(fresh),'new events refresh the calendar');
+});
+group('Today reuses unchanged content and refreshes at event boundaries',()=>{
+    const page=Object.create(mod('planner').DesktopPlanner.prototype);
+    let builds=0;
+    Object.assign(page,{cb:{hover(){}},expanded:new Set(),overview(){builds++;},
+        actor:{show(){this.visible=true;},hide(){this.visible=false;},destroy_all_children(){},set_width(){},set_height(){}}});
+    const day='2026-12-13';
+    const options={page:'overview',day,today:day,now:530,width:1300,height:550,theme:themes.getTheme('dark'),ui:1,
+        tasks:{items:[{id:'due',dueDay:day,title:'Reading'},{id:'later',dueDay:'2026-12-14'}]},
+        context:{habits:[],events:[{title:'Class',startTime:'09:00',endTime:'10:00'}],summary:{title:'Today',sources:[]}}};
+    page.update(options);
+    page.hide();
+    options.tasks.items[1].title='Changed outside this view';
+    page.update({...options,now:539});
+    assert(builds===1 && page.actor.visible,'switching back to Today reuses the same controls');
+    page.update({...options,now:540});
+    page.update({...options,now:541});
+    page.update({...options,now:600});
+    assert(builds===3,'start and end of a timed event refresh the overview');
+    options.tasks.items[0].isDone=true;
+    options.tasks.items[0].doneDay=day;
+    page.update({...options,now:600});
+    assert(builds===4 && page.tasks[0].isDone,'completion updates Today');
+});
+group('Desktop navigation and local planning stay in the desklet',()=>{
+    const planner=mod('planner');
+    assert(Object.values(ui.PRIMARY_TABS).join()==='Lifeprint,Heatmaps,Calendar,Tasks,Habits' &&
+        ui.PRIMARY_TABS.today==='Lifeprint','Lifeprint is the only home tab');
+    assert(Object.values(schema['desktop-tab'].options).join()===Object.keys(ui.PRIMARY_TABS).join() &&
+        schema['desktop-tab'].options['Lifeprint (Today)']==='today','saved Today setting still opens Lifeprint');
+    assert(Object.keys(planner.MODES).join()==='overview,focus,goals,insights','Today view order');
+    assert(sched.SCHEDULE_MODES.plan==='Plan' && habits.HABITS_MODES.rules==='Rules','contextual modes');
+    const desk=Object.create(ui.Lifeprint.prototype);
+    const chosen={},pages=[];
+    desk.today='2026-12-31';
+    desk.p=k=>chosen[k];
+    desk._setSetting=(k,v)=>chosen[k]=v;
+    desk._setDesktopTab=t=>chosen['desktop-tab']=t;
+    desk._render=()=>{};
+    desk._rememberDay=d=>desk.workspaceDay=d;
+    desk.planner={open:(...args)=>pages.push(args)};
+    desk._openPlanner('today');
+    assert(desk._activeTab()==='today' && desk.todayMode==='overview','native Today');
+    desk._openPlanner('plan','task','t');
+    assert(desk._activeTab()==='schedule' && desk._scheduleViewMode()==='plan' &&
+        desk.workspaceDay===desk.today && pages[1][2]==='t','deep link into Plan');
+    assert(sched.movePeriod('plan',desk.today,1)==='2027-01-01' &&
+        sched.periodRange('plan',desk.today).end===desk.today,'one-day planning');
+    desk._openPlanner('rules','habit','h');
+    assert(desk._activeTab()==='habits' && desk._habitsViewMode()==='rules','native rules');
+    desk._openPlanner('goals');
+    assert(desk._activeTab()==='today' && desk.todayMode==='goals','native goals');
+    desk.snap={tasks:{focus:{id:'active'}}};
+    desk._miniFocus();
+    assert(desk.miniSession==='active','minimize');
+    desk._openPlanner('focus');
+    assert(!desk.miniSession,'restore');
+});
+group('Desktop focus countdown, breaks, pauses and stopwatch',()=>{
+    const {clockText}=mod('planner');
+    const c={phase:'work',work:25,rest:5,started:20,elapsed:0};
+    assert(clockText(c,false,36)==='24:44','wall clock countdown');
+    assert(clockText(c,false,2000)==='00:00','clamped');
+    assert(clockText({...c,phase:'rest'},true,24)==='Break · 04:56','break');
+    assert(clockText({...c,paused:true,elapsed:72},true,500)==='Paused · 23:48','pause');
+    assert(clockText({...c,work:0},false,90)==='01:10','count up');
+});
+group('Plan time gaps, collision checks and drag boundaries',()=>{
+    const grid=mod('timeGrid');
+    const events=[{startTime:'08:00',endTime:'10:00',block:{id:'a'}},
+        {startTime:'09:45',endTime:'10:10'},{allDay:true},{startTime:'10:15',endTime:'11:00'}];
+    assert(JSON.stringify(grid.gaps(events,420,720))==='[[420,480],[660,720]]','merge and discard short gaps');
+    const b={id:'a',at:'09:00',minutes:45};
+    assert(!grid.conflicts(events,b).length && grid.conflicts(events,{...b,id:'b'}).length===1,'omit self');
+    assert(grid.adjust(b,1435,false).at==='23:15' && grid.adjust(b,-45,false).at==='00:00','bound move');
+    assert(grid.adjust(b,603,true).minutes===60 && b.minutes===45,'resize copy');
 });
 print(passed + ' CJS groups passed');

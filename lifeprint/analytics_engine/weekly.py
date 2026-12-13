@@ -56,11 +56,8 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
         events.sort(key=lambda e: (e["start_date"], e.get("start_time") or ""))
         checkins = [{"habit_id": h["id"], "day": d, "value": v} for h in habits
                     for d, v in h["values"].items() if lo <= d <= hi and due(h, d)]
-        work = {r[0]: round(r[1] / 60000, 1) for r in db.execute(
-            "SELECT day,sum(milliseconds) FROM sp_task_work WHERE day BETWEEN ? AND ? GROUP BY day", ((monday - timedelta(days=7)).isoformat(), hi)
-        )}
-        for day, (minutes, _) in productivity_days(db, start=lo, end=hi).items():
-            work.setdefault(day, minutes)
+        from ..focus import work_days
+        work = work_days(db)
         links = {(r[0], r[1], r[2]): r[3] for r in db.execute(
             """SELECT l.calendar_id,l.event_id,l.start_utc,l.task_id FROM calendar_task_links l
                JOIN calendar_events e ON e.calendar_id=l.calendar_id AND e.id=l.event_id AND e.start_utc=l.start_utc
@@ -97,7 +94,7 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
             if isinstance(meta, dict) and meta.get("status") == "cancelled":
                 continue
             identity = (cid, event["id"], event["start_utc"])
-            task_id = links.get(identity, "")
+            task_id = event.get("task_id") or links.get(identity, "")
             event_time = "All day"
             if not event["all_day"]:
                 start = max(floor, datetime.fromisoformat(event["start_utc"]))
@@ -106,7 +103,7 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
                     intervals.append((start, stop))
                 event_time = start.astimezone(zone).strftime("%H:%M")
             agenda.append({"key": identity, "title": event["summary"], "time": event_time,
-                           "calendar": visible[cid]["name"], "task_id": task_id,
+                           "calendar": visible[cid]["name"], "task_id": task_id, "local": cid == CALENDAR_ID,
                            "task_title": candidates.get(task_id), "habit_id": event.get("habit_id")})
         covered = bool(visible) and (demo or all(
             not cal.get("sync_error") and cal.get("covered_from", "9999") <= key <= cal.get("covered_through", "")

@@ -219,6 +219,8 @@ def extract_tasks_from_rest(client, *, db=None):
             tasks.append(row)
 
     if db is not None:
+        from ..routines import task_sources
+        task_sources(db, task_list)
         record_task_work(db, task_list)
     current_id = (status_data or {}).get("currentTaskId") if isinstance(status_data, dict) else None
     return projects, tasks, (str(current_id) if current_id else "")
@@ -259,7 +261,11 @@ def _replace_tasks_cache(db, projects, tasks):
     old_tasks = {r[0]: tuple(r) for r in db.execute("SELECT * FROM sp_tasks")}
     incoming = {task[0]: task for task in tasks}
     removed = old_tasks.keys() - incoming.keys()
+    if incoming.keys() - old_tasks.keys():
+        db.executemany("DELETE FROM routine_history WHERE id=?", [(i,) for i in incoming.keys() - old_tasks.keys()])
     if removed:
+        db.executemany("INSERT OR REPLACE INTO routine_history VALUES (?,?,?,?,?)",
+                       [(tid, t[7], t[1], t[10], t[3]) for tid in removed if (t := old_tasks[tid])[6] and t[7]])
         from ..workspace import retain_completions
         retain_completions(db, {tid: {"is_done": old_tasks[tid][6], "done_on": old_tasks[tid][7]} for tid in removed})
         db.executemany("DELETE FROM sp_tasks WHERE id=?", [(tid,) for tid in removed])
@@ -442,6 +448,18 @@ def _flush_pending_ops(db, client, target_url):
             elif op == "patch":
                 client.request("PATCH", f"/tasks/{urllib.parse.quote(target, safe='')}", body=payload)
             elif op in ("track", "stop"):
+                if payload.get("focus"):
+                    status = client.request("GET", "/status")
+                    if not isinstance(status, dict):
+                        raise SyncError("error", "Could not verify the active task.")
+                    active = status.get("currentTaskId")
+                    if (op == "stop" and not active) or (op == "track" and active == target):
+                        _finish_operation(db, row, "")
+                        processed += 1
+                        continue
+                    if (op == "stop" and active != target) or (op == "track" and active and active != target):
+                        _mark(db, seq, "attention", "Focus changed in Super Productivity. Check the active timer.")
+                        continue
                 endpoint = "/task-control/stop" if op == "stop" else "/task-control/current"
                 client.request("POST", endpoint, body={"taskId": target} if op == "track" else {})
         except SyncError as exc:
@@ -528,6 +546,16 @@ def sync_tasks_state(db, paths, cfg, *, backup_data=None, rest_client=None):
         _validate_backup(backup_data)
         record_task_work(db, _backup_work(backup_data))
 
+    if backup_data is not None:
+        from ..routines import task_sources
+        tags = (backup_data.get("data", backup_data).get("tag") or {}).get("entities", {})
+        records = _backup_work(backup_data)
+        task_sources(db, records, tags)
+        # Backup archives include occurrences which predate the first live sync.
+        db.executemany("INSERT OR IGNORE INTO routine_history VALUES (?,?,?,?,?)",
+                       [(t[0], t[7], t[1], t[10], t[3]) for raw in records
+                        if isinstance(raw, dict) and raw.get("isDone") and raw.get("doneOn")
+                        and (t := _normalize_task_row(raw, 0)) and t[7]])
     if client is not None:
         try:
             flush_pending_ops(db, client, cfg["sp-api-url"])

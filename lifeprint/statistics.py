@@ -3,6 +3,7 @@ import math
 from datetime import date, timedelta
 
 from .config import CORE, SOURCES, file_lock, get_zone, now, thresholds, write_json
+from .focus import state, task_totals, work_days
 from .workspace import completion_day, local_calendar
 from .database import anki_days, effective, local_day, productivity_days
 
@@ -125,7 +126,7 @@ def schedule_snapshot(db, cfg, today):
         block["coveredThrough"] = block.pop("covered_through")
         calendars.append(block)
     for event in local_events:
-        events.append({"id": event["id"], "habitId": event["habit_id"], "cal": event["calendar_id"],
+        events.append({"id": event["id"], "habitId": event["habit_id"], "taskId": event.get("task_id"), "block": event.get("block"), "cal": event["calendar_id"],
                        "title": event["summary"], "startDate": event["start_date"], "endDate": event["end_date"],
                        "startTime": event["start_time"], "endTime": event["end_time"], "allDay": False,
                        "loc": "", "url": "", "desc": event["description"], "habitColor": event["color"]})
@@ -194,6 +195,7 @@ def tasks_snapshot(db, cfg, today):
     } for p in proj_rows]
 
     zone = get_zone(cfg["timezone"])
+    local = task_totals(db)
     items = [{
         "id": t["id"],
         "title": t["title"],
@@ -203,7 +205,7 @@ def tasks_snapshot(db, cfg, today):
         "isDone": bool(t["is_done"]),
         "doneOn": t["done_on"],
         "doneDay": completion_day(t["done_on"], zone) if t["is_done"] else None,
-        "timeSpent": t["time_spent"] or 0,
+        "timeSpent": (t["time_spent"] or 0) + local.get(t["id"], 0),
         "timeEstimate": t["time_estimate"] or 0,
         "pending": t["id"] in pending_ids,
     } for t in (*open_tasks, *done_tasks)]
@@ -225,8 +227,8 @@ def tasks_snapshot(db, cfg, today):
         "projects": projects,
         "items": items[:len(open_tasks)+120],
         "history": history,
-        "workMinutes": {row[0]: row[1] for row in db.execute(
-            "SELECT day,sum(milliseconds)/60000.0 FROM sp_task_work GROUP BY day")},
+        "workMinutes": work_days(db),
+        "focus": state(db, "focus"),
     }
 
 
@@ -329,9 +331,12 @@ def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
 def snapshot(db, cfg, moment=None, *, cache=None):
     data = heatmaps_snapshot(db, cfg, moment, cache=cache)
     today = date.fromisoformat(data["today"])
+    from .planner import desktop_data
+    tasks = tasks_snapshot(db, cfg, today)
     return {**data,
+            "planner": desktop_data(db, today, get_zone(cfg["timezone"]), tasks),
             "schedule": schedule_snapshot(db, cfg, today),
-            "tasks": tasks_snapshot(db, cfg, today),
+            "tasks": tasks,
             "habits": habits_snapshot(db, cfg, today, {k: v["days"] for k, v in data["sources"].items()}),
             "auto_sync": cfg["auto-sync"], "enabled": cfg["enabled"]}
 
@@ -345,12 +350,12 @@ def publish(db, paths, cfg, *, data_changed=True, cache=None):
             habits = obj["habits"]["items"]
             # Even manual habits compare against recorded activity in Statistics.
             revisions["habits"] = [revisions["habits"], revisions["heatmaps"]]
-            if any(h.get("tasks") for h in habits):
+            if any(h.get("tasks") or h.get("rules") for h in habits):
                 revisions["habits"].append(revisions["tasks"])
-            if any(h.get("block") for h in habits):
-                revisions["schedule"] = [revisions["schedule"], revisions["habits"]]
+            if any(h.get("block") for h in habits) or state(db, "time_blocks", []):
+                revisions["schedule"] = [revisions["schedule"], revisions["habits"], revisions["tasks"]]
             # Include connection transitions without invalidating on every successful poll.
-            revisions["tasks"] = [revisions["tasks"], obj["tasks"]["apiConnected"]]
+            revisions["tasks"] = [revisions["tasks"], obj["tasks"]["apiConnected"], obj["tasks"]["currentTaskId"]]
             revisions["heatmaps"] = [revisions["heatmaps"], [obj["sources"][s]["status"] for s in SOURCES]]
         finally:
             db.rollback()

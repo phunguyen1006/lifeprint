@@ -49,13 +49,13 @@ from .adapters.super_productivity_habits import perform_habit_action  # noqa: E4
 from .analytics_engine import clear_analytics_cache  # noqa: E402
 from .config import get_zone, is_light_theme, now, read_config, theme_bg_rgb  # noqa: E402
 from .database import connect, valid_day  # noqa: E402
-from .inputs import decode_json  # noqa: E402
+from .inputs import decode_json, read_input  # noqa: E402
 from .service import enqueue  # noqa: E402
 from .statistics import publish  # noqa: E402
 
 UI_ROOT = Path(__file__).resolve().parent / "ui"
 SAFE_LINK_DOMAINS = frozenset({"github.com", "chess.com", "www.chess.com", "lichess.org"})
-VALID_STATS_TABS = frozenset({"heatmaps", "schedule", "tasks", "habits", "review", "life"})
+VALID_STATS_TABS = frozenset({"heatmaps", "schedule", "tasks", "habits", "review", "life", "planner"})
 
 
 def _norm_tab(tab: str | None) -> str:
@@ -279,6 +279,22 @@ class StatsLocalServer:
                     self._send_json({"queued": target})
                     return
 
+                if subpath == "/api/planner":
+                    if parent._effective_demo():
+                        self._send_json({"error":"Demo data is read-only."}, HTTPStatus.FORBIDDEN)
+                        return
+                    from .planner import change
+                    try:
+                        cfg = read_config(parent.paths, recover=True)
+                        with contextlib.closing(connect(parent.paths.db)) as db:
+                            change(db,parent.paths,cfg,decode_json(raw_body))
+                            publish(db,parent.paths,cfg)
+                        self._send_json({"saved":True})
+                    except (KeyError,AttributeError,TypeError,ValueError) as exc:
+                        self._send_json({"error":str(exc) if isinstance(exc,ValueError) else "Check the selected values."},
+                                        HTTPStatus.BAD_REQUEST)
+                    return
+
                 if subpath == "/api/goals":
                     if parent._effective_demo():
                         self._send_json({"error": "Goals are read-only in Demo mode."}, HTTPStatus.FORBIDDEN)
@@ -424,7 +440,7 @@ class StatsWindow:
                 self.requested_preset = "30d"
 
         if self._has_display:
-            kwargs = {"title": "Lifeprint · Statistics"}
+            kwargs = {"title": "Lifeprint"}
             if app is not None:
                 kwargs["application"] = app
             self.gtk_win = Gtk.ApplicationWindow(**kwargs)
@@ -505,6 +521,10 @@ class StatsWindow:
             nav = decision.get_navigation_action()
             req = nav.get_request() if nav else None
             uri = req.get_uri() if req else ""
+            if uri == "lifeprint:mini":
+                self.gtk_win.iconify()
+                decision.ignore()
+                return True
             if uri and self.server and not uri.startswith(self.server.base_url):
                 if safe_external_url(uri):
                     try:

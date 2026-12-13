@@ -1184,7 +1184,7 @@ def compute_dashboard_analytics(
     Compute the complete Personal Analytics Dashboard payload for any date preset,
     custom range, or activity source filter, backed by fingerprint memoization.
     """
-    active_tab = tab if tab in ("heatmaps", "schedule", "tasks", "habits", "review", "life") else "heatmaps"
+    active_tab = tab if tab in ("heatmaps", "schedule", "tasks", "habits", "review", "life", "planner") else "heatmaps"
     full = not compact or active_tab == "life"
     calculate_heatmaps = full or active_tab == "heatmaps"
     instant = moment or now()
@@ -1208,12 +1208,12 @@ def compute_dashboard_analytics(
         query = {
             "life": """SELECT min(day) FROM (
                 SELECT min(start_date) AS day FROM calendar_events UNION ALL
-                SELECT min(day) FROM sp_task_work UNION ALL SELECT min(day) FROM sp_habit_days UNION ALL
+                SELECT min(day) FROM focus_log UNION ALL SELECT min(day) FROM sp_task_work UNION ALL SELECT min(day) FROM sp_habit_days UNION ALL
                 SELECT date(min(created)/1000, 'unixepoch') FROM sp_tasks WHERE created>0 UNION ALL
                 SELECT date(min(done_on)/1000, 'unixepoch') FROM sp_tasks WHERE done_on>0)""",
             "schedule": "SELECT min(start_date) FROM calendar_events",
             "tasks": """SELECT min(day) FROM (
-                SELECT min(day) AS day FROM sp_task_work UNION ALL
+                SELECT min(day) AS day FROM sp_task_work UNION ALL SELECT min(day) FROM focus_log UNION ALL
                 SELECT date(min(done_on)/1000, 'unixepoch') FROM sp_tasks WHERE done_on>0 UNION ALL
                 SELECT date(min(created)/1000, 'unixepoch') FROM sp_tasks WHERE created>0)""",
             "habits": "SELECT min(day) FROM sp_habit_days",
@@ -1366,9 +1366,19 @@ def compute_dashboard_analytics(
             lambda: build_habits_analytics(db, window, today_iso, selected_habits=ids, zone=zone,
                                            include_inactive=include_inactive_habits, demo=demo),
         )
+    if active_tab == "planner":
+        from .planner import dashboard, preview
+        payload["planner"] = preview(today_date,zone) if demo else dashboard(db,cfg,today_date,zone,prefs)
     if active_tab == "life":
         from .analytics_engine.overview import build_life
         payload["life"] = build_life(payload, daily_matrix)
+        if not demo:
+            from .planner import insights
+            from .routines import goals
+            from .habits import rows
+            definitions = rows(db,today_iso,zone=zone)
+            targets = goals(db,today_date,zone,definitions)
+            payload["life"]["recommendations"] = insights(db,today_date,zone,definitions,targets)
     if active_tab == "review":
         from .analytics_engine.weekly import build_weekly_review
         payload["weekly_review"] = build_weekly_review(
