@@ -506,13 +506,27 @@ class Stage:
                         "(SELECT external_id FROM incoming)", (stream,))
 
 
+def selected_streams(active):
+    if active.startswith("chess:both:"):
+        _, _, first, second = active.split(":")
+        return ("chess:chess.com:" + first, "chess:lichess:" + second)
+    return (active,)
+
+
 def source_revisions(db, source=None):
     """Provider and import revisions for the same two streams used in effective()."""
     query = """SELECT c.source,c.stream,l.revision,i.revision FROM source_config c
                LEFT JOIN stream_revisions l ON l.stream=c.stream
                LEFT JOIN stream_revisions i ON i.stream='import:'||c.source"""
     rows = db.execute(query) if source is None else db.execute(query+" WHERE c.source=?", (source,))
-    return {name: (stream, live, imported) for name, stream, live, imported in rows}
+    result = {name: (stream, live, imported) for name, stream, live, imported in rows}
+    if "chess" in result:
+        active, _, imported = result["chess"]
+        if active.startswith("chess:both:"):
+            revisions = tuple(db.execute("SELECT stream,revision FROM stream_revisions WHERE stream IN (?,?) ORDER BY stream",
+                                         selected_streams(active)))
+            result["chess"] = (active, tuple(map(tuple, revisions)), imported)
+    return result
 
 
 def effective_event_rows(db, source, start, end, *, analytics=False):
@@ -524,25 +538,32 @@ def effective_event_rows(db, source, start, end, *, analytics=False):
     imported = "import:" + source
     has_imports = db.execute("SELECT 1 FROM daily_counts WHERE stream=? AND date BETWEEN ? AND ? LIMIT 1",
                              (imported, start, end)).fetchone()
-    selection = "e.stream=?" if not has_imports else "e.stream IN (?, ?)"
-    streams = (active,) if not has_imports else (active, imported)
+    live = selected_streams(active)
+    streams = (*live, imported) if has_imports else live
+    selection = "e.stream IN (" + ",".join("?" for _ in streams) + ")"
+    providers = ",".join("?" for _ in live)
     columns = ("e.activity_count,e.occurred_at_utc,e.kind,e.metadata_json,e.title,e.local_date"
                if analytics else "e.*")
     return db.execute(
         f"""SELECT {columns} FROM activity_events e
            WHERE {selection} AND e.local_date BETWEEN ? AND ?
-             AND (e.stream=? OR NOT EXISTS (
-                 SELECT 1 FROM daily_counts WHERE stream=? AND date=e.local_date))
+             AND (e.stream IN ({providers}) OR NOT EXISTS (
+                 SELECT 1 FROM daily_counts WHERE stream IN ({providers}) AND date=e.local_date))
              AND (e.kind='event' OR NOT EXISTS (
                  SELECT 1 FROM daily_counts WHERE stream=e.stream AND date=e.local_date AND kind='event'))
            ORDER BY e.local_date,e.occurred_at_utc,e.id""",
-        (*streams, start, end, active, active),
+        (*streams, start, end, *live, *live),
     )
 
 
 def effective(db, source):
     conf = db.execute("SELECT stream FROM source_config WHERE source=?", (source,)).fetchone()
     active = conf[0] if conf else ""
+    if active.startswith("chess:both:"):
+        counts = dict(db.execute("SELECT date,count FROM daily_activity WHERE stream='import:chess'"))
+        counts.update(db.execute("SELECT date,sum(count) FROM daily_activity WHERE stream IN (?,?) GROUP BY date",
+                                 selected_streams(active)))
+        return counts
     counts = {}
     # An explicitly imported daily total fills holes in the selected live source.
     for stream in ("import:" + source, active):
@@ -595,6 +616,11 @@ def detail(db, source, day, limit=24):
         minutes, tasks = productivity_days(db, day).get(day, (0, 0))
         return {"count": minutes, "task_count": tasks, "entries": 0, "events": []}
     scope = db.execute("SELECT stream FROM source_config WHERE source=?", (source,)).fetchone()
+    if scope and scope[0].startswith("chess:both:"):
+        rows = list(effective_event_rows(db, source, day, day))
+        events = [dict(at=r["occurred_at_utc"], title=r["title"], url=r["url"], count=r["activity_count"])
+                  for r in reversed(rows[-limit:])] if limit else []
+        return {"count": sum(r["activity_count"] for r in rows), "entries": len(rows), "events": events}
     for stream in (scope[0] if scope else "", "import:" + source):
         rows = db.execute("SELECT kind,count,entries FROM daily_counts WHERE stream=? AND date=? "
                           "ORDER BY kind LIMIT 1", (stream, day)).fetchone()

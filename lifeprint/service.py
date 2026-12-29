@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -28,6 +29,8 @@ def selector(cfg, src):
         return [bool(cfg.get("gcal-enabled", True))]
     if src == "chess":
         provider = cfg["chess-provider"]
+        if provider == "both":
+            return [provider, cfg["chesscom-user"], cfg["lichess-user"], cfg["chess-filter"]]
         return [provider, cfg["chesscom-user" if provider == "chess.com" else "lichess-user"]]
     if src == "anki":
         wanted = sorted({d.strip() for d in cfg["anki-decks"].splitlines() if d.strip()})
@@ -87,8 +90,8 @@ def initialize(db, cfg):
                 state = "cached" if has_history else "pending"
                 db.execute("INSERT OR REPLACE INTO sync_state(source,status) VALUES (?,?)", (src, state))
                 continue
-            if src == "chess" and values[1]:
-                stream = "chess:" + ":".join(values)
+            if src == "chess":
+                stream = chess.scope(cfg)
             elif src == "anki" and not values[0] and values[1]:
                 prev = db.execute("SELECT stream FROM history WHERE stream LIKE 'anki:%' "
                                   "AND json_extract(cursor, '$.selector')=? ORDER BY last_success DESC LIMIT 1",
@@ -105,7 +108,7 @@ def initialize(db, cfg):
             elif src == "activitywatch":
                 stream = activitywatch.stream_for(*values)
             db.execute("INSERT OR REPLACE INTO source_config VALUES (?,?,?)", (src, key, stream))
-            missing = src == "chess" and not values[1] or src in ("journal", "local_git") and not values[0]
+            missing = src == "chess" and (not values[1] or (values[0] == "both" and not values[2])) or src in ("journal", "local_git") and not values[0]
             has_history = db.execute("SELECT 1 FROM history WHERE stream=?", (stream,)).fetchone()
             state = "needs_configuration" if missing else ("cached" if has_history else "pending")
             db.execute("INSERT OR REPLACE INTO sync_state(source,status) VALUES (?,?)", (src, state))
@@ -152,6 +155,71 @@ def _retire_missing(db, src, stream, cursor, complete):
 
 class StopSync(Exception):
     pass
+
+
+def _sync_chess_pair(db, paths, cfg, net, checkpoint, selected_at_start):
+    """Fetch on separate connections. Only the caller thread reads or commits SQLite."""
+    from .sp_credentials import lookup
+    providers = (("Chess.com", chess.chesscom, "chess:chess.com:" + cfg["chesscom-user"]),
+                 ("Lichess", chess.lichess, "chess:lichess:" + cfg["lichess-user"]))
+    cursors = {stream: cursor_for(db, stream) for _, _, stream in providers}
+    token = lookup(paths, "lichess") if not net and cfg["lichess-user"] else ""
+
+    def fetch(adapter, stream):
+        rows = []
+        http = net or Transport(checkpoint, lichess_token=token if adapter is chess.lichess else "")
+
+        def collect(event):
+            checkpoint()
+            rows.append(event)
+
+        result = adapter(cfg, http, cursors.get, collect)
+        return result, rows
+
+    failures, notes = [], []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = []
+        for label, adapter, stream in providers:
+            limit_key = "rate:" + stream
+            deadline = db.execute("SELECT value FROM app_state WHERE key=?", (limit_key,)).fetchone()
+            if deadline and float(deadline[0]) > time.time():
+                failures.append((label, SyncError("rate_limited", "Waiting before retrying.",
+                                                  max(1, int(float(deadline[0]) - time.time())))))
+                continue
+            requests.append((label, limit_key, pool.submit(fetch, adapter, stream)))
+        for label, limit_key, request in requests:
+            try:
+                (stream, cursor, note), events = request.result()
+                stage = Stage(db, cfg, "chess")
+                for event in events:
+                    checkpoint()
+                    stage.add(event)
+            except SyncError as exc:
+                if exc.status == "rate_limited":
+                    db.execute("INSERT OR REPLACE INTO app_state VALUES (?,?)", (limit_key, time.time()+exc.wait))
+                failures.append((label, exc))
+                continue
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, OSError):
+                failures.append((label, SyncError("error", "Could not read the game history.")))
+                continue
+            checkpoint()
+            with transaction(db):
+                if db.execute("SELECT selector FROM source_config WHERE source='chess'").fetchone()[0] != selected_at_start:
+                    raise StopSync
+                stage.publish(stream)
+                db.execute("DELETE FROM app_state WHERE key=?", (limit_key,))
+                db.execute("INSERT OR REPLACE INTO history VALUES (?,?,?)",
+                           (stream, json.dumps(cursor), now().isoformat()))
+                _select_stream(db, "chess", signature(*selector(cfg, "chess")), chess.scope(cfg))
+            notes.append(note)
+    if failures:
+        _, error = max(failures, key=lambda pair: pair[1].wait)
+        message = " · ".join([*notes, *(f"{name}: {err}" for name, err in failures)])
+        if notes:
+            # Preserve normal polling for the successful side. Provider limits are checked above.
+            raise SyncError("cached", message)
+        raise SyncError(error.status, message, error.wait)
+    return chess.scope(cfg), {}, " · ".join(notes)
 
 
 def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=None):
@@ -211,7 +279,13 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
         http = net or Transport(checkpoint)
         if adapter:
             result = adapter(cfg, history, add)
+        elif src == "chess" and cfg["chess-provider"] == "both":
+            result = _sync_chess_pair(db, paths, cfg, net, checkpoint, selected_at_start)
+            stage.unchanged = True
         elif src == "chess":
+            if not net and cfg["chess-provider"] == "lichess" and cfg["lichess-user"]:
+                from .sp_credentials import lookup
+                http = Transport(checkpoint, lichess_token=lookup(paths, "lichess"))
             fetch = chess.chesscom if cfg["chess-provider"] == "chess.com" else chess.lichess
             result = fetch(cfg, http, history, add)
         elif src == "anki":
@@ -244,7 +318,9 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
             if src in ("journal", "readest", "super_productivity", "activitywatch"):
                 stage.remove_missing(stream)
             _select_stream(db, src, key, stream)
-            db.execute("INSERT OR REPLACE INTO history VALUES (?,?,?)", (stream, json.dumps(cursor), complete))
+            # A filtered pair points at one real stream. Never overwrite its incremental cursor.
+            if not (src == "chess" and cfg["chess-provider"] == "both" and not stream.startswith("chess:both:")):
+                db.execute("INSERT OR REPLACE INTO history VALUES (?,?,?)", (stream, json.dumps(cursor), complete))
             db.execute("""UPDATE sync_state SET status='connected',consecutive_failures=0,
               last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
                        (complete, note, time.time() + cfg["interval-" + src], src))
@@ -264,7 +340,9 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
         else:
             status, message, wait = "error", "Invalid source data or response (" + type(exc).__name__ + ").", 0
         failures = row["consecutive_failures"] + 1
-        if src == "anki" and status == "disconnected":
+        if src == "chess" and cfg["chess-provider"] == "both" and status == "cached":
+            delay = cfg["interval-chess"]
+        elif src == "anki" and status == "disconnected":
             # AnkiConnect is a local 127.0.0.1 socket that is normally closed until Anki opens;
             # poll gently at interval-anki instead of backing off for hours so opening Anki syncs promptly.
             delay = cfg["interval-anki"]

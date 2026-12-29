@@ -128,7 +128,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Transport:
-    def __init__(self, checkpoint=None):
+    def __init__(self, checkpoint=None, *, lichess_token=""):
+        self._lichess_token = lichess_token
         self.checkpoint = checkpoint
 
     @contextlib.contextmanager
@@ -143,6 +144,8 @@ class Transport:
         req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None,
                                      headers={"User-Agent": USER_AGENT, "Accept": accept,
                                               "Content-Type": "application/json"})
+        if self._lichess_token and url.startswith("https://lichess.org/"):
+            req.add_unredirected_header("Authorization", "Bearer " + self._lichess_token)
         for header, field in (("If-None-Match", "etag"), ("If-Modified-Since", "modified")):
             value = (validators or {}).get(field)
             if isinstance(value, str) and value and len(value) <= 512 and "\r" not in value and "\n" not in value:

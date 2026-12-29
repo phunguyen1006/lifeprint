@@ -44,6 +44,14 @@ Click **Lifeprint** to open Today or press **Ctrl+K → Open Today**. Start a se
 
 **Try a reading goal.** Create a habit in **Habits → Options**, select Readest under **Tracking** and set a target of 15 minutes. Schedule a reading block in Calendar. Once Readest records enough time, Lifeprint marks the goal as met. Open the habit and select its source to see that day in Heatmaps. You can also [link a manual habit to a task](docs/CONFIGURATION.md#connect-a-habit).
 
+### Lifeprint Pulse
+
+Click a task’s source icon to open its single web link. For multiple links, choose a destination from the list. Right-click the icon to read notes. Super Productivity can stay in the background with its Local REST API enabled.
+
+Expand **Backlog** below Today to search across projects. Use **+** to bring a task into Today or **−** on a Today row to return it. Both changes sync with Super Productivity. Hide the section in **Settings → Backlog**.
+
+The center of the top Cinnamon panel shows the active task and clock. Click to pause, resume, complete or switch tasks. When idle, Pulse suggests work from Today. Drag the handle to prioritize tasks, use **+** to add one and select **Undo** within five seconds of checking a task. The **Settings** gear controls these shortcuts, Smart Sync, Auto Next, theme and privacy. [Timer behavior, offline mode and removal](docs/CONFIGURATION.md#lifeprint-pulse).
+
 ## Preview
 
 These screenshots use sample data on Cinnamon. Open any image for a closer look.
@@ -158,7 +166,7 @@ Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess
 | Source | Setup | What Lifeprint shows |
 | --- | --- | --- |
 | **Calendar** | Add your calendar to GNOME Online Accounts and enable calendar sync in Lifeprint | Events from Evolution Data Server, shown in Calendar |
-| **Chess.com or Lichess** | Choose a provider and enter your public username | Finished games on the game end / last-move date |
+| **Chess.com and Lichess** | Choose **Both accounts** or one platform, enter the corresponding usernames and optionally add a Lichess token | Finished games, win rates and recorded ratings by platform and time control |
 | **Anki** | Install [AnkiConnect](https://ankiweb.net/shared/info/2055492159) (`2055492159`, default port `8765`). History stays cached while Anki is closed and syncs automatically when Anki opens | Review events (respects your configured rollover hour, default `04:00`) |
 | **GitHub** | Sign in with GitHub CLI (`gh auth login --hostname github.com`). Leave username blank to use the active `gh` account | Commit contributions per repository and day |
 | **Obsidian Journal** | Enter the full path to an Obsidian vault with the **Journal Insights** plugin installed | Daily note word count in the configured Daily folder (default cuts `99, 299, 699`) |

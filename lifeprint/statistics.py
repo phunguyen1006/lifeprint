@@ -201,6 +201,7 @@ def tasks_snapshot(db, cfg, today):
 
     zone = get_zone(cfg["timezone"])
     local = task_totals(db)
+    shortcuts = api_state.get("link_sources", {})
     items = [{
         "id": t["id"],
         "title": t["title"],
@@ -213,6 +214,7 @@ def tasks_snapshot(db, cfg, today):
         "timeSpent": (t["time_spent"] or 0) + local.get(t["id"], 0),
         "timeEstimate": t["time_estimate"] or 0,
         "pending": t["id"] in pending_ids,
+        "linkSource": shortcuts.get(t["id"], ""),
     } for t in (*open_tasks, *done_tasks)]
 
     # The general Done list stays bounded. Resolve older days directly by local date.
@@ -221,6 +223,11 @@ def tasks_snapshot(db, cfg, today):
         if item["doneDay"] and not item["parentId"]:
             history.setdefault(item["doneDay"], []).append(item)
     return {
+        "sourceKey": scope,
+        "inboxExcluded": api_state.get("inbox_excluded", []),
+        "sampled": api_state.get("sampled", 0),
+        "otherDevice": bool(api_state.get("other_device")),
+        "timerPending": any(r["op"] in ("track", "stop") and r["state"] != "attention" for r in pending_rows),
         "apiConfigured": bool(api_state.get("configured")),
         "apiConnected": bool(api_state.get("connected")),
         "apiError": api_state.get("error") or "",

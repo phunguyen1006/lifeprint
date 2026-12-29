@@ -26,6 +26,7 @@ SHIPPED_TYPES = {
     "lifeprint/bridge": {".js", ".html", ".css", ".png", ".json"},
     "lifeprint/ui": {".html"}, "lifeprint/ui/js": {".js"}, "lifeprint/ui/styles": {".css"},
     "lifeprint/ui/fonts": {".txt", ".woff2"}, "lifeprint/ui/vendor": {".js", ".txt"},
+    "applet/lifeprint-pulse@phu": {".js", ".json", ".css"},
     DESK: {".js", ".json", ".css", ".svg", ".png", ".py"}, f"{DESK}/previews": {".png"},
     "docs": {".md"}, "docs/design": {".md"}, "docs/images": {".png"}, "scripts": {".py", ".sh"}, "tests": {".py", ".js"},
     ".github/workflows": {".yml", ".yaml"}, ".github/ISSUE_TEMPLATE": {".md"},

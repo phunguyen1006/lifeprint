@@ -11,12 +11,25 @@
       "type": "page",
       "title": "Display",
       "sections": [
+        "desktop-tabs",
         "grid",
         "summary",
         "order",
         "sections",
         "calendar",
         "actions"
+      ]
+    },
+    "desktop-tabs": {
+      "type": "section",
+      "title": "Desktop tabs",
+      "keys": [
+        "desktop-tab",
+        "show-tab-today",
+        "show-tab-heatmaps",
+        "show-tab-schedule",
+        "show-tab-tasks",
+        "show-tab-habits"
       ]
     },
     "grid": {
@@ -82,7 +95,6 @@
       "type": "section",
       "title": "Calendar",
       "keys": [
-        "desktop-tab",
         "calendar-mode",
         "show-view-year",
         "show-view-month",
@@ -201,6 +213,8 @@
         "chess-provider",
         "chesscom-user",
         "lichess-user",
+        "chess-filter",
+        "lichess-token-setup",
         "independent"
       ]
     },
@@ -562,6 +576,36 @@
     "description": "Include all review types",
     "default": true
   },
+  "show-tab-today": {
+    "type": "switch",
+    "description": "Show Lifeprint (Today)",
+    "tooltip": "Hide the desktop tab without changing data or sync. Keep at least one tab visible.",
+    "default": true
+  },
+  "show-tab-heatmaps": {
+    "type": "switch",
+    "description": "Show Heatmaps",
+    "tooltip": "Hide the desktop tab without changing data or sync. Keep at least one tab visible.",
+    "default": true
+  },
+  "show-tab-schedule": {
+    "type": "switch",
+    "description": "Show Calendar",
+    "tooltip": "Hide the desktop tab without changing data or sync. Keep at least one tab visible.",
+    "default": true
+  },
+  "show-tab-tasks": {
+    "type": "switch",
+    "description": "Show Tasks",
+    "tooltip": "Hide the desktop tab without changing data or sync. Keep at least one tab visible.",
+    "default": true
+  },
+  "show-tab-habits": {
+    "type": "switch",
+    "description": "Show Habits",
+    "tooltip": "Hide the desktop tab without changing data or sync. Keep at least one tab visible.",
+    "default": true
+  },
   "desktop-tab": {
     "type": "combobox",
     "description": "Default desklet tab",
@@ -883,11 +927,27 @@
     "description": "Combined",
     "default": "#83BFC4"
   },
+  "lichess-token-setup": {
+    "type": "button",
+    "description": "Set or remove Lichess API token (optional)",
+    "callback": "setLichessToken"
+  },
+  "chess-filter": {
+    "type": "combobox",
+    "description": "Games shown when syncing both accounts",
+    "default": "all",
+    "options": {
+      "All": "all",
+      "Chess.com": "chess.com",
+      "Lichess": "lichess"
+    }
+  },
   "chess-provider": {
     "type": "combobox",
-    "description": "Provider",
+    "description": "Sync games from",
     "default": "chess.com",
     "options": {
+      "Both accounts": "both",
       "Chess.com": "chess.com",
       "Lichess": "lichess"
     }

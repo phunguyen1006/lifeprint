@@ -44,6 +44,8 @@ class _MockSpClient:
             return {"currentTaskId": self.current_task_id or None}
         if method == "GET" and path == "/projects":
             return list(self.projects)
+        if method == "GET" and path.startswith("/tasks/"):
+            return dict(next(t for t in self.tasks if t["id"] == path[7:]))
         if method == "GET" and path.startswith("/tasks"):
             return list(self.tasks)
         if method == "POST" and path == "/tasks":
@@ -91,6 +93,230 @@ class SuperProductivityTasksTests(unittest.TestCase):
         self.db = connect(self.paths.db)
         self.addCleanup(self.db.close)
         initialize(self.db, self.cfg)
+
+    def test_details_read_on_demand_and_private_snapshot(self):
+        from lifeprint.sp_scope import provider_scope
+        client = _MockSpClient()
+        task = client.request("POST", "/tasks", {"title": "Watch"})
+        task["notes"] = "YouTube: https://youtu.be/example?t=20&list=private"
+        sp_tasks.sync_tasks_state(self.db, self.paths, self.cfg, rest_client=client)
+        snap = snapshot(self.db, self.cfg)
+        self.assertEqual(snap["tasks"]["items"][0]["linkSource"], "youtube")
+        self.assertNotIn("youtu.be", json.dumps(snap))
+        self.assertNotIn("youtu.be", " ".join(self.db.iterdump()))
+        client.calls.clear()
+        with patch.object(Paths, "current", return_value=self.paths), patch.object(
+                sp_tasks, "SpRestClient", return_value=client), patch.object(sp_tasks, "lookup", return_value=""):
+            configure(self.paths, {"timezone": "Asia/Ho_Chi_Minh"})
+            cmd = ["task", "details", "--", provider_scope(self.cfg), task["id"]]
+            data = cli.main(cmd)
+            self.assertTrue(data["direct"])
+            self.assertEqual(data["links"][0]["url"], task["notes"].split()[1])
+            self.assertEqual(client.calls, [("GET", "/tasks/" + task["id"], None)])
+            task["notes"] = "https://youtube.com.example.org/watch"
+            self.assertEqual(cli.main(cmd)["links"][0]["source"], "web")
+            with self.assertRaises(ValueError):
+                cli.main(cmd[:3] + ["wrong", task["id"]])
+            with patch.object(client, "request", return_value={"id": "other"}):
+                with self.assertRaises(ValueError):
+                    cli.main(cmd)
+            with patch.object(client, "request", side_effect=SyncError("error", "private")):
+                with self.assertRaisesRegex(ValueError, "Open Super Productivity"):
+                    cli.main(cmd)
+
+    def test_detail_links_are_explicit_and_deduplicated(self):
+        from lifeprint.task_details import details
+        data = details(dict(title="Read https://example.org/a_(b)",
+                            notes="[Page](https://example.org/a_(b)) and https://youtu.be/abc.",
+                            attachments=[{"path": "https://example.org/docs"}, {"url": "file:///tmp/task"}]))
+        self.assertFalse(data["direct"])
+        self.assertEqual([x["url"] for x in data["links"]],
+                         ["https://example.org/a_(b)", "https://youtu.be/abc", "https://example.org/docs"])
+        for value in ["javascript:alert(1)", "file:///tmp/test", "https://username@youtube.com/a",
+                      "https://[bad", "https://example.org:bad/x"]:
+            self.assertFalse(details({"notes": value})["links"])
+        for value in ["Read this https://youtu.be/test", "http://youtube.com/a", "https://youtube.com.evil/a"]:
+            self.assertTrue(details({"notes": value})["direct"])
+
+    def test_link_source_selection(self):
+        from lifeprint.task_details import details, link_shortcuts
+        for host, source in [
+            ("youtube.com", "youtube"), ("youtu.be", "youtube"), ("music.youtube.com", "youtube"),
+            ("GitHub.com", "github"), ("gist.github.com", "github"), ("drive.google.com", "drive"),
+            ("docs.google.com", "drive"), ("notion.so", "notion"), ("team.notion.site", "notion"),
+            ("notgithub.com", "web"), ("github.com.example.net", "web"), ("example.org", "web")
+        ]:
+            url = "https://" + host + "/read?item=a&b=1#notes"
+            task = dict(id="a", title="Read", notes="Notes: [" + host + "](" + url + ")",
+                        attachments=[{"url": url}])
+            self.assertEqual(link_shortcuts([task]), {"a": source})
+            self.assertTrue(details(task)["direct"])
+            task["title"] = "https://example.com/other"
+            self.assertEqual(link_shortcuts([task]), {"a": "multiple"})
+            self.assertFalse(details(task)["direct"])
+        self.assertEqual(link_shortcuts([dict(id="a", attachments=[{"url": "https://github.com/x"}]),
+                                         dict(id="b", title="http://example.org"), dict(id="c"),
+                                         dict(id="d", isDone=True, notes="https://notion.so")]),
+                         {"a": "github", "b": "web"})
+
+    def test_inbox_replay_checks_calendar_and_timer(self):
+        from datetime import timedelta
+        client = _MockSpClient()
+        task = client.request("POST", "/tasks", {"title": "Test"})
+        stamp = sp_tasks.now()
+        day = stamp.astimezone(sp_tasks.get_zone(self.cfg["timezone"])).date()
+        payload = dict(expectedDay="", dueDay=day.isoformat(), inboxDay=day.isoformat(), zone=self.cfg["timezone"])
+
+        def replay(at=stamp):
+            return sp_tasks._inbox_patch(client, "/tasks/" + task["id"], task["id"], payload, at.isoformat())
+
+        self.assertFalse(replay(stamp - timedelta(minutes=4)))
+        payload["inboxDay"] = (day - timedelta(days=1)).isoformat()
+        self.assertFalse(replay())
+        payload["inboxDay"] = day.isoformat()
+        client.current_task_id = task["id"]
+        self.assertFalse(replay())
+        client.current_task_id = ""
+        for key in ("isDone", "reminderId", "plannedAt", "parentId", "subTaskIds"):
+            task[key] = True
+            self.assertFalse(replay())
+            del task[key]
+        task["dueDay"] = day.isoformat()
+        self.assertTrue(replay())
+        self.assertFalse(any(method == "PATCH" for method, _, _ in client.calls))
+
+    def test_inbox_round_trip_and_concurrent_schedule(self):
+        from lifeprint.planner import change
+        client = _MockSpClient()
+        task = client.request("POST", "/tasks", {"title": "Đọc sách", "projectId": "books"})
+        task.update(notes="retain", deadlineDay="2099-10-10", timeEstimate=123000)
+
+        def sync():
+            sp_tasks.sync_tasks_state(self.db, self.paths, self.cfg, rest_client=client)
+            return snapshot(self.db, self.cfg)
+
+        def move(snap, expected, source=None):
+            t = snap["tasks"]
+            change(self.db, self.paths, self.cfg, dict(op="pulse", id=task["id"], day=snap["today"],
+                   action="backlog" if expected else "schedule", expected=expected,
+                   source=source or t["sourceKey"], current=t["currentTaskId"], sampled=t["sampled"]))
+
+        snap = sync()
+        day = snap["today"]
+        with self.assertRaises(ValueError):
+            move(snap, "", "wrong-source")
+        move(snap, "")
+        with self.assertRaises(ValueError):
+            move(snap, "")
+        snap = sync()
+        self.assertEqual(task["dueDay"], day)
+        move(snap, day)
+        snap = sync()
+        self.assertIsNone(task["dueDay"])
+        self.assertEqual(snap["tasks"]["items"][0]["dueDay"], "")
+        task["dueDay"] = day
+        client.current_task_id = task["id"]
+        snap = sync()
+        self.assertEqual(snap["tasks"]["items"][0]["dueDay"], day)
+        with self.assertRaises(ValueError):
+            move(snap, day)
+        client.current_task_id = ""
+        task["dueWithTime"] = 1800000000000
+        with self.assertRaises(ValueError):
+            move(sync(), day)
+        del task["dueWithTime"]
+        move(sync(), day)
+        task["dueDay"] = "2099-01-01"
+        snap = sync()
+        self.assertEqual(snap["tasks"]["items"][0]["dueDay"], "2099-01-01")
+        self.assertTrue(snap["tasks"]["attention"])
+        self.assertEqual([body for method, _, body in client.calls if method == "PATCH"],
+                         [{"dueDay": day}, {"dueDay": None}])
+        self.assertEqual((task["projectId"], task["notes"], task["deadlineDay"], task["timeEstimate"]),
+                         ("books", "retain", "2099-10-10", 123000))
+
+    def test_pulse_reuses_planner_queue_and_checks_remote_identity(self):
+        from lifeprint.planner import change
+        client = _MockSpClient()
+
+        def sync():
+            sp_tasks.sync_tasks_state(self.db, self.paths, self.cfg, rest_client=client)
+            return snapshot(self.db, self.cfg)
+
+        def pulse(snap, op, target):
+            tasks = snap["tasks"]
+            change(self.db, self.paths, self.cfg, dict(op="pulse", action=op, id=target, day=snap["today"],
+                   current=tasks["currentTaskId"], sampled=tasks["sampled"]))
+
+        snap = sync()
+        for title in ("Same title", "Same title"):
+            sp_tasks.perform_task_action(self.db, self.paths, self.cfg, "add", title=title, due_day=snap["today"])
+            snap = sync()
+        first, second = [x["id"] for x in client.tasks]
+        pulse(snap, "track", first)
+        with self.assertRaises(ValueError):
+            change(self.db, self.paths, self.cfg, dict(op="start", kind="task", target=first, work=25, rest=5))
+        with self.assertRaises(ValueError):
+            pulse(snap, "track", second)
+        active = sync()
+        self.assertEqual(active["tasks"]["currentTaskId"], first)
+        with self.assertRaises(ValueError):
+            pulse(snap, "stop", first)
+        client.tasks[0]["timeSpent"] = 78000
+        pulse(active, "stop", first)
+        paused = sync()
+        self.assertFalse(client.current_task_id)
+        self.assertEqual(sum(t["timeSpent"] for t in paused["tasks"]["items"]), 78000)
+        pulse(paused, "track", first)
+        pulse(sync(), "track", second)
+        self.assertEqual(sync()["tasks"]["currentTaskId"], second)
+        pulse(sync(), "toggle", second)
+        snap = sync()
+        self.assertFalse(client.current_task_id)
+        self.assertTrue(client.tasks[1]["isDone"])
+        self.assertFalse(client.tasks[0]["isDone"])
+        pulse(snap, "track", first)
+        active = sync()
+        pulse(active, "stop", first)
+        client.current_task_id = "changed-externally"
+        self.assertTrue(sync()["tasks"]["attention"])
+        self.assertEqual(client.current_task_id, "changed-externally")
+
+    def test_pulse_complete_another_task_does_not_stop_tracking(self):
+        from lifeprint.config import now
+        from lifeprint.planner import change
+        client = _MockSpClient(initial_tasks=[dict(id=i, title="Same") for i in ("a", "b")],
+                               current_task_id="a")
+        sp_tasks.sync_tasks_state(self.db, self.paths, self.cfg, rest_client=client)
+        snap = snapshot(self.db, self.cfg)
+        for task in client.tasks:
+            task["dueDay"] = snap["today"]
+        change(self.db, self.paths, self.cfg, dict(op="pulse", action="toggle", id="b",
+               day=snap["today"], current="a", sampled=snap["tasks"]["sampled"]))
+        sp_tasks.flush_pending_ops(self.db, client)
+        self.assertEqual([(m, path) for m, path, _ in client.calls if m != "GET"], [("PATCH", "/tasks/b")])
+        self.assertTrue(client.tasks[1]["isDone"])
+        client.tasks[1]["doneOn"] = int(now().timestamp()*1000)
+        sp_tasks.sync_tasks_state(self.db, self.paths, self.cfg, rest_client=client)
+        tasks = snapshot(self.db, self.cfg)["tasks"]
+        self.assertEqual(tasks["currentTaskId"], "a")
+        self.assertEqual(next(x for x in tasks["items"] if x["id"] == "b")["doneDay"], snap["today"])
+
+    def test_pulse_quick_add_through_cli_stdin(self):
+        from lifeprint.sp_scope import provider_scope
+        client = _MockSpClient()
+        sp_tasks.sync_tasks_state(self.db, self.paths, self.cfg, rest_client=client)
+        snap = snapshot(self.db, self.cfg)
+        req = dict(op="pulse", action="add", title="Ôn tập", day=snap["today"], source=provider_scope(self.cfg))
+        with patch.object(Paths, "current", return_value=self.paths):
+            configure(self.paths, {"timezone": "Asia/Ho_Chi_Minh"})
+            with patch("sys.stdin", io.StringIO(json.dumps(req))):
+                self.assertTrue(cli.main(["planner", "-"])["ok"])
+            with patch("sys.stdin", io.StringIO(json.dumps(dict(req, source="different")))):
+                with self.assertRaises(ValueError):
+                    cli.main(["planner", "-"])
+        sp_tasks.sync_tasks_state(self.db, self.paths, self.cfg, rest_client=client)
+        self.assertEqual([(t["title"], t["dueDay"]) for t in client.tasks], [("Ôn tập", snap["today"])])
 
     def test_color_normalization_and_config_validation(self):
         self.assertEqual(sp_tasks.normalize_sp_color("#abc"), "#AABBCC")

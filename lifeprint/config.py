@@ -66,7 +66,7 @@ def theme_bg_rgb(theme_name="dark"):
         return THEME_CUSTOM_PALETTES[name][0]
     return (1.0, 1.0, 1.0) if is_light_theme(name) else (0.039, 0.039, 0.039)
 DEFAULTS = {
-    "enabled": True, "auto-sync": True, "timezone": "", "chess-provider": "chess.com",
+    "enabled": True, "auto-sync": True, "timezone": "", "chess-provider": "chess.com", "chess-filter": "all",
     "chesscom-user": "", "lichess-user": "", "anki-decks": "", "anki-rollover": 4,
     "anki-all-types": True, "anki-port": 8765, "github-user": "",
     "journal-vault": "", "interval-journal": 60,
@@ -154,8 +154,10 @@ def validate(cfg):
     for k, default in DEFAULTS.items():
         if type(cfg[k]) is not type(default) or isinstance(default, str) and len(cfg[k]) > 8192:
             raise ValueError("Invalid value for " + k)
-    if cfg["chess-provider"] not in ("chess.com", "lichess"):
-        raise ValueError("Select chess.com or lichess.")
+    if cfg["chess-provider"] not in ("chess.com", "lichess", "both"):
+        raise ValueError("Choose a chess provider.")
+    if cfg["chess-filter"] not in ("all", "chess.com", "lichess"):
+        raise ValueError("Choose All, Chess.com or Lichess.")
     for path_key, label in (("journal-vault", "Obsidian vault"), ("readest-path", "Readest statistics path"),
                             ("super-productivity-path", "Super Productivity backup path"),
                             ("activitywatch-path", "ActivityWatch database")):

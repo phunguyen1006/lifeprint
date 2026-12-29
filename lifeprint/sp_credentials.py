@@ -12,20 +12,21 @@ from .inputs import decode_json, read_input
 ATTRS = ["service", "lifeprint", "account", "super-productivity"]
 
 
-def _attributes(paths):
+def _attributes(paths, account=ATTRS[3]):
     # Preserve the installed default keyring entry. Staging and other XDG
     # profiles must never inherit the default profile's remote write access.
     config = paths.config.resolve()
     if config == (Path.home() / ".config/lifeprint").resolve():
-        return ATTRS
+        return [*ATTRS[:3], account]
     profile = sha256(str(config).encode()).hexdigest()
-    return [*ATTRS[:3], ATTRS[3] + "-" + profile]
+    return [*ATTRS[:3], account + "-" + profile]
 
 
 def _secret_tool(action, attrs, **kwargs):
+    label_name = "Lichess" if attrs[3].startswith("lichess") else "Super Productivity"
     tool = shutil.which("secret-tool")
     if tool:
-        label = ["--label=Lifeprint Super Productivity"] if action == "store" else []
+        label = ["--label=Lifeprint " + label_name] if action == "store" else []
         command = [tool, action, *label, *attrs]
     else:
         command = [sys.executable, "-m", "lifeprint.sp_credentials", action, *attrs]
@@ -33,9 +34,9 @@ def _secret_tool(action, attrs, **kwargs):
                           timeout=25 if action == "store" else 5, **kwargs)
 
 
-def lookup(paths):
+def lookup(paths, account=ATTRS[3]):
     try:
-        result = _secret_tool("lookup", _attributes(paths))
+        result = _secret_tool("lookup", _attributes(paths, account))
         value = result.stdout.strip()
         if result.returncode == 0 and value.isascii() and value.isprintable():
             return value
@@ -44,17 +45,26 @@ def lookup(paths):
     return ""
 
 
-def store(paths, token):
+def store(paths, token, account=ATTRS[3]):
     token = token.strip()
     if not token or not token.isascii() or not token.isprintable() or len(token) > 8192:
-        raise ValueError("Enter a valid Super Productivity Access Token.")
+        raise ValueError("Enter a valid access token.")
     try:
-        result = _secret_tool("store", _attributes(paths), input=token)
-        if result.returncode == 0 and lookup(paths) == token:
+        result = _secret_tool("store", _attributes(paths, account), input=token)
+        if result.returncode == 0 and lookup(paths, account) == token:
             return
     except (OSError, subprocess.SubprocessError):
         pass
     raise ValueError("Could not save the token. Unlock your keyring and try again.")
+
+
+def clear_lichess(paths):
+    try:
+        if _secret_tool("clear", _attributes(paths, "lichess")).returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    raise ValueError("No Lichess token was removed. Check your keyring.")
 
 
 def migrate(paths, *, authoritative=False):
@@ -90,20 +100,24 @@ if __name__ == "__main__":
         if len(sys.argv) != 6:
             sys.exit(1)
         attrs = sys.argv[2:]
-        if attrs[:3] != ATTRS[:3] or (attrs[3] != ATTRS[3] and not attrs[3].startswith(ATTRS[3] + "-")):
+        if attrs[:3] != ATTRS[:3] or not any(
+                attrs[3] == key or attrs[3].startswith(key + "-") for key in (ATTRS[3], "lichess")):
             sys.exit(1)
+        label = "Lifeprint Lichess" if attrs[3].startswith("lichess") else "Lifeprint Super Productivity"
         attributes = dict(zip(attrs[::2], attrs[1::2]))
         if sys.argv[1] == "lookup":
             result = Secret.password_lookup_sync(None, attributes, None)
             if not result:
                 sys.exit(1)
             print(result)
+        elif sys.argv[1] == "clear" and attrs[3].startswith("lichess"):
+            sys.exit(0 if Secret.password_clear_sync(None, attributes, None) else 1)
         elif sys.argv[1] == "store":
             token = sys.stdin.read(8193)
             if not token or not token.isascii() or not token.isprintable() or len(token) > 8192:
                 sys.exit(1)
             sys.exit(0 if Secret.password_store_sync(
-                None, attributes, Secret.COLLECTION_DEFAULT, "Lifeprint Super Productivity", token, None
+                None, attributes, Secret.COLLECTION_DEFAULT, label, token, None
             ) else 1)
         else:
             sys.exit(1)

@@ -20,6 +20,16 @@ class InstallSafety(unittest.TestCase):
         self.db = self.inst.data / 'lifeprint.sqlite3'
         self.inst.prepare_storage()
 
+    def test_pulse_only_appends_and_removes_its_own_applet(self):
+        panels = ["2:1:bottom", "1:0:top"]
+        before = ["panel1:left:4:anki-pulse@phu:22", "panel1:right:0:tray-overflow@phu:24"]
+        after, counter = deploy.panel_entries(before, panels, 3, True)
+        self.assertEqual(after, before + ["panel1:center:0:lifeprint-pulse@phu:25"])
+        self.assertEqual(deploy.panel_entries(after, panels, counter, True), (after, 26))
+        self.assertEqual(deploy.panel_entries(after, panels, counter, False), (before, 26))
+        with self.assertRaises(RuntimeError):
+            deploy.panel_entries(before, panels[:1], 26, True)
+
     def old_profile(self):
         with contextlib.closing(sqlite3.connect(self.db)) as db:
             db.executescript(database.BASE + "PRAGMA user_version=1;")
@@ -106,7 +116,7 @@ class InstallSafety(unittest.TestCase):
 
     def test_chrome_first_run_after_install_is_optional_and_foreign_host_is_left_alone(self):
         self.inst.stage = None
-        with (patch.object(self.inst, "start"), patch.object(self.inst, "activation"),
+        with (patch.object(self.inst, "start"), patch.object(self.inst, "activation"), patch.object(self.inst, "panel"),
               patch.object(self.inst, "bus", return_value=False)):
             self.inst.install_files(None)
             self.assertFalse((self.inst.app / ".bridge-registered").exists())

@@ -109,6 +109,7 @@ def extract_window_events_analytics(
     chess_providers = Counter()
     chess_day_counts = Counter()
     chess_wdl = Counter()
+    chess_modes = {}
     chess_ratings_by_mode = defaultdict(list)
 
     anki_ratings = Counter()
@@ -169,14 +170,21 @@ def extract_window_events_analytics(
             if src == "chess" and cnt > 0:
                 speed = str(meta.get("speed") or "Unknown").strip().title()
                 provider = str(meta.get("provider") or "Chess").strip()
+                provider = {"chesscom": "Chess.com", "lichess": "Lichess"}.get(provider, provider)
                 chess_speeds[speed] += cnt
                 chess_providers[provider] += cnt
                 chess_day_counts[ev["local_date"]] += cnt
                 res_val = str(meta.get("result") or "").strip().lower()
+                group = chess_modes.setdefault((provider, speed), dict(
+                    provider=provider, speed=speed, games=0, win=0, draw=0, loss=0, rating=None))
+                group["games"] += cnt
                 if res_val in ("win", "draw", "loss"):
+                    group[res_val] += cnt
                     chess_wdl[res_val.title()] += cnt
                 rating_val = meta.get("rating")
-                if isinstance(rating_val, int) and rating_val > 0:
+                if type(rating_val) is int and rating_val > 0:
+                    # Rows are chronological. Ratings are specific to site and time control.
+                    group["rating"] = rating_val
                     chess_ratings_by_mode[speed].append({"date": ev["local_date"], "rating": rating_val})
 
             elif src == "anki" and ev["kind"] == "event" and cnt > 0:
@@ -260,6 +268,18 @@ def extract_window_events_analytics(
         readest_books=readest_books,
         journal_ratings=journal_ratings,
     )
+    details["chess"]["modes"] = sorted(chess_modes.values(), key=lambda r: (r["provider"], -r["games"], r["speed"]))
+    totals = {}
+    for group in details["chess"]["modes"]:
+        provider = group["provider"]
+        total = totals.setdefault(provider, dict(provider=provider, speed="All", games=0, win=0, draw=0,
+                                                 loss=0, rating=None))
+        for metric in ("games", "win", "draw", "loss"):
+            total[metric] += group[metric]
+    details["chess"]["platforms"] = list(totals.values())
+    for group in [*details["chess"]["modes"], *totals.values()]:
+        known = group["win"] + group["draw"] + group["loss"]
+        group["win_pct"] = round(group["win"] * 100 / known, 1) if known else None
     return {"hourly": hourly_by_src, "punchcard": punch_by_src}, details
 
 
@@ -501,8 +521,7 @@ def _assemble_source_details(
         "ratings_by_mode": dict(chess_ratings_by_mode),
         "schema_note": (
             "" if (chess_wdl and chess_ratings_by_mode) else
-            "Cached Lifeprint game events store completion timestamp, time control, opponent pair, and provider; "
-            "rating and result history appear only when present in event metadata."
+            "Results and ratings are shown only when reported for your account."
         ),
         "series": chess_series,
     }

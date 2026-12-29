@@ -16,9 +16,10 @@ from .super_productivity import MAX_BACKUP_BYTES, backup_tasks, file_stamp, late
 from ..sp_activity import forget_completion, remember_completion, tag_ids
 from ..sp_scope import (PENDING, TIMER_EXPIRED, activate_provider, active_scope, provider_scope,
                         queue_change, remove_change, retire)
-from ..config import file_lock, now
+from ..config import file_lock, get_zone, now
 from ..sp_credentials import lookup
 from ..database import transaction, valid_day
+from ..task_details import link_shortcuts
 from ..inputs import decode_json, read_input
 
 DEFAULT_PROJECT_COLOR = "#90BBA5"
@@ -196,6 +197,8 @@ def extract_tasks_from_backup(backup_obj):
 def extract_tasks_from_rest(client):
     """Fetch live active projects, active tasks (including done), and current tracking ID."""
     status_data = client.request("GET", "/status")
+    if not isinstance(status_data, dict) or "currentTaskId" not in status_data:
+        raise SyncError("error", "Could not verify the current Super Productivity timer.")
     proj_list = client.request("GET", "/projects")
     task_list = client.request("GET", "/tasks?source=active&includeDone=true")
     if (not isinstance(proj_list, list) or not isinstance(task_list, list)
@@ -224,13 +227,17 @@ def extract_tasks_from_rest(client):
             tasks.append(row)
 
     current_id = (status_data or {}).get("currentTaskId") if isinstance(status_data, dict) else None
-    return projects, tasks, (str(current_id) if current_id else ""), task_list
+    return projects, tasks, (str(current_id) if current_id else ""), task_list, bool(status_data.get("trackingOnOtherDevice"))
 
 
-def _set_api_state(db, *, connected, configured=False, error="", current_task_id="", source_mode="backup"):
+def _set_api_state(db, *, connected, configured=False, error="", current_task_id="", source_mode="backup", other_device=False, inbox_excluded=(), link_sources=None):
     payload = json.dumps(
         {
             "connected": bool(connected),
+            "sampled": now().timestamp(),
+            "other_device": other_device,
+            "link_sources": link_sources or {},
+            "inbox_excluded": inbox_excluded,
             "configured": bool(configured or connected),
             "error": str(error or "")[:240],
             "current_task_id": str(current_task_id or ""),
@@ -313,7 +320,7 @@ def _apply_pending_overlay(db, target_url):
                 db.execute("UPDATE sp_tasks SET project_id=? WHERE id=?", (payload["projectId"], tid))
             if "title" in payload:
                 db.execute("UPDATE sp_tasks SET title=? WHERE id=?", (payload["title"], tid))
-            if "dueDay" in payload:
+            if "dueDay" in payload and not ("expectedDay" in payload and row["state"] == "attention"):
                 db.execute("UPDATE sp_tasks SET due_day=? WHERE id=?", (payload["dueDay"] or "", tid))
 
 
@@ -418,6 +425,29 @@ def _mark(db, seq, state, message="", baseline=None):
                    (state, message, json.dumps(sorted(baseline)), seq))
 
 
+def _timed(task):
+    return any(task.get(key) for key in ("dueWithTime", "plannedAt", "hasPlannedTime", "reminderId"))
+
+
+def _inbox_patch(client, path, target, payload, created):
+    # Never replay a day change over a newer schedule, reminder or active timer.
+    task = client.request("GET", path)
+    if (not isinstance(task, dict) or task.get("id") != target or task.get("isDone")
+            or task.get("parentId") or task.get("subTaskIds") or _timed(task)):
+        return False
+    day = task.get("dueDay") or ""
+    if day == (payload["dueDay"] or ""):
+        return True
+    status = client.request("GET", "/status")
+    if (now().astimezone(get_zone(payload["zone"])).date().isoformat() != payload["inboxDay"]
+            or day != payload["expectedDay"] or not isinstance(status, dict) or "currentTaskId" not in status
+            or status["currentTaskId"] == target or status.get("trackingOnOtherDevice")
+            or not 0 <= (now() - datetime.fromisoformat(created)).total_seconds() <= 150):
+        return False
+    client.request("PATCH", path, body={"dueDay": payload["dueDay"]})
+    return True
+
+
 def _flush_pending_ops(db, client, target_url, scope):
     rows = db.execute(PENDING + " WHERE s.value=? AND o.target_url=? ORDER BY o.seq",
                       (scope, target_url)).fetchall()
@@ -468,11 +498,17 @@ def _flush_pending_ops(db, client, target_url, scope):
                                          SELECT 1 FROM sp_task_id_map WHERE remote_id=?""", (real_id,) * 3).fetchone()):
                     raise RequestError("error", "Unconfirmed task creation.", uncertain=True)
             elif op == "patch":
-                client.request("PATCH", f"/tasks/{urllib.parse.quote(target, safe='')}", body=payload)
+                path = f"/tasks/{urllib.parse.quote(target, safe='')}"
+                if "expectedDay" in payload:
+                    if not _inbox_patch(client, path, target, payload, row["created_at"]):
+                        _mark(db, seq, "attention", "Schedule changed or request expired. Check Super Productivity.")
+                        continue
+                else:
+                    client.request("PATCH", path, body=payload)
             elif op in ("track", "stop"):
-                if payload.get("focus"):
+                if payload.get("focus") or "expected" in payload:
                     status = client.request("GET", "/status")
-                    if not isinstance(status, dict):
+                    if not isinstance(status, dict) or "currentTaskId" not in status:
                         raise SyncError("error", "Could not verify the active task.")
                     active = status.get("currentTaskId")
                     if (op == "stop" and not active) or (op == "track" and active == target):
@@ -480,7 +516,13 @@ def _flush_pending_ops(db, client, target_url, scope):
                             _finish_operation(db, row)
                         processed += 1
                         continue
-                    if (op == "stop" and active != target) or (op == "track" and active and active != target):
+                    if "expected" in payload:
+                        conflict = (active or "") != payload["expected"] or status.get("trackingOnOtherDevice")
+                        clock = db.execute("SELECT value FROM app_state WHERE key='focus'").fetchone()
+                        conflict = conflict or (clock and json.loads(clock[0]))
+                    else:
+                        conflict = (op == "stop" and active != target) or (op == "track" and active and active != target)
+                    if conflict:
                         _mark(db, seq, "attention", "Focus changed in Super Productivity. Check the active timer.")
                         continue
                 endpoint = "/task-control/stop" if op == "stop" else "/task-control/current"
@@ -637,6 +679,8 @@ def sync_tasks_state(db, paths, cfg, *, backup_data=None, rest_client=None):
         except SyncError as exc:
             api_err = str(exc)
 
+    # Only a UI hint crosses the snapshot boundary. Verify again on click.
+    shortcuts = link_shortcuts(live[3]) if live else {}
     with transaction(db):
         if active_scope(db) != scope:
             raise SyncError("disconnected", "The Super Productivity source changed during sync.")
@@ -644,7 +688,7 @@ def sync_tasks_state(db, paths, cfg, *, backup_data=None, rest_client=None):
         mode = "live" if prior_live else "cached"
         current_id = ""
         if live:
-            projects, tasks, current_id, records = live
+            projects, tasks, current_id, records, other_device = live
             _replace_tasks_cache(db, projects, tasks)
             mode = "live"
         elif backup and not prior_live:
@@ -658,14 +702,17 @@ def sync_tasks_state(db, paths, cfg, *, backup_data=None, rest_client=None):
             _write_work(db, _timelines(records))
         _apply_pending_overlay(db, cfg["sp-api-url"])
         _set_api_state(db, connected=bool(live), configured=bool(token), error=api_err,
-                       current_task_id=current_id, source_mode=mode)
+                       current_task_id=current_id, source_mode=mode, other_device=bool(live and other_device),
+                       link_sources=shortcuts,
+                       inbox_excluded=[r["id"] for r in records if _timed(r) or r.get("subTaskIds")]
+                       if live else _get_api_state(db).get("inbox_excluded", []))
     if live:
         return {"connected": True, "mode": "live", "projects": len(projects), "tasks": len(tasks)}
     return {"connected": False, "mode": mode, "error": api_err}
 
 
 def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, project_id=None,
-                        due_day=None, done=None):
+                        due_day=None, done=None, pulse=None):
     """Apply the local projection and schedule the service to send the change."""
     if action in ("track", "stop"):
         if not _get_api_state(db).get("connected"):
@@ -684,6 +731,10 @@ def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, pro
         payload = {"title": clean_title, "projectId": clean_proj}
         if clean_due:
             payload["dueDay"] = clean_due
+    elif pulse is not None and action in ("schedule", "backlog"):
+        op, target_id = "patch", str(task_id)
+        payload = {"dueDay": pulse["day"] if action == "schedule" else None,
+                   "expectedDay": pulse.get("expected"), "inboxDay": pulse["day"], "zone": cfg["timezone"]}
     elif action == "toggle":
         if not task_id:
             raise ValueError("Missing task ID.")
@@ -698,6 +749,39 @@ def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, pro
         raise ValueError("Unsupported task action.")
 
     with transaction(db):
+        if pulse is not None:
+            # Validate the displayed sample under the same lock used to enqueue the action.
+            from ..focus import state
+            api = _get_api_state(db)
+            current = api.get("current_task_id", "")
+            sampled = api.get("sampled", 0)
+            if (not cfg["enabled"] or not api.get("connected") or api.get("other_device")
+                    or sampled != pulse.get("sampled") or not 0 <= now().timestamp() - sampled <= 150
+                    or active_scope(db) != provider_scope(cfg) or state(db, "focus")
+                    or current != pulse.get("current") or (op == "stop" and current != target_id)):
+                raise ValueError("Timer changed or offline. Refresh Lifeprint first.")
+            if db.execute(PENDING + """ WHERE s.value=? AND (o.task_id=? OR
+                    (o.op IN ('track','stop') AND o.state!='attention'))""",
+                    (provider_scope(cfg), target_id)).fetchone():
+                raise ValueError("Wait for the previous change or check the Tasks queue.")
+            if not target_id or target_id.startswith("pending:") or not db.execute(
+                    "SELECT 1 FROM sp_tasks WHERE id=? AND is_done=0", (target_id,)).fetchone():
+                raise ValueError("Task changed. Refresh Lifeprint first.")
+            if op != "stop" and db.execute(
+                    "SELECT 1 FROM sp_tasks WHERE parent_id=? AND is_done=0", (target_id,)).fetchone():
+                raise ValueError("Choose an unfinished subtask first.")
+            if "expectedDay" in payload:
+                task = db.execute("SELECT due_day,parent_id FROM sp_tasks WHERE id=?", (target_id,)).fetchone()
+                due = task["due_day"] or ""
+                if (pulse.get("source") != provider_scope(cfg) or target_id == current or task["parent_id"]
+                        or target_id in api.get("inbox_excluded", ()) or due != payload["expectedDay"]
+                        or due > pulse["day"] or bool(due) != (action == "backlog")):
+                    raise ValueError("Task changed. Refresh Task Inbox first.")
+            if op == "patch" and current == target_id:
+                # Operations for one ID are sent in sequence. A failed stop blocks completion.
+                queue_change(db, cfg, "stop", target_id, {"expected": current}, now().isoformat())
+            if op in ("track", "stop"):
+                payload["expected"] = current
         if op != "add" and target_id.startswith("pending:"):
             mapping = db.execute("SELECT remote_id FROM sp_task_id_map WHERE local_id=? AND target_url=?",
                                  (target_id, cfg["sp-api-url"])).fetchone()

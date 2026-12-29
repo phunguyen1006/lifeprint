@@ -1,0 +1,15 @@
+{
+  "priority": {"type":"generic","default":""},
+  "appearance": {"type":"header","description":"Appearance"},
+  "theme": {"type":"combobox","default":"auto","description":"Popup theme","options":{"Auto (match panel)":"auto","Light":"light","Dark":"dark"}},
+  "task-options": {"type":"header","description":"Tasks"},
+  "drag": {"type":"switch","default":true,"description":"Drag and drop"},
+  "quick": {"type":"switch","default":true,"description":"Quick Add"},
+  "inbox": {"type":"switch","default":true,"description":"Backlog"},
+  "undo": {"type":"switch","default":true,"description":"Undo completion (5 seconds)"},
+  "smart": {"type":"switch","default":true,"description":"Smart Sync"},
+  "advance": {"type":"switch","default":false,"description":"Auto Next"},
+  "panel-options": {"type":"header","description":"Panel"},
+  "privacy": {"type":"switch","default":false,"description":"Hide task names on the panel"},
+  "estimates": {"type":"switch","default":true,"description":"Show estimates on the panel"}
+}

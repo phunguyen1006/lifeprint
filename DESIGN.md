@@ -18,7 +18,7 @@ Use Cinnamon and Pango typography on the desklet. Keep the dashboard’s bundled
 
 ## Components and behavior
 
-- **Shell.** Use Lifeprint, Heatmaps, Calendar, Tasks and Habits in that order. Lifeprint opens Today. Underline the active tab, including Lifeprint, on a shared baseline. The contextual view selector uses a low-emphasis fill. Keep navigation separate from commands. Use one toolbar wrap threshold across tabs, including both Day and Today labels. Size the Cinnamon host and inner frame together. Keep the same frame, content origin and gutters across workspaces. Scroll long lists inside the frame.
+- **Shell.** Use Lifeprint, Heatmaps, Calendar, Tasks and Habits in that order. Lifeprint opens Today. Display → Desktop tabs controls visibility without changing the order. Keep at least one tab visible. Underline the active tab, including Lifeprint, on a shared baseline. The contextual view selector uses a low-emphasis fill. Keep navigation separate from commands. Use one toolbar wrap threshold across tabs, including both Day and Today labels. Size the Cinnamon host and inner frame together. Keep the same frame, content origin and gutters across workspaces. Scroll long lists inside the frame.
 - **Heatmaps.** Fit every enabled source, the summary, and the intensity legend within the monitor work area. Center the grid at the width used by its cells. Align headings and chart origins, with equal spacing between rows. Preserve source order, period, and theme preferences. Use additional columns on short displays when the preferred layout would make day cells unreadable. Hover, keyboard focus, Today, and a pinned date each have a distinct treatment. Dates with unavailable recordings use the underlying source semantics.
 - **Control states.** Keep tabs and buttons visually static when the pointer passes over them. Use fills and focus rings for press, selection, and keyboard focus while keeping the control bounds fixed.
 - **Calendar.** Keep date navigation close to Calendar controls. Position the current-time line and overlapping events using their actual times. Use a color stripe and readable text. Expose event details via both the grid and the list.
@@ -31,6 +31,14 @@ Use Cinnamon and Pango typography on the desklet. Keep the dashboard’s bundled
 - **Keyboard.** Within the desklet, Ctrl+K opens commands; arrows select, Enter runs, and Escape restores focus. In heatmaps, arrows move the day, Home returns to Today, and Enter uses the configured click action. Text-entry fields keep their native keys.
 - **Feedback.** Retain the last good snapshot during sync. Name errors and recovery actions. Prefer immediate feedback for daily actions. Keep motion optional and brief. Reuse unchanged rows and charts, render visible tasks first, and pause deferred work when the list is hidden. Keep data refreshes independent of changes to sync timestamps.
 - **Desktop verification.** Test at 1366×768 and a larger size. Check both light and dark contrast and a narrow layout. Use isolated Demo fixtures for publishable screenshots.
+
+## Lifeprint Pulse
+
+Use one monochrome task action for links or notes. Single links use a recognizable source icon or an outward arrow. A list opens a chooser with host names and URLs. The info icon opens notes. Right-click any of these icons to read details. Keep tracking, completion and scheduling separate.
+
+Backlog is a collapsed row beneath Today. Expand it in place with a search field, muted project names and three to five results per page depending on the space taken by Today. Show return actions only while expanded.
+
+Reserve the middle of the top panel for one ellipsized title and a clock with stable digits. Use only black, white and neutral grays in Pulse. Show remaining / total on the panel and beside Today and keep Refresh and the Settings gear in the header even when offline. Align playback, completion and next actions with the current task. Separate queue completion, title activation and reordering. Keep the running timer pinned. Use a single drag handle per movable row and keep arrow controls available in Settings. Keep Quick Add and Undo inside the popup. Give every icon button an accessible name, a tooltip and a visible focus state. Invert the main playback button and selected theme. Keep Auto, Light and Dark labeled, and show switch state through thumb position. Update digits in place and keep task names private until the popup opens when privacy is enabled.
 
 ## Daily planner
 

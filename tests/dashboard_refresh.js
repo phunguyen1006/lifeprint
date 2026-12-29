@@ -144,5 +144,11 @@ async function checkDashboardRefresh() {
   await until(() => !source.isConnected, 'Late summary did not trigger a full render');
   check(requests.length === before + 2 && !last().has('details') && find('.js-src-tab'),
     'Late summary replaced the details');
+  click('.js-src-tab[data-src=chess]');
+  await until(() => find('.chess-results tbody tr'), 'Missing chess table');
+  const chess = find('.chess-results');
+  check(chess.querySelectorAll('tbody tr').length === 2 &&
+    ['Chess.com','Lichess','100%','1502'].every(text => chess.innerText.includes(text)),
+    'Missing platform, rating or win rate');
   return true;
 }

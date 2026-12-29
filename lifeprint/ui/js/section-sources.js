@@ -26,6 +26,28 @@
     );
   }
 
+  function chessResults(modes, platforms) {
+    if (!modes?.length) return '';
+    const records = platforms.flatMap(total => {
+      const group = modes.filter(m => m.provider === total.provider);
+      return group.length > 1 ? [total, ...group] : group;
+    });
+    const rows = records.map(m => {
+      const known = m.win + m.draw + m.loss;
+      return '<tr><td>' + global.LP_UI.esc(m.provider) + '</td><td>' + global.LP_UI.esc(m.speed) +
+        '</td><td class="num tnum">' + global.LP_UI.fmtNum(m.games) +
+        '</td><td class="num tnum">' + (known ? [m.win, m.draw, m.loss].join(' / ') : '—') +
+        '</td><td class="num tnum">' + (m.win_pct == null ? '—' : m.win_pct + '%') +
+        '</td><td class="num tnum">' + (m.rating ?? '—') + '</td></tr>';
+    }).join('');
+    return '<div class="panel" style="margin-top:14px"><div class="panel-header"><div class="panel-title-wrap">' +
+      '<h4 class="panel-title">Results by platform</h4>' +
+      '<p class="panel-subtitle">Win rate uses known results. Rating is the latest recorded for each time control in this period.</p>' +
+      '</div></div><div style="overflow-x:auto"><table class="data-table chess-results"><thead><tr><th>Platform</th><th>Mode</th>' +
+      '<th class="num">Games</th><th class="num">W / D / L</th><th class="num">Win rate</th>' +
+      '<th class="num">Rating</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  }
+
   function buildDailyCumDualOption(tokens, ser, unitPlural) {
     if (!ser || !Array.isArray(ser.dates) || !ser.dates.length) return null;
     return {
@@ -260,7 +282,7 @@
           ['Avg / Play Day', global.LP_UI.fmtNum(d.avg_games_per_day), 'Max day: ' + global.LP_UI.fmtNum(d.max_day_games) + ' games'],
           ['Peak Hour', peakHrTxt, 'Local timezone'],
           ['Providers', provTxt, 'Synced archives']
-        ]) +
+        ]) + chessResults(d.modes, d.platforms) +
         '<div class="grid-2" style="margin-top:14px">' +
           '<div class="panel"><div class="panel-header"><div class="panel-title-wrap"><h4 class="panel-title">Daily & Cumulative Games</h4><p class="panel-subtitle">Click any bar to inspect match titles & links</p></div></div><div id="src-el-1" class="chart-box chart-box-sm"></div></div>' +
           '<div class="panel"><div class="panel-header"><div class="panel-title-wrap"><h4 class="panel-title">Time Control Distribution</h4><p class="panel-subtitle">Rapid, Blitz, Bullet, and Daily modes</p></div></div><div id="src-el-2" class="chart-box chart-box-sm"></div></div>' +

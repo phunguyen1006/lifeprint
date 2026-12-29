@@ -9,7 +9,7 @@ from uuid import uuid4
 from .config import get_zone, now
 from .database import productivity_days, transaction
 from .sp_activity import text_map
-from .sp_scope import active_scope, provider_scope, queue_change
+from .sp_scope import PENDING, active_scope, provider_scope, queue_change
 
 
 def state(db, key, default=None):
@@ -194,6 +194,10 @@ def control(db, paths, cfg, request, instant=None):
             clock.update(started=stamp, paused=False)
             api = state(db, "sp_api_state", {})
             if clock["phase"] == "work":
+                if api.get("other_device") or db.execute(
+                        PENDING + " WHERE s.value=? AND o.op IN ('track','stop') AND o.state!='attention'",
+                        (provider_scope(cfg),)).fetchone():
+                    raise ValueError("Wait for Super Productivity tracking to stop or sync first.")
                 if op != "start":
                     clock["title"], clock["project"] = selected(db, clock["kind"], clock["target"])
                 if not clock["remote"] and api.get("connected") and api.get("current_task_id"):

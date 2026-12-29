@@ -6,7 +6,7 @@ Click the gear button on the desklet (or run `./scripts/configure.sh`) to open S
 | --- | --- |
 | Display | Grid layout and screen sizing (`Columns`, `Rows`, `Always fit to screen`, `Lock widget position on desktop`, `Allow resizing by dragging edges on desktop`, `Width`, `Height`, `Reset automatic size`), tab switcher (`Lifeprint` / `Heatmaps` / `Calendar` / `Tasks` / `Habits`), heatmap views (`Year`, `Month`, `Week`, visibility toggles), calendar tab (`Month`, `Week`, `Plan`, weekends toggle, `Auto-hide top bar`, `Show month & weekday labels`), tasks tab default view (`Today`, `Open`, `Done`), custom **Heatmap order** (`↑` / `↓` reorderable list and reset button), enable/pause Lifeprint, show/hide individual sources and totals, display year, demo mode, tooltips, click behavior |
 | Appearance | Visual theme selector + interactive `@2x` **Theme gallery** with category filters across 14 themes (`Midnight Slate`, `Daylight Clean`, `Seamless Black`, `Seamless White`, `Soft Monochrome`, `Pure B&W (Light)`, `Pure B&W (Dark)`, `Toon Pop`, `Ink Sketch`, `Cyber Chamfer`, `Brutalist Grid`, `Retro Pixel`, `Riso Print`, `Clay Pastel`), per-source colors, opacity, desklet scale, font size, cell size, spacing, corner radius, section gap |
-| Sources | Google Calendar sync toggle & hidden calendar filter, Chess provider and usernames, AnkiConnect port/decks/rollover, Obsidian Journal vault, Readest path, Super Productivity backup path + Local REST API URL (`127.0.0.1`) & Access Token, ActivityWatch database, GitHub username, Local Git repos/email, time zone, CSV/JSON import |
+| Sources | Google Calendar sync toggle & hidden calendar filter, Chess provider, usernames, combined account filter and optional Lichess token, AnkiConnect port/decks/rollover, Obsidian Journal vault, Readest path, Super Productivity backup path + Local REST API URL (`127.0.0.1`) & Access Token, ActivityWatch database, GitHub username, Local Git repos/email, time zone, CSV/JSON import |
 | Sync | Automatic sync toggle, per-source & Google Calendar sync intervals, maximum retry delay, manual sync, diagnostics |
 
 **Grid layout and desktop resizing.** Set **Columns** (`1`–`6`) to arrange heatmaps side by side (for example `2` columns), or set **Columns** to `0` and **Rows** to `2` to automatically arrange all visible heatmaps into 2 rows. **Always fit to screen** automatically scales row heights and card width on startup or monitor changes so all visible heatmaps stay inside your monitor's usable workarea. All tabs share the same desklet size. **Lock widget position on desktop** is on by default (also toggleable from the desklet's right-click menu) to prevent accidentally dragging or moving the desklet by its top bar or edges when hovering/clicking on it. **Allow resizing by dragging edges on desktop** is off by default to prevent accidental drags; enable it when you want to drag the right edge, bottom edge, or bottom-right corner at 60 fps (`Esc` cancels an active drag; double-clicking an edge or choosing **Reset automatic size** returns to `0 × 0` auto-fit).
@@ -32,6 +32,8 @@ Open **Life Overview** from the grid beside Lifeprint, the command palette, a fo
 
 ### Display and time settings
 
+Use **Display → Desktop tabs** to show or hide Lifeprint, Heatmaps, Calendar, Tasks and Habits. Hiding the active tab opens the first visible tab. Keep at least one visible. Hidden tabs disappear from the command palette too. Tracking, sync, saved records and Statistics are unaffected.
+
 **Year selection.** Display year `0` follows the current calendar year. The `<` and `>` buttons step one year at a time down to `2023`, and clicking the year number resets to `0`. **Combined** counts how many of the six core sources (`Chess`, `Anki`, `GitHub`, `Journal`, `Readest`, `Super Productivity`) were active on each day.
 
 **Intensity thresholds.** Lifeprint normally computes the 25%, 50%, and 75% quantiles of active days in the displayed year. Journal defaults to `99, 299, 699` words. ActivityWatch defaults to `120, 240, 360` active minutes and uses progressively darker shades. Entering `2,5,10` sets the four active color levels to `1–2`, `3–5`, `6–10`, and `11+`.
@@ -55,6 +57,10 @@ lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 
 **Tasks and Habits.** Click a task title to inspect its due date, project, completion, and recorded time. The Tasks search follows the active view and project. In Today, matching overdue titles are grouped by project. Open a group to act on its individual tasks. Manage local and synced routines in [Habits](#habits).
 
+### Chess accounts
+
+Choose **Sources → Chess → Both accounts** for parallel Chess.com and Lichess sync. **Games shown when syncing both accounts** filters the displayed games while both accounts continue syncing. Public Lichess history needs only a username. **Set or remove Lichess API token (optional)** stores the token in Secret Service. See [Data sources](DATA_SOURCES.md).
+
 ## Optional sources and daily targets
 
 Under **Sources**, clear the Local Git repository list to skip polling or turn off **Sync local Git repositories** to pause while keeping the paths. Save the source settings. The display toggle controls visibility independently. Local Git and GitHub stay separate. Combined counts GitHub only. The Creation XP calculation uses the larger daily count because GitHub contribution totals lack individual commit hashes.
@@ -62,6 +68,24 @@ Under **Sources**, clear the Local Git repository list to skip polling or turn o
 Open **Life Overview → Weekly Review → Edit targets**. Set a daily minimum or maximum for any of the seven activities. Leave a field blank to remove its target. These local targets apply to all weeks, including historical weeks. They do not edit Super Productivity habits. Demo uses sample targets and cannot save changes.
 
 **Week comparison** compares the same weekdays in the preceding week. It shows changes only where both weeks have at least three matching recorded days, excluding today and future dates. A dash means that no value was recorded. An explicit zero counts as a recording. A missing day cannot satisfy a maximum. A target describes the selected measure, such as tracked minutes, without assigning a productivity score.
+
+## Lifeprint Pulse
+
+Click the middle of the top Cinnamon panel, then the **Settings** gear. Choose **Auto**, **Light** or **Dark**. Auto follows the panel. Hide titles or estimates independently. Privacy keeps the panel and tooltip generic until you open the popup.
+
+The panel shows remaining / total tasks for Today. **2/5 left** means three completed. Hover for the completed count. Today counts root tasks once. Complete unfinished children before completing the parent. Click a task name to start tracking. The checkmark completes that task. The clock shows accumulated task time, including earlier work. Focus takes precedence over provider tracking. Stop Focus before switching or completing tasks.
+
+Each feature has its own switch in Settings.
+
+- **Task details** works in Today and Backlog. A single HTTP(S) link opens in the default browser. YouTube, GitHub, Google Drive (including Docs) and Notion have dedicated icons. Other links use an outward arrow. Multiple links open a chooser. Right-click the icon to read notes, or use the info icon on tasks without links. Pulse checks the latest title, notes and URL attachments through the local Super Productivity API before opening a link. If the source type changed, review the new destination first. Only a source label is added to each snapshot item. Opening a link never starts tracking.
+- **Backlog** starts collapsed below Today. Expand it to search unscheduled tasks by title or project, with or without accents. The count reflects matching standalone tasks. Use **+** to schedule a task for today. While expanded, **−** on a Today task clears its scheduled day, including an overdue date. Deadlines and projects stay intact. Manage grouped tasks, future dates, reminders and timed schedules in Super Productivity. Active and pending tasks are read-only. The Settings switch hides the section without stopping sync.
+- **Drag and drop** moves a task by its right handle. Drop on another row, including an idle suggestion, or use Up and Down on the handle. Switch off for arrow buttons. Active timers stay pinned. Priority is local to Pulse, the source and the day.
+- **Quick Add** opens a title field with **+**. Press Enter or the checkmark to add to today's Inbox through Lifeprint's Super Productivity queue.
+- **Undo completion** delays a Pulse completion by five seconds. Click Undo to cancel. The timer continues during the delay. Reloading the applet cancels an unsubmitted completion.
+- **Smart Sync** requests a task refresh through the existing Lifeprint service after 12 seconds while tracking or viewing the popup, otherwise 30 seconds. It requires automatic sync and a live API connection. Turning it off keeps the normal provider interval.
+- **Auto Next** is off initially. When enabled, completing the featured task starts the next eligible task only after Super Productivity confirms completion and the prior timer has stopped. An offline source, changed priority, another timer or a 35-second timeout cancels the handoff.
+
+For live controls open Super Productivity with its Local REST API enabled and configure its token in Lifeprint. Review pending changes in Lifeprint Tasks. From the checkout, run `python3 scripts/deploy.py pulse-off` to remove only Pulse from the panel or `python3 scripts/deploy.py pulse-on` to restore it. Upgrades respect removal. Panel changes save the previous list in the Lifeprint backups directory as `panel.json`.
 
 ## Daily planner
 

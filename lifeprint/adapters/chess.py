@@ -12,12 +12,39 @@ FINISHED = {"mate", "resign", "stalemate", "timeout", "draw", "outoftime", "chea
             "variantEnd", "unknownFinish"}
 
 
+DRAW = {"agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient",
+        "draw", "threecheckdraw"}
+LOSS = {"checkmated", "timeout", "resigned", "lose", "abandoned", "kingofthehill", "threecheck",
+        "bughousepartnerlose", "raceLost"}
+
+
+def scope(cfg):
+    provider = cfg["chess-provider"]
+    if provider == "both":
+        provider = cfg["chess-filter"]
+    if provider == "all":
+        return f"chess:both:{cfg['chesscom-user']}:{cfg['lichess-user']}"
+    user = cfg["chesscom-user" if provider == "chess.com" else "lichess-user"]
+    return f"chess:{provider}:{user}" if user else ""
+
+
+def metadata(provider, speed, rating, result, rated):
+    data = {"provider": provider, "speed": speed or ""}
+    if type(rating) is int and rating > 0 and rated is not False:
+        data["rating"] = rating
+    if result:
+        data["result"] = result
+    return data
+
+
 def chesscom(cfg, net, history, add):
     user = cfg["chesscom-user"]
     if not user:
         raise SyncError("needs_configuration", "Enter your Chess.com username in Settings.")
     stream = "chess:chess.com:" + user
     old = history(stream)
+    if not old.get("player_stats"):
+        old = {}
     base = PUBLIC + user + "/games/"
     listing, index_tag = net.conditional_json(base + "archives", old.get("index_tag", {}))
     index = ([base + m for m in old["months"]] if listing is None else sequence(listing["archives"]))
@@ -45,17 +72,21 @@ def chesscom(cfg, net, history, add):
             black = name(game["black"]["username"])
             if user not in {white.lower(), black.lower()}:
                 raise ValueError("The game does not belong to this player.")
+            player = game["white" if white.lower() == user else "black"]
+            raw = player.get("result")
+            outcome = ("win" if raw == "win" else "loss" if raw in LOSS else "draw" if raw in DRAW else None)
             add(Event(uid, at=stamp(game["end_time"]), title=f"{white} – {black}", url=url,
-                      meta={"speed": game.get("time_class", ""), "provider": "Chess.com"}))
+                      meta=metadata("Chess.com", game.get("time_class"), player.get("rating"),
+                                    outcome, game.get("rated"))))
         if has_games and month < mutable_from:
             done.add(month)
         else:
             recent[month] = {"tag": tag, "nonempty": has_games}
-    return stream, {"closed": sorted(done), "recent": recent, "months": sorted(months), "index_tag": index_tag}, (
+    return stream, {"player_stats": True, "closed": sorted(done), "recent": recent, "months": sorted(months), "index_tag": index_tag}, (
         f"Chess.com · {len(months)} monthly archives")
 
 
-def _lichess_game(game, add, pending):
+def _lichess_game(game, add, pending, user):
     uid = name(game["id"])
     if not re.fullmatch(r"[A-Za-z0-9]{8,12}", uid):
         raise ValueError("Invalid Lichess game ID.")
@@ -74,8 +105,20 @@ def _lichess_game(game, add, pending):
         player = players[color]
         names.append((player.get("user") or {}).get("name") or
                      ("Lichess AI" if player.get("aiLevel") else "Anonymous"))
+    rating = outcome = None
+    for side in ("white", "black"):
+        player = players[side]
+        account = player.get("user") or {}
+        if user not in (str(account.get("id", "")).lower(), str(account.get("name", "")).lower()):
+            continue
+        rating = player.get("rating")
+        winner = game.get("winner")
+        if winner in ("white", "black"):
+            outcome = "win" if winner == side else "loss"
+        elif status in ("stalemate", "draw"):
+            outcome = "draw"
     add(Event(uid, at=stamp(game["lastMoveAt"], True), title=" – ".join(names),
-              url=LICHESS + "/" + uid, meta={"speed": game.get("speed", ""), "provider": "Lichess"}))
+              url=LICHESS + "/" + uid, meta=metadata("Lichess", game.get("speed"), rating, outcome, game.get("rated"))))
 
 
 def lichess(cfg, net, history, add):
@@ -84,6 +127,8 @@ def lichess(cfg, net, history, add):
         raise SyncError("needs_configuration", "Enter your Lichess username in Settings.")
     stream = "chess:lichess:" + user
     old = history(stream)
+    if not old.get("player_stats"):
+        old = {**old, "until": 0}
     until = int(now().timestamp() * 1000)
     since = max(0, old.get("until", 0) - 2 * 86400000)
     query = urlencode({"since": since, "until": until, "sort": "dateAsc", "ongoing": "true",
@@ -92,7 +137,7 @@ def lichess(cfg, net, history, add):
     for uid in sorted(pending):
         if not re.fullmatch(r"[A-Za-z0-9]{8,12}", uid):
             raise ValueError("Invalid ID for a pending Lichess game.")
-        _lichess_game(net.json(LICHESS + "/game/export/" + uid + "?moves=false"), add, pending)
+        _lichess_game(net.json(LICHESS + "/game/export/" + uid + "?moves=false"), add, pending, user)
     for game in net.ndjson(LICHESS + "/api/games/user/" + user + "?" + query):
-        _lichess_game(game, add, pending)
-    return stream, {"until": until, "pending": sorted(pending)}, f"Lichess · {len(pending)} games in progress"
+        _lichess_game(game, add, pending, user)
+    return stream, {"player_stats": True, "until": until, "pending": sorted(pending)}, f"Lichess · {len(pending)} games in progress"

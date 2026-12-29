@@ -703,11 +703,11 @@ group('Save chess settings from Cinnamon before syncing',() => {
     const configPath=GLib.build_filenamev([GLib.get_user_config_dir(),'lifeprint','config.json']);
     const queue=Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_cache_dir(),'lifeprint','requests']));
     const readJson=p=>JSON.parse(Bytes.toString(GLib.file_get_contents(p)[1]));
-    const update=name=>{
+    const update=(name,key='chesscom-user')=>{
         const edited=readJson(settingsPath);
-        edited['chesscom-user'].value=name;
+        edited[key].value=name;
         GLib.file_set_contents(settingsPath,JSON.stringify(edited));
-        native.remoteUpdate('chesscom-user',JSON.stringify(name));
+        native.remoteUpdate(key,JSON.stringify(name));
     };
     function queued() {
         const list=queue.enumerate_children('standard::name',Gio.FileQueryInfoFlags.NONE,null);
@@ -727,7 +727,7 @@ group('Save chess settings from Cinnamon before syncing',() => {
         timers:new Map(),childrenProc:new Set(),cancellable:new Gio.Cancellable(),
         cli:'/usr/bin/env',_ctl:(args,done)=>run(['PATH='+dataDir+':/usr/bin:/bin',cli,...args],done),
         _notice:text=>state.notice=text});
-    for (const key of ['enabled','chess-provider','chesscom-user','lichess-user'])
+    for (const key of ['enabled','chess-provider','chesscom-user','lichess-user','chess-filter'])
         native.bind(key,'option_'+key,() => state._changed(key));
     const loop=new GLib.MainLoop(null,false);
     const start=GLib.get_monotonic_time(), timings={};
@@ -742,12 +742,18 @@ group('Save chess settings from Cinnamon before syncing',() => {
         GLib.timeout_add(GLib.PRIORITY_DEFAULT,ms,() => {resolve(); return GLib.SOURCE_REMOVE;});
     });
     (async () => {
+        update('both','chess-provider');
+        update('Second-Player','lichess-user');
+        update('lichess','chess-filter');
         update('test-old');
         update(' Test-Player ');
         mark('edited');
         assert(await state._refresh('chess'),'manual refresh');
         mark('queued');
         assert(readJson(configPath)['chesscom-user']==='test-player','saved before refresh');
+        const saved=readJson(configPath);
+        assert(saved['chess-provider']==='both' && saved['lichess-user']==='second-player' &&
+            saved['chess-filter']==='lichess','both accounts and filter saved');
         assert(queued().join()==='chess','refresh enqueued');
         update('next-player');
         await yieldLoop(1400);
@@ -1915,6 +1921,12 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     desk.actor={...makeMock(),set_size(w,h){this.size=[w,h];}};
     desk.planner={actor:makeMock(),open(){},hide(){this.actor.hide();},update(o){this.lastOpts=o;}};
     desk.scheduleView.update=o=>desk.scheduleView.lastOpts=o;
+    options['show-tab-habits']=false;
+    desk._render();
+    assert(!desk.tabButtons.habits.visible && desk.tabButtons.tasks.visible,'hide only the disabled tab');
+    options['show-tab-habits']=true;
+    desk._render();
+    assert(desk.tabButtons.habits.visible,'restore the tab');
     for (const [fit,w,h] of [[true,1342,633],[true,776,400],[true,330,433],[true,1342,633],[false,850,510],[false,0,0]]) {
         Object.assign(options,{'fit-screen':fit,'custom-width':w,'custom-height':h,'grid-columns':2});
         desk._setDesktopTab('heatmaps');
@@ -2394,6 +2406,33 @@ group('Desktop navigation and local planning stay in the desklet',()=>{
     desk._openPlanner('focus');
     assert(!desk.miniSession,'restore');
 });
+group('Desktop tab visibility, shortcuts and fallback',()=>{
+    const desk=Object.create(ui.Lifeprint.prototype);
+    const prefs={'desktop-tab':'habits'};
+    Object.assign(desk,{ready:true,p:k=>prefs[k],_setSetting:(k,v)=>prefs[k]=v,
+        _render(){},_notice(message){this.notice=message;},_closeCalendarPanels(){}});
+    const hide=tab=>{
+        const key='show-tab-'+tab;
+        prefs[key]=false;
+        desk._changed(key);
+    };
+    hide('habits');
+    assert(desk._activeTab()==='today' && prefs['desktop-tab']==='today','switch away from hidden Habits');
+    desk._openPlanner('rules');
+    hide('tasks');
+    desk._setDesktopTab('tasks');
+    assert(!desk.habitsModeOverride && desk._activeTab()==='today','block hidden destinations');
+    assert(!desk._commands().some(c=>/habit|task/i.test(c.label)),'filter hidden shortcuts');
+    hide('today');
+    hide('heatmaps');
+    hide('schedule');
+    assert(prefs['show-tab-schedule'] && desk._visibleTabs().join()==='schedule','keep last visible tab');
+    prefs['show-tab-habits']=true;
+    desk._changed('show-tab-habits');
+    desk._setDesktopTab('habits');
+    assert(desk._activeTab()==='habits','restored tabs can be selected');
+});
+
 group('Desktop focus countdown, breaks, pauses and stopwatch',()=>{
     const {clockText}=mod('planner');
     const c={phase:'work',work:25,rest:5,started:20,elapsed:0};
@@ -2412,5 +2451,126 @@ group('Plan time gaps, collision checks and drag boundaries',()=>{
     assert(!grid.conflicts(events,b).length && grid.conflicts(events,{...b,id:'b'}).length===1,'omit self');
     assert(grid.adjust(b,1435,false).at==='23:15' && grid.adjust(b,-45,false).at==='00:00','bound move');
     assert(grid.adjust(b,603,true).minutes===60 && b.minutes===45,'resize copy');
+});
+group('Pulse opens only a matching single link',()=>{
+    const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
+    for (const source of ['youtube','github','drive','notion','web']) {
+        const link={source};
+        assert(model.openDirectly(source,[link]),'single link');
+        assert(!model.openDirectly(null,[link]),'right click');
+        assert(!model.openDirectly(source,[link,link]),'show chooser');
+        assert(!model.openDirectly(source,[]),'no link');
+    }
+    assert(!model.openDirectly('youtube',[{source:'web'}]),'source changed');
+});
+
+group('Task Inbox filters projects, schedules and Vietnamese search',()=>{
+    const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
+    const day='2026-12-28';
+    const m={day,t:{projects:[{id:'p',title:'Tiếng Trung'}],inboxExcluded:['alarm'],items:[
+        {id:'a',title:'Đọc sách',projectId:'p'}, {id:'b',dueDay:day}, {id:'c',dueDay:'2026-12-27'},
+        {id:'d',dueDay:'2027-01-01'}, {id:'e',isDone:true}, {id:'alarm'}, {id:'f'}, {id:'g',parentId:'f'}
+    ]}};
+    for (const [length,size] of [[0,5],[3,4],[5,3],[12,3]])
+        assert(model.backlogPageSize({queue:Array(length)})===size,'fit backlog below Today');
+    assert(model.backlogPageSize({queue:[],focus:{}})===3,'leave room for Focus');
+    const ids=(tab,q='')=>model.inboxTasks(m,tab,q).map(r=>r.task.id).join(',');
+    assert(ids(false)==='a' && ids(true)==='b,c','only movable standalone tasks');
+    assert(ids(false,'trung DOC sach')==='a' && !ids(false,'other'),'accent-insensitive search');
+});
+
+group('Pulse P1 switches, drag, Smart Sync and confirmed Auto Next',()=>{
+    const dir=GLib.get_current_dir()+'/applet/lifeprint-pulse@phu';
+    const model=FU.requireModule('./model',dir);
+    const prefs=JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/settings-schema.json')[1]));
+    for (const key of ['quick','drag','smart','undo','advance','inbox'])
+        assert(prefs[key].type==='switch' && prefs[key].default===(key!=='advance'),key);
+    const day='2026-12-31';
+    const tasks={sourceKey:'a',sampled:100,apiConnected:true,
+        items:['a','b','c','d'].map(id=>({id,dueDay:day}))};
+    const data={enabled:true,auto_sync:true,today:day,tasks};
+    const priority=model.reorder(model.today(data),'d',-3);
+    assert(model.today(data,null,priority).task.id==='d','drag across rows');
+    assert(!model.syncDue(data,false,0,115) && model.syncDue(data,true,0,115),'smart intervals');
+    assert(!model.syncDue(data,true,110,115) && !model.syncDue({...data,auto_sync:false},true,0,140),'throttle');
+    const intent={day,source:'a',id:'a',next:'b',until:130,sampled:99};
+    const ready=()=>model.confirmedNext(model.today(data),intent,105);
+    assert(!ready(),'still active');
+    Object.assign(tasks.items[0],{isDone:true,doneDay:day,pending:true});
+    assert(!ready(),'unconfirmed local overlay');
+    tasks.items[0].pending=false;
+    assert(ready() && !model.confirmedNext(model.today(data),intent,140),'only after confirmation');
+    tasks.currentTaskId='c';
+    assert(!ready(),'respect external timer');
+});
+
+group('Pulse queue priority follows IDs and keeps active timers pinned',()=>{
+    const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
+    const day='2026-12-31';
+    const tasks={sourceKey:'one',items:['a','b','c'].map(id=>({id,title:'Same',dueDay:day}))};
+    const read=(order,when=day)=>model.today({today:when,tasks},null,order);
+    const first=model.reorder(read(),'b',-1);
+    assert(read(first).task.id==='b' && read(first).queue[0].id==='a','promote the second task');
+    assert(read(first,'2027-01-01').task.id==='a','new day resets priority');
+    tasks.sourceKey='two';
+    assert(read(first).task.id==='a','source boundary');
+    tasks.currentTaskId='a';
+    const next=model.reorder(read(),'c',-1);
+    assert(read(next).task.id==='a' && read(next).queue[0].id==='c','next respects custom order');
+    assert(!model.reorder(read(next),'c',-1),'cannot reorder active task');
+    Object.assign(tasks.items[1],{isDone:true,doneDay:day});
+    assert(model.remaining(read(next))==='2/3 left','completed and remaining');
+    assert(read(next).queue.length===1 && read(next).queue[0].id==='c','ignore stale IDs');
+});
+
+group('Lifeprint Pulse uses neutral colors in both themes',()=>{
+    const dir = GLib.get_current_dir()+'/applet/lifeprint-pulse@phu';
+    for (const name of ['applet.js','stylesheet.css']) {
+        const source = Bytes.toString(GLib.file_get_contents(dir+'/'+name)[1]);
+        for (const [,r,g,b] of source.matchAll(/#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})/gi))
+            assert(r===g && g===b, name+' contains a non-neutral color');
+    }
+});
+
+group('Lifeprint Pulse popup themes, privacy and estimates',()=>{
+    const dir = GLib.get_current_dir()+'/applet/lifeprint-pulse@phu';
+    const model = FU.requireModule('./model',dir);
+    const config = JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/settings-schema.json')[1]));
+    assert(config.theme.default==='auto' && config.privacy.default===false && config.estimates.default,'defaults');
+    for (const lightText of [true,false]) {
+        assert(model.darkPopup('auto',lightText)===lightText,'match the panel');
+        assert(!model.darkPopup('light',lightText) && model.darkPopup('dark',lightText),'explicit themes');
+    }
+    const task={id:'t'}, v={name:'Bài tập',time:'30m'};
+    const hidden=model.panelText({task},v,true,false);
+    assert(hidden.name==='Next task' && hidden.tooltip==='Lifeprint Pulse' && !hidden.time,'hide idle title and estimate');
+    assert(model.panelText({task},v,false,true).time.includes('30m'),'show estimate');
+    const active=model.panelText({task,active:'t'},{...v,time:'23:50'},true,false);
+    assert(active.name==='Focus' && active.time.includes('23:50'),'never hide running timer');
+});
+
+group('Lifeprint Pulse uses root counts, live time and Focus phases',()=>{
+    const dir = GLib.get_current_dir()+'/applet/lifeprint-pulse@phu';
+    const model = FU.requireModule('./model',dir);
+    const theme = new St.Theme();
+    assert(theme.load_stylesheet(dir+'/stylesheet.css'),'Pulse stylesheet');
+    assert(model.panelIcon('▷')==='checkbox-checked' && model.panelIcon('▶')==='media-playback-start','task and timer icons');
+    const day='2026-12-31';
+    const items=[{id:'root',dueDay:'2026-12-30'}, {id:'child',parentId:'root',title:'Ôn 漢字',timeSpent:40000},
+        {id:'next',dueDay:day,timeEstimate:600000},{id:'later',dueDay:'2027-01-01'},
+        {id:'done',isDone:true,doneDay:day}];
+    const tasks={items,apiConnected:true,sampled:100};
+    const today=()=>model.today({today:day,tasks});
+    let m=today();
+    assert(m.done===1 && m.total===3 && m.task.id==='child' && m.queue.length===1,'parent counted once');
+    assert(model.estimate(m.task)==='' && model.estimate(m.queue[0])==='10m','optional estimates');
+    tasks.currentTaskId='child';
+    assert(model.state(today(),121,day,true).time==='01:01','extrapolate once');
+    assert(model.state(today(),300,day,true).error && model.state(today(),121,'2027-01-01',true).error,'stale');
+    tasks.focus={kind:'task',target:'child',phase:'work',elapsed:5,started:100,work:25};
+    assert(model.state(today(),117,day,true).time==='24:38','Focus overrides tracking');
+    tasks.focus.paused=true;
+    assert(model.state(today(),120,day,true).time==='24:55','paused');
+    assert(model.state(model.today({today:day,tasks:{items:[],sampled:100,apiConnected:true}}),101,day,true).name==='0/0 today','empty');
 });
 print(passed + ' CJS groups passed');

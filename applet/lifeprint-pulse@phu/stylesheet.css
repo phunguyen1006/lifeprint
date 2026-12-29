@@ -1,0 +1,72 @@
+.menu.lp-pulse {
+    background-color: #ffffff;
+    color: #111111;
+    border: 1px solid #dedede;
+    border-radius: 10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.16);
+}
+.menu.lp-pulse.lp-night { background-color: #171717; border-color: #383838; color: #fafafa; }
+.menu.lp-pulse .lp-pulse-row {
+    color: #111111;
+    font-size: 14px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background-color: transparent;
+}
+.menu.lp-pulse.lp-night .lp-pulse-row { color: #fafafa; }
+.menu.lp-pulse .lp-heading { padding: 4px 10px; }
+.menu.lp-pulse .lp-queue { padding: 9px 10px; }
+.menu.lp-pulse .lp-detail { padding: 3px 10px; }
+.menu.lp-pulse .lp-current { padding: 10px; }
+.menu.lp-pulse .lp-pulse-button {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background-color: transparent;
+    font-size: 13px;
+    color: #222222;
+}
+.menu.lp-pulse.lp-night .lp-pulse-button { color: #eeeeee; }
+.menu.lp-pulse .lp-pulse-row:active,
+.menu.lp-pulse .lp-pulse-button:hover { background-color: #f0f0f0; }
+.menu.lp-pulse.lp-night .lp-pulse-row:active,
+.menu.lp-pulse.lp-night .lp-pulse-button:hover { background-color: #303030; }
+.menu.lp-pulse .lp-play { border-radius: 16px; }
+.menu.lp-pulse .lp-primary { background-color: #111111; color: #ffffff; }
+.menu.lp-pulse.lp-night .lp-primary { background-color: #fafafa; color: #111111; }
+.menu.lp-pulse .lp-primary:hover { background-color: #333333; }
+.menu.lp-pulse.lp-night .lp-primary:hover { background-color: #dedede; }
+.menu.lp-pulse .lp-pulse-button:active { background-color: #dddddd; color: #111111; }
+.menu.lp-pulse.lp-night .lp-pulse-button:active { background-color: #484848; color: #ffffff; }
+.menu.lp-pulse .lp-pulse-button:focus { border-color: #767676; }
+.menu.lp-pulse.lp-night .lp-pulse-button:focus { border-color: #929292; }
+
+.menu.lp-pulse .lp-task { padding: 3px 10px; }
+.menu.lp-pulse .lp-pulse-start {
+    color: #111111;
+    padding: 0 3px;
+    border: 1px solid transparent;
+    height: 30px;
+    border-radius: 5px;
+}
+.menu.lp-pulse.lp-night .lp-pulse-start { color: #fafafa; }
+.menu.lp-pulse .lp-pulse-start:hover { background-color: #f0f0f0; }
+.menu.lp-pulse.lp-night .lp-pulse-start:hover { background-color: #303030; }
+.menu.lp-pulse .lp-pulse-start:focus { border-color: #858585; }
+.menu.lp-pulse .lp-quick {
+    padding: 6px 8px;
+    color: #111111;
+    background-color: #ffffff;
+    border: 1px solid #888888;
+    border-radius: 5px;
+    caret-color: #111111;
+}
+.menu.lp-pulse.lp-night .lp-quick { color: #fafafa; background-color: #171717; caret-color: #fafafa; }
+.menu.lp-pulse .lp-quick:focus { border-color: #111111; }
+.menu.lp-pulse.lp-night .lp-quick:focus { border-color: #fafafa; }
+.menu.lp-pulse .lp-link { padding: 6px; border-radius: 6px; color: #111111; }
+.menu.lp-pulse.lp-night .lp-link { color: #fafafa; }
+.menu.lp-pulse .lp-link:hover, .menu.lp-pulse .lp-link:focus { background-color: #f0f0f0; }
+.menu.lp-pulse.lp-night .lp-link:hover, .menu.lp-pulse.lp-night .lp-link:focus { background-color: #303030; }

@@ -103,6 +103,22 @@ def change(db, paths, cfg, req):
     op = req["op"]
     zone = get_zone(cfg["timezone"])
     today = now().astimezone(zone).date()
+    if op == "pulse":
+        from .adapters.super_productivity_tasks import perform_task_action
+
+        action = req["action"]
+        if action not in ("add", "track", "stop", "toggle", "schedule", "backlog") or req.get("day") != today.isoformat():
+            raise ValueError("Refresh Today and try again.")
+        if action == "add":
+            from .sp_scope import provider_scope
+            if req.get("source") != provider_scope(cfg) or not cfg["enabled"]:
+                raise ValueError("Refresh Lifeprint first.")
+            perform_task_action(db, paths, cfg, action, title=req["title"], due_day=today.isoformat())
+            return
+        result = perform_task_action(db, paths, cfg, action, task_id=req["id"], done=True, pulse=req)
+        if not result["ok"]:
+            raise ValueError(result["error"])
+        return
     if op in ("start", "pause", "resume", "stop", "next", "skip"):
         focus.control(db, paths, cfg, req)
         return

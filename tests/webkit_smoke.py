@@ -9,15 +9,23 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lifeprint.config import Paths, configure
-from lifeprint.database import connect
+from lifeprint.database import Event, Stage, connect, transaction
 from lifeprint.service import initialize
 from lifeprint.stats_ui import DASHBOARD_FILTER_LIMITS, GLib, StatsWindow, WebKit2
 
 
 def check_refresh(paths):
-    cfg = configure(paths, {"auto-sync": False, "timezone": "UTC"})
+    cfg = configure(paths, {"auto-sync": False, "timezone": "UTC", "chess-provider": "both",
+                            "chesscom-user": "one", "lichess-user": "two"})
     with contextlib.closing(connect(paths.db)) as db:
         initialize(db, cfg)
+        from datetime import datetime, timezone
+        for stream, provider in (("chess:chess.com:one", "Chess.com"), ("chess:lichess:two", "Lichess")):
+            stage = Stage(db, cfg, "chess")
+            stage.add(Event("example", at=datetime.now(timezone.utc),
+                            meta=dict(provider=provider, rating=1502, result="win", speed="rapid")))
+            with transaction(db):
+                stage.publish(stream)
         for table, label in (("sp_projects", "Project"), ("sp_habits", "Habit")):
             db.executemany(f"INSERT INTO {table}(id,title,updated_at) VALUES (?,?,0)",
                            [(str(i), f"{label} {i}") for i in range(16)])

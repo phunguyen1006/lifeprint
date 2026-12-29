@@ -24,6 +24,22 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 UUID = "lifeprint@phu"
+PULSE = "lifeprint-pulse@phu"
+
+
+def panel_entries(entries, panels, next_id, enable):
+    existing = [e for e in entries if e.split(":")[3:4] == [PULSE]]
+    if not enable:
+        return [e for e in entries if e not in existing], next_id
+    if existing:
+        return list(entries), next_id
+    top = [p.split(":")[0] for p in panels if p.endswith(":top")]
+    if not top:
+        raise RuntimeError("No top panel. Add Lifeprint Pulse from Cinnamon Applets.")
+    ids = [int(e.split(":")[4]) for e in entries if len(e.split(":"))>4 and e.split(":")[4].isdigit()]
+    ident = max([next_id, *(i+1 for i in ids)])
+    return [*entries, f"panel{top[0]}:center:0:{PULSE}:{ident}"], ident+1
+
 UNIT = "lifeprint.service"
 MARK = "X-Lifeprint-Managed"
 BRIDGE_NAME = "com.lifeprint.bridge"
@@ -83,6 +99,7 @@ class Install:
         self.data = self.share / "lifeprint"
         self.app = self.data / "app"
         self.cli = self.app / "lifeprintctl"
+        self.pulse = self.share / "cinnamon/applets" / PULSE
         self.desk = self.share / "cinnamon/desklets" / UUID
         self.unit = self.conf / "systemd/user" / UNIT
         self.auto = self.conf / "autostart/lifeprint.desktop"
@@ -160,7 +177,8 @@ class Install:
 
     def install_files(self, journal_vault, readest_path=None):
         verify_bridge(ROOT)
-        targets = [self.app, self.desk, self.unit]
+        targets = [self.app, self.desk, self.unit, self.pulse]
+        first_pulse = not self.pulse.exists()
         if self.stage or self.host.parent.parent.is_dir():
             targets.append(self.host)
         for dest in (*targets, self.auto):
@@ -193,6 +211,11 @@ class Install:
                     verify_bridge(fresh)
                     if self.host in targets:
                         (fresh / ".bridge-registered").touch()
+                elif dest == self.pulse:
+                    shutil.copytree(ROOT / "applet" / PULSE, fresh, symlinks=True)
+                    if json.loads((fresh / "metadata.json").read_text())["uuid"] != PULSE:
+                        raise ValueError("Invalid Lifeprint Pulse metadata.")
+                    json.loads((fresh / "settings-schema.json").read_text())
                 elif dest == self.desk:
                     shutil.copytree(ROOT / "desklet" / UUID, fresh, symlinks=True,
                                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -254,7 +277,53 @@ class Install:
         except (OSError, RuntimeError, ValueError, ImportError) as e:
             print("Add Lifeprint from the desktop if needed.", e)
             print("Open Menu → System Settings → Desklets → Manage, select Lifeprint, and click +.")
+        self.panel(True, reload_existing=True, add=first_pulse)
         print("Status", self.control("status"))
+
+    def panel(self, enable, *, reload_existing=False, add=True):
+        if self.stage:
+            return
+        from gi.repository import Gio
+        settings = Gio.Settings.new("org.cinnamon")
+        before = list(settings.get_strv("enabled-applets"))
+        panels = settings.get_strv("panels-enabled")
+        counter = settings.get_int("next-applet-id")
+        if not add and not any(e.split(":")[3:4] == [PULSE] for e in before):
+            return  # Respect a previous manual removal on upgrade.
+        after, next_id = panel_entries(before, panels, counter, enable)
+        bus = ["gdbus", "call", "--session", "--dest", "org.Cinnamon",
+               "--object-path", "/org/Cinnamon", "--method", "org.Cinnamon."]
+        def call(method, *args):
+            return require_run([*bus[:-1], bus[-1]+method, *args])
+        if before != after:
+            self.backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            backup = self.backup_dir / "panel.json"
+            backup.write_text(json.dumps({"enabled-applets":before, "panels-enabled":panels,
+                                          "next-applet-id":counter}, indent=2))
+            print("Panel backup:", backup)
+            settings.delay()
+            if before != settings.get_strv("enabled-applets") or counter != settings.get_int("next-applet-id"):
+                raise RuntimeError("The panel changed. Retry the installation.")
+            if next_id != counter and not settings.set_int("next-applet-id", next_id):
+                raise RuntimeError("Could not allocate an applet instance.")
+            if not settings.set_strv("enabled-applets", after):
+                raise RuntimeError("Could not save the applet list.")
+            settings.apply()
+            Gio.Settings.sync()
+        elif reload_existing and enable:
+            call("ReloadXlet", PULSE, "APPLET")
+        if enable:
+            for _ in range(30):
+                if PULSE in call("GetRunningXletUUIDs", "applet"):
+                    print("Cinnamon loaded", PULSE)
+                    return
+                time.sleep(0.2)
+            if before != after and settings.get_strv("enabled-applets") == after:
+                settings.set_strv("enabled-applets", before)
+                settings.apply()
+                Gio.Settings.sync()
+            raise RuntimeError("Lifeprint Pulse failed to load. Check the Cinnamon log.")
+
 
     def bus(self):
         return shutil.which("systemctl") and run(["systemctl","--user","show","--property=Version"]).returncode == 0
@@ -357,7 +426,7 @@ class Install:
             return
 
     def uninstall(self, purge):
-        for dst in (self.desk,self.app,self.unit,self.auto):
+        for dst in (self.desk,self.app,self.unit,self.auto,self.pulse):
             self.guard(dst)
         if purge and input("Type PURGE lifeprint to delete Lifeprint history, backups, and settings: ") != "PURGE lifeprint":
             print("Canceled.")
@@ -386,6 +455,7 @@ class Install:
                         old.rename(dst)
                     raise
         if not self.stage:
+            self.panel(False)
             self.activation(False)
             if self.bus() and self.unit.exists():
                 require_run(["systemctl","--user","disable","--now",UNIT], timeout=110)
@@ -401,7 +471,7 @@ class Install:
         if self.owned(self.host):
             self.host.unlink()
         for dst in (self.unit,self.auto): dst.unlink(missing_ok=True)
-        for dst in (self.app,self.desk):
+        for dst in (self.app,self.desk,self.pulse):
             if dst.exists(): shutil.rmtree(dst)
         if not self.stage and self.bus():
             require_run(["systemctl","--user","daemon-reload"])
@@ -411,7 +481,8 @@ class Install:
         print("Lifeprint was removed." if purge else "Lifeprint was removed. Your database, backups, and settings are available.")
 
     def check(self):
-        for p in (self.desk/"metadata.json",self.desk/"desklet.js",self.desk/"settings-schema.json",
+        for p in (self.pulse/"applet.js",self.pulse/"model.js",self.pulse/"stylesheet.css",
+                  self.pulse/"metadata.json",self.pulse/"settings-schema.json",self.desk/"metadata.json",self.desk/"desklet.js",self.desk/"settings-schema.json",
                   self.cli,self.app/"lifeprint/analytics.py",self.app/"lifeprint/charts.py",
                   self.app/"lifeprint/stats_ui.py",self.unit,self.data/"lifeprint.sqlite3",
                   self.conf/"lifeprint/config.json",self.cache/"lifeprint/snapshot.json"):
@@ -486,7 +557,7 @@ def activate_files(files, commit):
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser()
-    p.add_argument("action",choices=("install","uninstall","check"))
+    p.add_argument("action",choices=("install","uninstall","check","pulse-on","pulse-off"))
     p.add_argument("--stage",type=Path,help="Isolated test directory without desktop or systemd integration")
     p.add_argument("--purge",action="store_true")
     p.add_argument("--journal-vault",type=Path,help="Connect an Obsidian vault during installation")
@@ -495,6 +566,11 @@ def main():
     if (args.journal_vault is not None or args.readest_path is not None) and args.action != "install":
         p.error("--journal-vault and --readest-path are install options")
     inst = Install(args.stage.resolve() if args.stage else None)
+    if args.action.startswith("pulse-"):
+        if args.stage or not inst.owned(inst.pulse):
+            raise RuntimeError("Install Lifeprint Pulse in your Cinnamon session first.")
+        inst.panel(args.action == "pulse-on")
+        return
     if args.action == "check":
         inst.check()
         return

@@ -34,6 +34,7 @@ def parser():
     config = sub.add_parser("config")
     config.add_argument("--patch", help="JSON object with the settings to update")
     token = config.add_mutually_exclusive_group()
+    token.add_argument("--lichess-token-prompt", action="store_true", help="Set or remove a Lichess token")
     token.add_argument("--sp-token-stdin", action="store_true", help="Save the Super Productivity token from standard input")
     token.add_argument("--sp-token-prompt", action="store_true", help="Open the Super Productivity token dialog")
     day = sub.add_parser("day")
@@ -73,6 +74,9 @@ def parser():
     planner.add_argument("request")
     tsk = sub.add_parser("task")
     tsk_sub = tsk.add_subparsers(dest="task_action", required=True)
+    info = tsk_sub.add_parser("details")
+    info.add_argument("source")
+    info.add_argument("task_id")
     t_add = tsk_sub.add_parser("add")
     t_add.add_argument("title")
     t_add.add_argument("--project", default="")
@@ -147,6 +151,20 @@ def main(argv=None):
     paths.init()
     if args.cmd == "config":
         from .sp_credentials import lookup, migrate, store
+        if args.lichess_token_prompt:
+            from .sp_token_dialog import prompt
+            from .sp_credentials import clear_lichess
+            if args.patch is not None:
+                raise ValueError("Choose one configuration action.")
+            token = prompt(lichess=True)
+            if token is None:
+                return {"saved": False}
+            if token is False:
+                clear_lichess(paths)
+            else:
+                store(paths, token, "lichess")
+            enqueue(paths, "chess")
+            return {"saved": True, "removed": token is False}
         if args.sp_token_stdin or args.sp_token_prompt:
             if args.patch is not None:
                 raise ValueError("Choose one configuration action.")
@@ -191,6 +209,9 @@ def main(argv=None):
         cfg = configure(paths, updates, restore_chess=restore_chess)
     else:
         cfg = read_config(paths, recover=True)
+    if args.cmd == "task" and args.task_action == "details":
+        from .task_details import read_details
+        return read_details(paths, cfg, args.source, args.task_id)
     if args.cmd == "stats-ui":
         from .stats_ui import run_stats_ui
         run_stats_ui(paths, year=args.year, preset=args.preset, demo=args.demo, tab=args.tab, self_test=args.self_test, week=args.week, context=args.context)
@@ -221,7 +242,8 @@ def main(argv=None):
             return compute_analytics(db, paths, cfg, year=args.year, demo=demo_analytics)
         if args.cmd == "planner":
             from .planner import change
-            change(db, paths, cfg, json.loads(args.request))
+            raw = sys.stdin.read(4096) if args.request == "-" else args.request
+            change(db, paths, cfg, json.loads(raw))
             publish(db, paths, cfg)
             return {"ok": True}
         if args.cmd == "init":

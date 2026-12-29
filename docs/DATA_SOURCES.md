@@ -2,7 +2,11 @@
 
 ## Chess
 
-Each finished game contributes `1` game on its completion date. Only the currently selected provider and username appear on the Chess heatmap; switching accounts keeps earlier history intact in SQLite.
+Each finished game contributes `1` game on its completion date. Choose **Settings → Sources → Chess → Both accounts** to fetch Chess.com and Lichess concurrently. Choose **All**, **Chess.com** or **Lichess** under **Games shown when syncing both accounts**. The selection changes the Chess heatmap, reports, daily goals and scoped exports. Both accounts continue syncing. Combined counts Chess once on a day played on either platform. Earlier accounts stay in SQLite.
+
+The first sync refreshes older archives once to add player results and ratings. Each provider commits its own history and cursor only after a complete read. A failed provider keeps its previous data. **Heatmaps → Sources → Chess** shows wins, draws, losses and win rates among games with a known result. The latest recorded rating is shown separately for each platform and time control, excluding unrated games.
+
+Public Lichess history requires only a username. To use a personal access token, choose **Set or remove Lichess API token (optional)** in the Chess settings. The masked dialog saves the token in Secret Service under a separate account. **Remove token** restores anonymous requests. The token is sent only to Lichess and never included in settings or exports.
 
 | Provider | Initial backfill | Incremental sync | Timestamp used |
 | --- | --- | --- | --- |
