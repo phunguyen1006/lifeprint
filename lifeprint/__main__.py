@@ -8,13 +8,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .analytics import compute_analytics, compute_dashboard_analytics, read_desklet_prefs
-from .config import CORE, SOURCES, Paths, configure, file_lock, read_config
+from .config import ALL_SOURCES, CORE, SOURCES, Paths, configure, desklet_settings, enqueue, file_lock, read_config
 from .database import backup, connect, detail, valid_day
-from .files import export_file, import_file
-from .service import ALL_SOURCES, daemon, enqueue, initialize, run_source, selector
-from .adapters.common import signature
-from .statistics import publish, snapshot
 
 
 def parser():
@@ -188,9 +183,10 @@ def main(argv=None):
             cfg = configure(paths, patch)
         return {**{key: value for key, value in cfg.items() if key != "sp-api-token"},
                 "sp-api-configured": bool(lookup(paths))}
-    if args.cmd == "refresh":
-        enqueue(paths, args.source)
-        return {"queued": args.source}
+    if args.cmd == "refresh" or (args.cmd == "task" and args.task_action == "sync"):
+        source = args.source if args.cmd == "refresh" else "sp_tasks"
+        enqueue(paths, source)
+        return {"queued": source}
     # A disposable installation preview must never transfer credentials to a temporary profile.
     if args.cmd == "serve" or (args.cmd == "init" and not args.prepare):
         from .sp_credentials import migrate
@@ -216,14 +212,19 @@ def main(argv=None):
         from .stats_ui import run_stats_ui
         run_stats_ui(paths, year=args.year, preset=args.preset, demo=args.demo, tab=args.tab, self_test=args.self_test, week=args.week, context=args.context)
         return
-    if args.cmd == "planner" and read_desklet_prefs(paths)["demo"]:
+    if args.cmd == "planner" and desklet_settings(paths)[1]:
         raise ValueError("Demo data is read-only.")
-    demo_analytics = args.cmd == "analytics" and (args.demo or read_desklet_prefs(paths)["demo"])
+    demo_analytics = args.cmd == "analytics" and (args.demo or desklet_settings(paths)[1])
+    if args.cmd in ("init", "serve", "sync", "export"):
+        from .service import daemon, initialize, run_source, selector
+    if args.cmd in ("init", "planner", "snapshot", "import", "task", "habit"):
+        from .statistics import publish
     with (contextlib.nullcontext() if demo_analytics else contextlib.closing(connect(paths.db))) as db:
         if args.cmd == "serve":
             daemon(db, paths)
             return
         if args.cmd == "analytics":
+            from .analytics import compute_analytics, compute_dashboard_analytics
             if db is not None:
                 db.execute("BEGIN")
             if args.dashboard or args.preset or args.start or args.end or args.sources:
@@ -277,23 +278,25 @@ def main(argv=None):
                 state = json.loads(pulse.read_text()) if pulse.is_file() else {}
                 running = bool(state.get("running") and type(state.get("pid")) is int
                                and Path("/proc", str(state["pid"])).is_dir())
-            snap = snapshot(db, cfg)
-            states = snap["sources"]
+            from .database import calendar_status, source_status
+            db.execute("BEGIN")
             return {"service_running": running, "database": str(paths.db),
-                    "sources": {s: {k: v for k, v in states[s].items() if k not in ("days", "task_counts", "study_minutes", "years")}
-                                for s in SOURCES},
+                    "sources": source_status(db, cfg),
                     "tasks": dict(db.execute("SELECT status,note,last_sync_completed FROM sync_state WHERE source='sp_tasks'").fetchone() or {}),
-                    "schedule": snap["schedule"]["sync"]}
+                    "schedule": calendar_status(db)}
         if args.cmd == "snapshot":
             publish(db, paths, cfg)
             return {"snapshot": str(paths.cache / "snapshot.json")}
         if args.cmd == "import":
+            from .files import import_file
             result = import_file(db, cfg, args.path, args.source, args.preview)
             if not args.preview:
                 publish(db, paths, cfg)
                 enqueue(paths, "snapshot")
             return result
         if args.cmd == "export":
+            from .adapters.common import signature
+            from .files import export_file
             initialize(db, cfg)
             db.execute("BEGIN")
             # Pin a read snapshot and verify that it still matches the requested settings.
@@ -311,10 +314,7 @@ def main(argv=None):
                     """SELECT o.seq,o.task_id,o.op,o.state,o.error,t.title
                        FROM sp_pending_ops o LEFT JOIN sp_tasks t ON t.id=o.task_id ORDER BY o.seq"""
                 )]}
-            if args.task_action == "sync":
-                enqueue(paths, "sp_tasks")
-                return {"queued": "sp_tasks"}
-            elif args.task_action == "resolve":
+            if args.task_action == "resolve":
                 res = sp_tasks.resolve_operation(db, args.seq, args.link, args.retry, target_url=cfg["sp-api-url"])
                 enqueue(paths, "sp_tasks")
             elif args.task_action == "add":

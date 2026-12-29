@@ -27,7 +27,7 @@ function label(text, cls='') {
     l.clutter_text.ellipsize = Pango.EllipsizeMode.END;
     return l;
 }
-function control(text, name, run, cls='lp-button lp-task-due-chip', make=null) {
+function control(text, name, run, cls='lp-button lp-item-due-chip', make=null) {
     const opts = {style_class:cls, accessible_name:name, can_focus:true, y_align:St.Align.MIDDLE};
     const b = make ? make(opts) : new St.Button(opts);
     b.set_child(label(text));
@@ -71,20 +71,20 @@ function feedback(actor, enabled) {
 }
 function checkbox(checked, name, theme, run, make=null) {
     const b = control(checked?'✓':'', name, run || (()=>{}),
-        'lp-task-check' + (checked?' lp-task-check-done':''), make);
+        'lp-item-check' + (checked?' lp-item-check-done':''), make);
     if (theme?.inkHex && checked)
         b.set_style('background-color:'+theme.inkHex+';border-color:'+theme.inkHex+';color:'+theme.bgHex+';');
     else if (theme?.mutedHex) b.set_style('border-color:'+theme.mutedHex+';');
     if (!run) b.reactive=b.can_focus=false;
-    if (b.get_child) b.get_child().set_style_class_name('lp-task-check-glyph');
+    if (b.get_child) b.get_child().set_style_class_name('lp-item-check-glyph');
     return b;
 }
 function title(text, checked, run, make=null) {
-    const opts={style_class:'lp-button lp-task-title-button',can_focus:true,accessible_name:'Inspect '+text,
+    const opts={style_class:'lp-button lp-item-title-button',can_focus:true,accessible_name:'Inspect '+text,
         x_expand:true,x_fill:true,y_align:St.Align.MIDDLE};
     if (St.ButtonMask) opts.button_mask=St.ButtonMask.ONE | St.ButtonMask.THREE;
     const b=make?make(opts):new St.Button(opts);
-    const l=label(text, 'lp-task-title'+(checked?' lp-task-title-done':''));
+    const l=label(text, 'lp-item-title'+(checked?' lp-item-title-done':''));
     l.x_align=Clutter.ActorAlign.START;
     l.clutter_text.line_wrap=true;
     l.clutter_text.line_wrap_mode=Pango.WrapMode.WORD_CHAR;
@@ -94,16 +94,16 @@ function title(text, checked, run, make=null) {
 }
 function timer(running, run, make=null) {
     const b=control('',running?'Stop timer':'Start timer',run,
-        'lp-button lp-task-track-btn'+(running?' lp-active':''), make);
+        'lp-button lp-item-track-btn'+(running?' lp-active':''), make);
     b.set_child(new St.Icon({icon_name:running?'media-playback-stop-symbolic':'media-playback-start-symbolic',
         icon_size:13,icon_type:St.IconType.SYMBOLIC}));
     return b;
 }
 function quickAdd(kind, callbacks, submit) {
-    const composer=new St.BoxLayout({style_class:'lp-task-composer'});
+    const composer=new St.BoxLayout({style_class:'lp-item-composer'});
     const entry=new St.Entry({hint_text:'Add a '+kind+'…', accessible_name:kind+' name. Press Enter to add.',
-        can_focus:true,x_expand:true,style_class:'lp-task-entry'});
-    const addBtn=control('+ Add','Add '+kind,submit,'lp-button lp-task-add-btn lp-active');
+        can_focus:true,x_expand:true,style_class:'lp-item-entry'});
+    const addBtn=control('+ Add','Add '+kind,submit,'lp-button lp-item-add-btn lp-active');
     const ct=entry.clutter_text;
     ct.set_single_line_mode(true);
     ct.connect('button-press-event',()=>{ callbacks.onAcquireFocus?.(ct); return Clutter.EVENT_PROPAGATE; });
@@ -225,7 +225,7 @@ function dayProgress(panel,ctx,route) {
     if (panel.progressKey!==key) {
         panel.destroy_all_children();
         const open=(id,source)=>ctx.tab===id?null:()=>route(id,panel.day,source);
-        panel.tasks=fact(panel,'Tasks',ctx.tasks,open('tasks'));
+        panel.tasks=fact(panel,'Tasks',ctx.tasks);
         panel.habits=fact(panel,'Habits',ctx.habits,open('habits'));
         panel.planned=fact(panel,'Planned time',ctx.planned,open('schedule'));
         panel.recorded=ctx.future?null:fact(panel,'Recorded focus',duration(ctx.focus),

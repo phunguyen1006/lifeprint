@@ -5,7 +5,6 @@ const {St, Clutter, Pango} = imports.gi;
 const UI = require('./workspace');
 const Habits = require('./habits');
 const Grid = require('./timeGrid');
-const Tasks = require('./tasks');
 const {add, label, control, duration} = UI;
 const MODES = {overview:'Overview',focus:'Focus',goals:'Goals',insights:'Insights'};
 const PERIODS = {week:'Week',month:'Month',quarter:'Quarter',year:'Year'};
@@ -16,7 +15,7 @@ const fmt = v=>v==null?'—':duration(v);
 const key = item=>item.kind+':'+item.id;
 const copy = value=>JSON.parse(JSON.stringify(value));
 const box = (vertical=false,gap=8)=>new St.BoxLayout({vertical,style:'spacing:'+gap+'px;'});
-const row = (parent,cls='lp-task-row')=>add(parent,new St.BoxLayout({style_class:cls}));
+const row = (parent,cls='lp-item-row')=>add(parent,new St.BoxLayout({style_class:cls}));
 const heading = (parent,text)=>add(parent,label(text,'lp-heading lp-pl-heading'));
 const text = (parent,value,cls='lp-muted')=>{
     const l=add(parent,label(value,cls));
@@ -45,7 +44,7 @@ function meter(parent,fraction,color,ui,height=5) {
     return a;
 }
 function action(parent,title,run,primary=false,name=title) {
-    return add(parent,control(title,name,run,'lp-button lp-task-due-chip'+(primary?' lp-active lp-pl-primary':'')));
+    return add(parent,control(title,name,run,'lp-button lp-item-due-chip'+(primary?' lp-active lp-pl-primary':'')));
 }
 function clockSeconds(clock,stamp=Date.now()/1000) {
     const limit=clock[clock.phase]*60;
@@ -184,7 +183,7 @@ class DesktopPlanner {
             t.id===tasks.currentTaskId || (!t.parentId && (t.isDone?t.doneDay===day:t.dueDay && t.dueDay<=day))));
         const habits=page==='overview'?context.habits.filter(h=>Habits.due(h,day)):context.habits;
         const overviewKey=page==='overview' ? JSON.stringify([
-            day,width,height,ui,theme.id,options.collapsed,options.demo,[...this.expanded],
+            day,width,height,ui,theme.id,options.collapsed,options.demo,
             tasks.focus,tasks.currentTaskId,context.summary.title,context.summary.focus,
             context.summary.sources,this.data.goals,this.data.daily.super_productivity,
             visibleTasks,habits,
@@ -244,7 +243,7 @@ class DesktopPlanner {
     input(parent,name,object,prop,placeholder='',onChange=null) {
         if (name) add(parent,label(name,'lp-muted'));
         const e=add(parent,new St.Entry({hint_text:placeholder,accessible_name:name||placeholder,
-            can_focus:true,x_expand:true,style_class:'lp-task-entry lp-pl-entry'}));
+            can_focus:true,x_expand:true,style_class:'lp-item-entry lp-pl-entry'}));
         e.set_text(String(object[prop]??''));
         const t=e.clutter_text;
         t.connect('text-changed',()=>{object[prop]=e.get_text(); onChange?.();});
@@ -259,7 +258,7 @@ class DesktopPlanner {
         const trigger=add(parent,control((selected?.[1]||'Choose…')+'   ▾',name,()=>{
             this.menu=this.menu===id?null:id;
             this.redraw();
-        },'lp-button lp-task-due-chip lp-pl-select'));
+        },'lp-button lp-item-due-chip lp-pl-select'));
         trigger.get_child().x_align=Clutter.ActorAlign.START;
         UI.tooltip(trigger,selected?.[1]||name,this.cb.hover);
         if (this.menu!==id) return;
@@ -284,27 +283,24 @@ class DesktopPlanner {
         meter(part,total?amount/total:0,tint,this.o.ui);
         return part;
     }
-    itemRow(parent,t) {
-        const {today,theme}=this.o,habit=t.kind==='habit';
-        const done=habit?Habits.done(t,today):t.isDone;
+    habitRow(parent,t) {
+        const {today,theme}=this.o;
+        const done=Habits.done(t,today);
         const line=row(parent);
-        const inspect=()=>this.cb.inspect(t.kind,t.id,today);
-        if (!habit) add(line,UI.checkbox(done,(done?'Reopen ':'Complete ')+t.title,theme,
-            ()=>this.cb.send({op:done?'reopen':'done',id:t.id})));
-        else if (t.auto || t.type!=='ClickCounter' || t.linked?.[today]>=t.streakMinValue) {
+        const inspect=()=>this.cb.inspectHabit(t.id,today);
+        if (t.auto || t.type!=='ClickCounter' || t.linked?.[today]>=t.streakMinValue) {
             if (done) add(line,UI.checkbox(true,'Completed '+t.title,theme,null));
             else add(line,control(t.auto?'↻':'◷','Inspect '+t.title,inspect,'lp-button lp-quiet-action'));
         } else if (!done && t.streakMinValue>1)
             action(line,'+',()=>this.cb.send({op:'increment',id:t.id}),false,'Add one to '+t.title);
         else add(line,UI.checkbox(done,'Check '+t.title,theme,()=>this.cb.send({op:'check',id:t.id})));
-        if (habit) add(line,UI.dot(t.tint));
+        add(line,UI.dot(t.tint));
         const title=add(line,UI.title(t.title,done,inspect),true);
         UI.tooltip(title,t.title,this.cb.hover);
-        const info=habit?(t.auto && t.days[today]==null?'No data':
+        const info=t.auto && t.days[today]==null?'No data':
             Habits.formatHabitValue(t.type,t.days[today]||0,t.streakMinValue)+' / '+
-            Habits.formatHabitValue(t.type,t.streakMinValue,t.streakMinValue)):
-            (!done && t.dueDay<today?'Overdue · '+t.dueDay:t.timeEstimate?duration(t.timeEstimate/60000):'');
-        if (info) add(line,label(info,info.startsWith('Overdue')?'lp-task-overdue':'lp-muted'));
+            Habits.formatHabitValue(t.type,t.streakMinValue,t.streakMinValue);
+        add(line,label(info,'lp-muted'));
         if (!done) {
             const start=add(line,UI.timer(false,()=>this.cb.open('focus',t.kind,t.id)));
             UI.tooltip(start,'Focus on '+t.title,this.cb.hover);
@@ -316,8 +312,7 @@ class DesktopPlanner {
         const top=add(this.actor,box());
         add(top,label(context.summary.title,'lp-pl-today'),true);
         action(top,tasks.focus?'Return to focus':'Start focus',()=>{this.focusSetup=null;this.cb.open('focus');},true);
-        const work=this.tasks.filter(t=>!t.parentId && (t.isDone?t.doneDay===today:t.dueDay && t.dueDay<=today))
-            .sort((a,b)=>Number(a.isDone)-Number(b.isDone)||String(a.dueDay).localeCompare(String(b.dueDay)));
+        const work=this.tasks.filter(t=>!t.parentId && (t.isDone?t.doneDay===today:t.dueDay && t.dueDay<=today));
         const routines=this.habits.sort((a,b)=>Number(Habits.done(a,today))-Number(Habits.done(b,today)));
         const completed=work.filter(t=>t.isDone).length;
         const met=routines.filter(h=>Habits.done(h,today)).length;
@@ -328,23 +323,11 @@ class DesktopPlanner {
         this.bar(strip,target?.direction==='max'?'Focus limit':'Focus',fmt(total)+(target?' / '+fmt(target.target):''),
             total,target?.target,colored(this.o.theme,'#775297','#B8A1E0'));
         const [main,side]=this.split(!collapsed);
-        for(const [name,items,tab] of [['Tasks',work,'tasks'],['Habits',routines,'habits']]) {
-            const r=add(main,box());
-            add(r,label(name,'lp-heading lp-pl-heading'),true);
-            action(r,'View all',()=>this.cb.workspace(tab,today));
-            if (!items.length) text(main,'Nothing due today.');
-            if (tab==='tasks') {
-                const overdue=items.filter(t=>!t.isDone && t.dueDay<today);
-                for (const group of Tasks.overdueGroups(overdue)) {
-                    if (group.tasks.length===1) {this.itemRow(main,group.tasks[0]);continue;}
-                    const k='today:'+group.key, expanded=this.expanded.has(k);
-                    add(main,UI.detailAction((expanded?'▾  ':'▸  ')+group.tasks.length+' overdue · '+group.tasks[0].title,
-                        'Toggle overdue tasks',()=>{if (expanded) this.expanded.delete(k); else this.expanded.add(k); this.redraw();}));
-                    if (expanded) for (const t of group.tasks) this.itemRow(main,t);
-                }
-                for (const t of items) if (t.isDone || t.dueDay>=today) this.itemRow(main,t);
-            } else for(const item of items) this.itemRow(main,item);
-        }
+        const r=add(main,box());
+        add(r,label('Habits','lp-heading lp-pl-heading'),true);
+        action(r,'View all',()=>this.cb.workspace('habits',today));
+        if (!routines.length) text(main,'Nothing due today.');
+        for (const item of routines) this.habitRow(main,item);
         if (!side) return;
         const active=tasks.focus||this.tasks.find(t=>t.id===tasks.currentTaskId);
         if (active) {
@@ -471,7 +454,7 @@ class DesktopPlanner {
             for (const t of available.filter(t=>!t.rules)) {
                 const line=row(main);
                 add(line,UI.dot(t.tint));
-                add(line,UI.title(t.title,false,()=>this.cb.inspect('habit',t.id,this.o.today)),true);
+                add(line,UI.title(t.title,false,()=>this.cb.inspectHabit(t.id,this.o.today)),true);
                 action(line,'Set rule',()=>select(t.id));
             }
             if (!available.length) text(main,'Create an active counter without linked tasks in Habits to use rules.');
@@ -596,7 +579,7 @@ class DesktopPlanner {
             add(r,label(name,'lp-heading lp-pl-heading'),true);
             const g=this.data.goals.find(t=>t.title===name), h=this.habits.find(t=>t.title===name);
             if (g) action(r,'View goal',()=>this.cb.open('goals','',g.id));
-            else if (h) action(r,'View habit',()=>this.cb.inspect('habit',h.id,this.o.today));
+            else if (h) action(r,'View habit',()=>this.cb.inspectHabit(h.id,this.o.today));
             else if (name==='Reading') action(r,'Heatmaps',()=>this.cb.workspace('heatmaps',this.o.today,'readest'));
             else if (name==='Focus') action(r,'Focus',()=>this.cb.open('focus'));
             else action(r,'Plan',()=>this.cb.open('plan'));
@@ -605,7 +588,7 @@ class DesktopPlanner {
         if (side) {
             heading(side,'Today');
             UI.fact(side,'Focus',fmt(this.o.context.summary.focus),()=>this.cb.open('focus'));
-            UI.fact(side,'Tasks',this.o.context.summary.tasks,()=>this.cb.workspace('tasks',this.o.today));
+            UI.fact(side,'Tasks',this.o.context.summary.tasks);
             UI.fact(side,'Habits',this.o.context.summary.habits,()=>this.cb.workspace('habits',this.o.today));
             UI.fact(side,'Calendar',this.o.context.summary.planned,()=>this.cb.open('plan'));
         }

@@ -22,6 +22,23 @@ class JournalTests(Store):
         self.cfg["journal-vault"] = str(self.vault)
         initialize(self.db, self.cfg)
 
+    def test_nested_unicode_note_reuses_cursor_and_repairs_missing_rows(self):
+        from lifeprint.adapters.common import signature
+        from lifeprint.database import Stage
+        folder = self.daily / "Tháng ba"
+        folder.mkdir()
+        note = folder / "2024-03-10.MD"
+        note.write_text("Một hai ba")
+        self.assertTrue(run_source(self.db, self.paths, self.cfg, "journal"))
+        stream = self.db.execute("SELECT stream FROM source_config WHERE source='journal'").fetchone()[0]
+        key = signature(note.relative_to(self.vault).as_posix())
+        self.assertIn(key, cursor_for(self.db, stream)["files"])
+        with patch.object(Stage, "add", side_effect=AssertionError("Re-staged unchanged notes")):
+            self.assertTrue(run_source(self.db, self.paths, self.cfg, "journal"))
+        self.db.execute("DELETE FROM activity_events WHERE stream=?", (stream,))
+        self.assertTrue(run_source(self.db, self.paths, self.cfg, "journal"))
+        self.assertEqual(effective(self.db, "journal"), {"2024-03-10": 3})
+
     def test_matches_journal_insights_cleanup_and_dates(self):
         raw = ("""---
 journal-date: "2024-02-29"

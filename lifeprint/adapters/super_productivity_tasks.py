@@ -794,6 +794,6 @@ def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, pro
         _apply_pending_overlay(db, cfg["sp-api-url"])
         pending_count = db.execute("SELECT count(*) FROM (" + PENDING + ") WHERE scope=? AND target_url=?",
                                    (provider_scope(cfg), cfg["sp-api-url"])).fetchone()[0]
-    from ..service import enqueue
+    from ..config import enqueue
     enqueue(paths, "sp_tasks")
     return {"ok": True, "mode": "queued", "queued": True, "pending": pending_count}

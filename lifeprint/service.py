@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 import json
 import logging
 import os
@@ -7,15 +8,12 @@ import sqlite3
 import subprocess
 import threading
 import time
-import uuid
 
 from .adapters import activitywatch, anki, chess, gcal, github, journal, local_git, readest, super_productivity, super_productivity_habits, super_productivity_tasks
 from .adapters.common import SyncError, Transport, signature
-from .config import SOURCES, file_lock, get_zone, now, read_config, write_json
+from .config import ALL_SOURCES, file_lock, get_zone, now, read_config, write_json
 from .database import Stage, cursor_for, local_day, redate, transaction
 from .statistics import publish
-
-ALL_SOURCES = ("sp_tasks", *SOURCES, "gcal")
 
 
 def interval(cfg, src):
@@ -222,7 +220,7 @@ def _sync_chess_pair(db, paths, cfg, net, checkpoint, selected_at_start):
     return chess.scope(cfg), {}, " · ".join(notes)
 
 
-def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=None):
+def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=None, defer_publish=False):
     if inactive_status(cfg, src):
         return False
     key = signature(*selector(cfg, src))
@@ -234,8 +232,11 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
     if row["status"] == "rate_limited" and row["retry_at"] > time.time():
         return False
     db.execute("UPDATE sync_state SET status='syncing',last_sync_started=? WHERE source=?", (now().isoformat(), src))
-    publish(db, paths, cfg, cache=cache, data_changed=False)
-    stage = Stage(db, cfg, src)
+    # sp_tasks has no intermediate status in the snapshot. Its provider
+    # updates its own tables, as does Calendar, without staging heatmap events.
+    if not defer_publish and src != "sp_tasks":
+        publish(db, paths, cfg, cache=cache, data_changed=False)
+    stage = None if src in ("sp_tasks", "gcal") and adapter is None else Stage(db, cfg, src)
     history = lambda stream: cursor_for(db, stream)
     def checkpoint():
         if stop is not None and stop.is_set():
@@ -274,7 +275,8 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
                 db.execute("""UPDATE sync_state SET status=?,consecutive_failures=0,
                   last_error='',last_sync_completed=?,note=?,retry_at=? WHERE source=?""",
                            (status, complete, note, time.time() + interval(cfg, src), src))
-            publish(db, paths, cfg, cache=cache)
+            if not defer_publish:
+                publish(db, paths, cfg, cache=cache)
             return True
         http = net or Transport(checkpoint)
         if adapter:
@@ -295,7 +297,7 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
         elif src == "github":
             result = github.github(cfg, history, add, gh_query)
         elif src == "journal":
-            result = journal.sync(cfg, history, add, checkpoint)
+            result = journal.sync(cfg, history, add, checkpoint, stage=stage)
         elif src == "readest":
             result = readest.sync(cfg, history, add, checkpoint, paths=paths, stage=stage)
         elif src == "super_productivity":
@@ -358,22 +360,83 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
         logging.info("%s · %s · %s", src, status, message)
         ok = False
     finally:
-        db.execute("DROP TABLE IF EXISTS temp.incoming")
-    publish(db, paths, cfg, cache=cache)
+        if stage is not None:
+            db.execute("DROP TABLE IF EXISTS temp.incoming")
+    if not defer_publish:
+        publish(db, paths, cfg, cache=cache)
     return ok
 
 
-def enqueue(paths, src):
-    if src not in (*ALL_SOURCES, "all", "snapshot"):
-        raise ValueError("Invalid source.")
-    write_json(paths.requests / (uuid.uuid4().hex + ".json"), {"source": src})
+def _poll_sources(db, paths, cfg, wanted, stop, cache):
+    """Combine adjacent automatic file scans. Keep manual and remote syncs visible."""
+    deadlines = dict(db.execute("SELECT source,retry_at FROM sync_state"))
+    pending = False
+    for src in ALL_SOURCES:
+        if stop.is_set():
+            break
+        if inactive_status(cfg, src):
+            continue
+        manual = "all" in wanted or src in wanted or (src == "sp_tasks" and "super_productivity" in wanted)
+        if not manual and not (cfg["auto-sync"] and deadlines[src] <= time.time()):
+            continue
+        batch = not manual and src in ("journal", "readest", "super_productivity", "activitywatch")
+        if pending and not batch:
+            publish(db, paths, cfg, cache=cache)
+        run_source(db, paths, cfg, src, stop=stop, cache=cache, defer_publish=batch)
+        pending = batch
+    if pending:
+        publish(db, paths, cfg, cache=cache)
+
+
+@contextmanager
+def request_wakeup(directory, stop):
+    """Wake the same worker on atomic request renames. Polling remains the fallback."""
+    with ExitStack() as resources:
+        try:
+            wait = _watch_requests(resources, directory, stop)
+        except (ImportError, AttributeError, OSError, ValueError):
+            resources.close()
+            wait = stop.wait
+        yield wait
+
+
+def _watch_requests(resources, directory, stop):
+    # No additional thread or desktop session. Ignore temporary files and our own unlinks.
+    import ctypes
+    import select
+    libc = ctypes.CDLL(None)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    if fd < 0:
+        raise OSError("Could not initialize inotify")
+    resources.callback(os.close, fd)
+    if libc.inotify_add_watch(fd, os.fsencode(directory), 0x80) < 0:  # IN_MOVED_TO
+        raise OSError("Could not watch the request directory")
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    # A normal service stop should interrupt the wait immediately, too.
+    reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    resources.callback(os.close, reader)
+    resources.callback(os.close, writer)
+    poll.register(reader, select.POLLIN)
+    previous = signal.set_wakeup_fd(writer)
+    resources.callback(signal.set_wakeup_fd, previous)
+
+    def wait(seconds):
+        if not stop.is_set():
+            for ready, _ in poll.poll(int(seconds * 1000)):
+                try:
+                    os.read(ready, 65536)
+                except BlockingIOError:
+                    pass
+
+    return wait
 
 
 def daemon(db, paths):
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    with file_lock(paths.cache / "daemon.lock", nonblock=True):
+    with file_lock(paths.cache / "daemon.lock", nonblock=True), request_wakeup(paths.requests, stop) as wait:
         cfg = read_config(paths, recover=True)
         initialize(db, cfg)
         db.execute("UPDATE sync_state SET status='cached',retry_at=0 WHERE status='syncing'")
@@ -411,32 +474,20 @@ def daemon(db, paths):
                         logging.warning("Invalid configuration. The service is using the previous valid settings.")
                 moment, zone = now(), get_zone(cfg["timezone"])
                 from .focus import tick
-                if tick(db, paths, cfg, moment):
-                    publish(db, paths, cfg, cache=cache)
+                focus_changed = tick(db, paths, cfg, moment)
                 clock = (moment.astimezone(zone).date(), local_day(moment, zone, cfg["anki-rollover"]))
-                if changed or clock != previous_clock:
+                wanted = set(queue.values())
+                if changed or clock != previous_clock or focus_changed or "snapshot" in wanted:
                     publish(db, paths, cfg, cache=cache)
                     previous_clock = clock
                 if time.monotonic() - last_pulse >= 30 or not last_pulse:
                     write_json(paths.cache / "service.json", {"pid": os.getpid(), "running": True, "at": now().isoformat()})
                     last_pulse = time.monotonic()
-                wanted = set(queue.values())
-                if "snapshot" in wanted:
-                    publish(db, paths, cfg, cache=cache)
                 if cfg["enabled"]:
-                    deadlines = dict(db.execute("SELECT source,retry_at FROM sync_state"))
-                    for src in ALL_SOURCES:
-                        if stop.is_set():
-                            break
-                        if inactive_status(cfg, src):
-                            continue
-                        manual = "all" in wanted or src in wanted or (src == "sp_tasks" and "super_productivity" in wanted)
-                        due = deadlines[src]
-                        if manual or (cfg["auto-sync"] and due <= time.time()):
-                            run_source(db, paths, cfg, src, stop=stop, cache=cache)
+                    _poll_sources(db, paths, cfg, wanted, stop, cache)
                 if not stop.is_set():
                     for request in queue:
                         request.unlink(missing_ok=True)
-                stop.wait(2)
+                wait(2)
         finally:
             write_json(paths.cache / "service.json", {"pid": os.getpid(), "running": False, "at": now().isoformat()})

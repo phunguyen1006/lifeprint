@@ -35,7 +35,7 @@ class SuperProductivityRecovery(Store):
         self.cfg["timezone"] = "UTC"
         service.initialize(self.db, self.cfg)
         self.enterContext(patch.object(sp, "lookup", return_value=""))
-        self.enterContext(patch.object(service, "enqueue"))
+        self.enterContext(patch("lifeprint.config.enqueue"))
         for module in (sp, counters, planner, statistics):
             self.enterContext(patch.object(module, "now", return_value=NOW))
 

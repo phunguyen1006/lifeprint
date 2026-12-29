@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from itertools import groupby
 from pathlib import Path
 
-from .config import file_lock, get_zone, now
+from .config import SOURCES, file_lock, get_zone, now
 from .english_migration import migrate_text
 
 VERSION = 11
@@ -402,6 +402,26 @@ def iso_time(value):
 def local_day(dt, zone, rollover):
     local = dt.astimezone(zone)
     return (local.date() - timedelta(days=int(local.hour < rollover))).isoformat()
+
+
+def source_status(db, cfg, instant=None, zone=None):
+    instant = instant or now()
+    zone = zone or get_zone(cfg["timezone"])
+    today = instant.astimezone(zone).date().isoformat()
+    rows = {r["source"]: dict(r) for r in db.execute("""
+        SELECT s.*, h.last_success FROM sync_state s
+        LEFT JOIN source_config c USING(source) LEFT JOIN history h ON h.stream=c.stream""")}
+    result = {}
+    for src in SOURCES:
+        data = rows.get(src, {"status": "cached", "last_success": None})
+        data["today"] = local_day(instant, zone, cfg["anki-rollover"]) if src == "anki" else today
+        result[src] = data
+    return result
+
+
+def calendar_status(db):
+    row = db.execute("SELECT status,last_sync_completed,last_error,note FROM sync_state WHERE source='gcal'").fetchone()
+    return dict(row) if row else {"status": "pending", "last_sync_completed": None, "last_error": "", "note": ""}
 
 
 @dataclass(frozen=True)

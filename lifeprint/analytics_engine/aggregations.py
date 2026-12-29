@@ -441,8 +441,8 @@ def build_long_term_trends(
         else:
             nxt = date(cur.year, cur.month + 1, 1)
         m_end = min(today, nxt - timedelta(days=1))
-        m_dates = iter_dates(cur, m_end)
-        months.append((f"{cur.year:04d}-{cur.month:02d}", f"{MONTH_NAMES[cur.month - 1]} '{str(cur.year)[2:]}", m_dates))
+        length = (m_end - cur).days + 1
+        months.append((f"{cur.year:04d}-{cur.month:02d}", f"{MONTH_NAMES[cur.month - 1]} '{str(cur.year)[2:]}", length))
         cur = nxt
 
     month_labels = [m[1] for m in months]
@@ -450,34 +450,37 @@ def build_long_term_trends(
     matrix_cells = []  # [month_idx, source_idx, consistency_pct, active_days, total_val]
     source_labels = [get_capability(s).short_label for s in selected_sources]
 
+    # The matrix already excludes future dates. Aggregate recorded days once
+    # instead of building complete ISO date lists for every month and year.
+    annual = {}
+    active_days = set()
     for s_idx, src in enumerate(selected_sources):
         act_set = daily_matrix["active_sets"][src]
-        s_days = daily_matrix["source_days"][src]
-        for m_idx, (_, _, m_dates) in enumerate(months):
-            n_d = max(1, len(m_dates))
-            act = sum(1 for d in m_dates if d in act_set)
-            tot = sum(int(s_days.get(d, 0) or 0) for d in m_dates)
+        active_days.update(act_set)
+        annual[src] = Counter(d[:4] for d in act_set)
+        monthly = Counter(d[:7] for d in act_set)
+        totals = Counter()
+        for day, amount in daily_matrix["source_days"][src].items():
+            totals[day[:7]] += amount
+        for m_idx, (month, _, n_d) in enumerate(months):
+            act, tot = monthly[month], totals[month]
             pct = round(act / n_d * 100.0, 1)
             matrix_cells.append([m_idx, s_idx, pct, act, tot])
 
     # Yearly high-level rollup
     years_summary = []
+    active_years = Counter(d[:4] for d in active_days)
     for y in range(max(MIN_YEAR, earliest.year), today.year + 1):
         ys = date(y, 1, 1)
         ye = min(date(y, 12, 31), today)
-        y_dates = iter_dates(ys, ye)
-        if not y_dates:
-            continue
-        any_act = sum(1 for d in y_dates if any(d in daily_matrix["active_sets"][s] for s in selected_sources))
-        per_src = {
-            s: sum(1 for d in y_dates if d in daily_matrix["active_sets"][s])
-            for s in selected_sources
-        }
+        elapsed = (ye - ys).days + 1
+        any_act = active_years[str(y)]
+        per_src = {s: annual[s][str(y)] for s in selected_sources}
         years_summary.append({
             "year": y,
-            "elapsed_days": len(y_dates),
+            "elapsed_days": elapsed,
             "active_days": any_act,
-            "consistency_pct": round(any_act / len(y_dates) * 100.0, 1),
+            "consistency_pct": round(any_act / elapsed * 100.0, 1),
             "per_source_active_days": per_src,
         })
 

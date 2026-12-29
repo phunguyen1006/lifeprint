@@ -15,6 +15,7 @@ from .inputs import decode_json, read_input
 
 CORE = ("chess", "anki", "github", "journal", "readest", "super_productivity")
 SOURCES = (*CORE, "activitywatch", "local_git")
+ALL_SOURCES = ("sp_tasks", *SOURCES, "gcal")
 VALID_THEMES = (
     "dark",
     "light",
@@ -117,16 +118,19 @@ def now():
     return datetime.now(timezone.utc)
 
 
+def _zone_candidates(localtime):
+    yield os.getenv("TZ", "").removeprefix(":")
+    if localtime.exists():
+        yield str(localtime.resolve()).partition("/zoneinfo/")[2]
+    with contextlib.suppress(OSError):
+        yield Path("/etc/timezone").read_text().strip()
+
+
 def get_zone(name=""):
     if name:
         return ZoneInfo(name)
     localtime = Path("/etc/localtime")
-    candidates = [os.getenv("TZ", "").removeprefix(":")]
-    if localtime.exists():
-        candidates.append(str(localtime.resolve()).partition("/zoneinfo/")[2])
-    with contextlib.suppress(OSError):
-        candidates.append(Path("/etc/timezone").read_text().strip())
-    for key in filter(None, candidates):
+    for key in filter(None, _zone_candidates(localtime)):
         try:
             return ZoneInfo(key)
         except (ValueError, ZoneInfoNotFoundError):
@@ -210,6 +214,23 @@ def validate(cfg):
     return cfg
 
 
+def desklet_settings(paths, *, default_demo=False):
+    """Return raw Cinnamon settings and a fail-closed demo flag for writes."""
+    spices = paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
+    try:
+        raw = decode_json(read_input(spices, 4 * 1024 * 1024))
+    except FileNotFoundError:
+        return {}, default_demo
+    except (OSError, ValueError):
+        return {}, True
+    if not isinstance(raw, dict):
+        return {}, True
+    if "demo" not in raw:
+        return raw, default_demo
+    entry = raw["demo"]
+    return raw, not isinstance(entry, dict) or entry.get("value") is not False
+
+
 def read_config(paths, recover=False):
     try:
         return validate(decode_json(read_input(paths.settings, 1024 * 1024)))
@@ -250,6 +271,13 @@ def atomic(path, content):
 def write_json(path, obj):
     atomic(path, (json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
                   + "\n").encode())
+
+
+def enqueue(paths, src):
+    import uuid
+    if src not in (*ALL_SOURCES, "all", "snapshot"):
+        raise ValueError("Invalid source.")
+    write_json(paths.requests / (uuid.uuid4().hex + ".json"), {"source": src})
 
 
 def restore_cinnamon_chess(paths, cfg):

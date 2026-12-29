@@ -271,7 +271,7 @@ class HabitsView {
         this.list=box(true);
         this.scroll=UI.scroll(this.list);
         this.layout=put(this.actor,new St.BoxLayout({style_class:'lp-cal-content'}),true);
-        this.pane=new St.BoxLayout({vertical:true,style_class:'lp-tasks-pane',y_align:Clutter.ActorAlign.START});
+        this.pane=new St.BoxLayout({vertical:true,style_class:'lp-habits-pane',y_align:Clutter.ActorAlign.START});
         addBoxChild(this.layout,this.pane,{expand:true,x_fill:true,y_fill:true});
         this.pane.add_actor(this.composer);
         put(this.pane,this.scroll,true);
@@ -435,7 +435,7 @@ class HabitsView {
         const checked=done(h,d), skip=skipped(h,d), future=d>this.day;
         const auto=h.auto && d>=h.since;
         const locked=skip || auto || future || h.timer || h.linked?.[d]>=h.streakMinValue;
-        const row=new St.BoxLayout({style_class:'lp-task-row lp-routine'+(this.detail===h.id?' lp-task-tracking':'')});
+        const row=new St.BoxLayout({style_class:'lp-item-row lp-routine'+(this.detail===h.id?' lp-item-tracking':'')});
         const name=locked?h.title+' · '+this._status(h,d):(checked?'Undo ':'Complete ')+h.title+' on '+d;
         const check=put(row,UI.checkbox(checked,name,this.lastOpts.theme,locked?null:()=>this._toggle(h,d),o=>this._btn(o)));
         if (locked && !checked) check.opacity=95;
@@ -446,7 +446,7 @@ class HabitsView {
         const status=this._status(h,d);
         UI.tooltip(title,h.title+' · '+status+'\nOpen details',this.callbacks.onHover);
         if (!this.tiny) {
-            const meta=put(row,h.timer?this._timerLabel(h):UI.label(status,'lp-muted lp-task-time'));
+            const meta=put(row,h.timer?this._timerLabel(h):UI.label(status,'lp-muted lp-item-time'));
             meta.set_style('max-width:'+(this.narrow?103:210)+'px;');
         }
         if (this.inlineWeek) put(row,this._strip(h,d));
@@ -459,7 +459,7 @@ class HabitsView {
                 UI.tooltip(timer,h.timer?'Stop timer':'Start timer',this.callbacks.onHover);
             } else if (h.streakMinValue>1 && !h.timer) put(actions,this._stepper(h,d));
         }
-        if (!this.tiny) put(actions,this._control('⋯','Options for '+h.title,()=>this._select(h),'lp-button lp-task-track-btn'));
+        if (!this.tiny) put(actions,this._control('⋯','Options for '+h.title,()=>this._select(h),'lp-button lp-item-track-btn'));
         if (canMove && !this.tiny) this._dragHandle(actions,h,row);
         else if (!this.tiny) put(actions,new St.Widget({width:12*this.ui}));
         put(row,new St.Bin({child:actions,width:this.actionsWidth*this.ui,x_fill:false,x_align:St.Align.END}));
@@ -498,7 +498,7 @@ class HabitsView {
             const title=put(head,UI.label(h.title,'lp-heading lp-cal-day-title'),true);
             title.clutter_text.line_wrap=true;
             title.clutter_text.line_wrap_mode=Pango.WrapMode.WORD_CHAR;
-            put(head,this._control('×','Close details',()=>this._select(h),'lp-button lp-task-track-btn'));
+            put(head,this._control('×','Close details',()=>this._select(h),'lp-button lp-item-track-btn'));
             put(panel,UI.label(this._status(h,d),'lp-muted'));
             const actions=put(panel,box(false,5));
             if (!this.demo && !h.timer) put(actions,this._control('Edit','Edit '+h.title,()=>this._act('edit',h)));
@@ -537,8 +537,6 @@ class HabitsView {
             const tasks=Object.entries(h.tasks || {});
             if (h.auto && d<=this.day) UI.fact(panel,SOURCES[h.auto],Object.hasOwn(h.days,d)?
                 h.days[d]+' '+h.unit:'No data',()=>h.rules?this.callbacks.onPlanner?.('rules','habit',h.id):this.callbacks.onWorkspace?.('heatmaps',d,h.auto),h.tint,o=>this._btn(o));
-            else if (!h.auto && !tasks.length) put(links,this._control('Tasks','Link from a task’s details',
-                ()=>this.callbacks.onWorkspace?.('tasks',d)));
             if (tasks.length) {
                 const header=put(panel,box(false,5));
                 put(header,UI.label('Linked tasks','lp-heading'),true);
@@ -549,7 +547,7 @@ class HabitsView {
                 for (const [id,link] of tasks) {
                     if (this.manageLinks) put(panel,UI.detailAction('Unlink · '+link.title,'Unlink '+link.title,
                         ()=>this._act('unlink',h,id),o=>this._btn(o)));
-                    else UI.fact(panel,link.title,'Open task',()=>this.callbacks.onTask?.(id,d),h.tint,o=>this._btn(o));
+                    else UI.fact(panel,link.title,'Linked',null,h.tint);
                 }
             }
             const actions=put(panel,box(false,5));
@@ -594,7 +592,7 @@ class HabitsView {
     _week(d) {
         this._heading(this.list,'Habit',d,true);
         for (const h of this.items) {
-            const row=put(this.list,new St.BoxLayout({style_class:'lp-task-row'}));
+            const row=put(this.list,new St.BoxLayout({style_class:'lp-item-row'}));
             if (!this.tiny) put(row,this._icon(h));
             put(row,UI.title(h.title,false,()=>this.callbacks.onInspect?.(h.id,d),o=>this._btn(o)),true);
             put(row,this._strip(h,d,true));
@@ -628,7 +626,7 @@ class HabitsView {
         if (this.wideTrend) put(header,new St.Bin({width:153*this.ui,child:UI.label('Daily progress','lp-muted lp-calendar-caption')}));
         columns.forEach((key,i)=>addColumn(header,key,i,true));
         for (const h of this.items) {
-            const row=put(this.list,new St.BoxLayout({style_class:'lp-task-row lp-routine'}));
+            const row=put(this.list,new St.BoxLayout({style_class:'lp-item-row lp-routine'}));
             const suffix=h.weekly?'w':'d';
             if (!this.tiny) put(row,this._icon(h));
             put(row,UI.title(h.title,false,()=>this.callbacks.onInspect?.(h.id,this.selected),o=>this._btn(o)),true);
@@ -914,8 +912,8 @@ class HabitsView {
         if (!refreshList) {
             for (const [id,button] of this.titleButtons) {
                 const row=button.get_parent();
-                if (id===this.detail) row.add_style_class_name('lp-task-tracking');
-                else row.remove_style_class_name('lp-task-tracking');
+                if (id===this.detail) row.add_style_class_name('lp-item-tracking');
+                else row.remove_style_class_name('lp-item-tracking');
             }
         } else if (this.archivedOpen) {
             for(const h of archived) put(this.list,this._control('Restore '+h.title,'Restore '+h.title,

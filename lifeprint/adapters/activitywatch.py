@@ -86,6 +86,7 @@ def intervals(db, host):
 def daily_minutes(records, zone, until, checkpoint):
     by_day = defaultdict(list)
     complete = True
+    last_day = None
     for start, end, status in records:
         checkpoint()
         if status not in ("afk", "not-afk"):
@@ -95,9 +96,12 @@ def daily_minutes(records, zone, until, checkpoint):
             complete = False
         while start < end:
             day = start.astimezone(zone).date()
-            midnight = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
+            if day != last_day:
+                last_day = day
+                day_key = day.isoformat()
+                midnight = datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
             stop = min(end, midnight)
-            spans = by_day[day.isoformat()]
+            spans = by_day[day_key]
             if status == "not-afk":
                 spans.append((start, stop))
             start = stop

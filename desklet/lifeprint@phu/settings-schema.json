@@ -28,7 +28,6 @@
         "show-tab-today",
         "show-tab-heatmaps",
         "show-tab-schedule",
-        "show-tab-tasks",
         "show-tab-habits"
       ]
     },
@@ -101,7 +100,6 @@
         "show-view-week",
         "schedule-view",
         "schedule-show-weekends",
-        "tasks-default-view",
         "habits-default-view",
         "auto-hide-header",
         "show-calendar-axes",
@@ -594,12 +592,6 @@
     "tooltip": "Hide the desktop tab without changing data or sync. Keep at least one tab visible.",
     "default": true
   },
-  "show-tab-tasks": {
-    "type": "switch",
-    "description": "Show Tasks",
-    "tooltip": "Hide the desktop tab without changing data or sync. Keep at least one tab visible.",
-    "default": true
-  },
   "show-tab-habits": {
     "type": "switch",
     "description": "Show Habits",
@@ -615,7 +607,6 @@
       "Lifeprint (Today)": "today",
       "Heatmaps": "heatmaps",
       "Calendar": "schedule",
-      "Tasks": "tasks",
       "Habits": "habits"
     }
   },
@@ -664,17 +655,6 @@
     "description": "Show weekends in Calendar tab",
     "tooltip": "Include Saturday and Sunday columns in the Calendar Month and Week views.",
     "default": true
-  },
-  "tasks-default-view": {
-    "type": "combobox",
-    "description": "Default Tasks tab filter",
-    "tooltip": "Choose whether the Tasks tab opens on Today, all Open tasks, or completed Done tasks.",
-    "default": "today",
-    "options": {
-      "Today": "today",
-      "Open": "open",
-      "Done": "done"
-    }
   },
   "habits-default-view": {
     "type": "combobox",

@@ -52,12 +52,23 @@ class LifeprintPulse extends Applet.Applet {
         this.settings = new Settings.AppletSettings(this,meta.uuid,id);
         for (const [key] of FEATURES) this.settings.bind(key,key,()=>this.update(true));
         this.menu.connect('open-state-changed',(_menu,open)=>{
+            if (this.releaseTimer) {
+                Mainloop.source_remove(this.releaseTimer);
+                this.releaseTimer=0;
+            }
+            if (open) this.armWatch();
             if (!open) {
                 this.endDrag();
                 if (this.detail) {
                     this.detail=null;
-                    this.menu.removeAll();
-                    this.controls=[];
+                    this.clearRows();
+                } else if (!this.dead) {
+                    // Let Cinnamon finish closing before releasing hidden actors.
+                    this.releaseTimer=Mainloop.timeout_add(400,()=>{
+                        this.releaseTimer=0;
+                        if (!this.dead && !this.menu.isOpen) this.clearRows();
+                        return false;
+                    });
                 }
                 this.editing=false;
             }
@@ -69,17 +80,50 @@ class LifeprintPulse extends Applet.Applet {
         this.seq = {};
         const dir = Gio.File.new_for_path(GLib.get_user_cache_dir()+'/lifeprint');
         this.files = {snapshot:dir.get_child('snapshot.json'),service:dir.get_child('service.json')};
-        this.monitor = dir.monitor_directory(Gio.FileMonitorFlags.NONE,null);
+        this.pendingReads = new Set();
+        this.monitor = dir.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES,null);
         this.monitor.connect('changed',(_m,file,other)=>{
             for (const key in this.files)
-                if (file.equal(this.files[key]) || other?.equal(this.files[key])) this.read(key);
+                if (file.equal(this.files[key]) || other?.equal(this.files[key])) this.pendingReads.add(key);
+            if (!this.pendingReads.size || this.readTimer) return;
+            this.readTimer=Mainloop.timeout_add(40,()=>{
+                this.readTimer=0;
+                for (const key of this.pendingReads) this.read(key);
+                this.pendingReads.clear();
+                return false;
+            });
         });
         this.read('snapshot');
         this.read('service');
-        this.watch = Mainloop.timeout_add(1000,()=>{
-            this.smartRefresh();
+        this.sizeSignals=[this.panel?.actor,this.panel?._leftBox,this.panel?._rightBox].filter(Boolean)
+            .map(box=>[box,box.connect('notify::width',()=>{
+                if (this.dead || this.resizeTimer) return;
+                this.resizeTimer=Mainloop.idle_add(()=>{
+                    this.resizeTimer=0;
+                    this.update();
+                    return false;
+                });
+            })]);
+        this.armWatch();
+    }
+
+    armWatch() {
+        if (this.dead) return;
+        const clock = this.menu.isOpen || this.m?.active || this.m?.focus || this.nextIntent;
+        const due = this.smart && this.live ? Model.syncDelay(this.snapshot,false,this.lastSync,seconds()) : Infinity;
+        const delay = clock ? 1000 : Math.max(1000,Math.min(5000,Math.ceil(due*1000)));
+        const deadline = GLib.get_monotonic_time()/1000+delay;
+        if (this.watch) {
+            if (this.deadline<=deadline) return;
+            Mainloop.source_remove(this.watch);
+        }
+        this.deadline=deadline;
+        this.watch = Mainloop.timeout_add(delay,()=>{
+            this.watch=0;
             this.update();
-            return true;
+            this.smartRefresh();
+            this.armWatch();
+            return false;
         });
     }
 
@@ -104,8 +148,9 @@ class LifeprintPulse extends Applet.Applet {
                     this.source = data.tasks.sourceKey;
                     this.zone = data.timezone;
                     this.enabled = data.enabled;
-                    this.snapshot = data;
-                    this.m = Model.today(data,this.preferred,this.settings.getValue('priority'));
+                    this.snapshot = Model.pulseSnapshot(data);
+                    this.m = Model.today(this.snapshot,this.preferred,this.settings.getValue('priority'));
+                    this.backlogKey = null;
                     this.readError = false;
                 }
             } catch (_) {
@@ -113,11 +158,12 @@ class LifeprintPulse extends Applet.Applet {
                 else this.readError = true;
             }
             this.update();
+            this.armWatch();
         });
     }
 
     // Re-evaluate wall time after sleep. Only the displayed digits advance locally.
-    update(force=false) {
+    update(force=false,opening=false) {
         if (this.dead) return;
         const now = seconds();
         const date = GLib.DateTime.new_from_unix_utc(Math.floor(now));
@@ -157,15 +203,21 @@ class LifeprintPulse extends Applet.Applet {
         }
         if (this.clock.text!==time) this.clock.text = time;
         if (this.nextIntent && this.checkNext()) return;
-        if (!this.menu.isOpen && !force) return;
+        if (!this.menu.isOpen && !opening) return;
         if (!force && this.detail) return;
         if (!force && (this.dragSignal || (this.editing && this.entry))) return;
         if (this.undoTask && this.undoLabel)
             this.undoLabel.text='Undo '+Math.max(0,Math.ceil(this.undoTask.until-now))+'s';
-        const popupKey = JSON.stringify([this.inbox && m?.t.sampled,m?.task,m?.focus,m?.queue.slice(this.page*PAGE,(this.page+1)*PAGE),
+        // A new sample alone must not destroy rows, keyboard focus or search results.
+        if (this.inbox && m && this.backlogKey==null)
+            this.backlogKey=JSON.stringify(Model.inboxTasks(m,false,'').map(({task,project})=>
+                [task.id,task.title,task.linkSource,task.pending,project]));
+        const popupKey = JSON.stringify([m?.day,m?.t.sourceKey,this.inboxOpen && m?.t.inboxExcluded,
+            m?.task,m?.focus,m?.queue.slice(this.page*PAGE,(this.page+1)*PAGE),
             m?.queue.length,m?.active,m?.paused,m?.grouped,m?.done,m?.total,m?.t.currentTaskId,m?.t.attention.length,v.error,v.updating,this.busy,this.message,this.dark]);
-        if (force || popupKey!==this.popupKey) {
+        if (force || popupKey!==this.popupKey || this.backlogKey!==this.drawnBacklogKey) {
             this.popupKey = popupKey;
+            this.drawnBacklogKey = this.backlogKey;
             this.draw();
         }
         if (this.face) this.face.text = v.time;
@@ -233,11 +285,7 @@ class LifeprintPulse extends Applet.Applet {
             'px;background-color:'+(this.dark?'#363636':'#e5e5e5')+';'}));
     }
 
-    draw() {
-        const focus = global.stage.get_key_focus();
-        const restore = focus && this.menu.actor.contains(focus) ? focus.accessible_name : null;
-        // Cinnamon dismisses the popup if destroying a focused row drops the grab.
-        if (focus && this.menu.actor.contains(focus)) this.menu.actor.grab_key_focus();
+    clearRows() {
         this.endDrag();
         this.dropRows=[];
         this.undoLabel=null;
@@ -245,6 +293,15 @@ class LifeprintPulse extends Applet.Applet {
         this.controls = [];
         this.menu.removeAll();
         this.face = this.progress = null;
+        this.returnable=null;
+    }
+
+    draw() {
+        const focus = global.stage.get_key_focus();
+        const restore = focus && this.menu.actor.contains(focus) ? focus.accessible_name : null;
+        // Cinnamon dismisses the popup if destroying a focused row drops the grab.
+        if (focus && this.menu.actor.contains(focus)) this.menu.actor.grab_key_focus();
+        this.clearRows();
         if (this.dark) this.menu.actor.add_style_class_name('lp-night');
         else this.menu.actor.remove_style_class_name('lp-night');
         this.muted = 'font-size:13px;color:'+(this.dark?'#b8b8b8':'#606060')+';';
@@ -311,7 +368,7 @@ class LifeprintPulse extends Applet.Applet {
         this.button(source,'Refresh tasks','view-refresh',()=>this.send(['task','sync']));
         if (notice) this.row('lp-detail').add_child(label(notice,this.warning));
         const count = this.m?.t.attention.length || 0;
-        if (count) this.row().add_child(label(count+' pending '+(count===1?'change':'changes')+' in Lifeprint → Tasks',this.muted));
+        if (count) this.row().add_child(label(count+' pending '+(count===1?'change':'changes')+' · lifeprintctl task queue',this.muted));
     }
 
     detailButton(box,task) {
@@ -582,8 +639,11 @@ class LifeprintPulse extends Applet.Applet {
         }
     }
 
-    schedule(m,task) {
+    schedule(displayed,task) {
         if (this.view.error || this.busy || this.undoTask || !this.inboxOpen) return;
+        const m=this.m;
+        if (displayed.day!==m.day || displayed.t.sourceKey!==m.t.sourceKey ||
+            displayed.t.currentTaskId!==m.t.currentTaskId) return;
         this.planner({op:'pulse',action:task.dueDay?'backlog':'schedule',id:task.id,
             expected:task.dueDay || '',source:m.t.sourceKey,day:m.day,
             current:m.t.currentTaskId,sampled:m.t.sampled},this.preferred);
@@ -629,7 +689,7 @@ class LifeprintPulse extends Applet.Applet {
             if (list.contains(global.stage.get_key_focus() || entry)) entry.clutter_text.grab_key_focus();
             list.destroy_all_children();
             const blocked=this.view.error || m.focus || this.busy || this.view.updating || this.undoTask;
-            if (m.t.attention.length) list.add_child(label('Check the Tasks queue',this.muted));
+            if (m.t.attention.length) list.add_child(label('Review with lifeprintctl task queue',this.muted));
             const rows=Model.inboxTasks(m,false,this.query);
             const pages=Math.max(1,Math.ceil(rows.length/size));
             this.inboxPage=Math.min(this.inboxPage,pages-1);
@@ -827,7 +887,7 @@ class LifeprintPulse extends Applet.Applet {
             if (!ok) {
                 if (input && this.menu.isOpen) this.editing=true;
                 this.nextIntent=null;
-                this.message='Change failed. Refresh and check Tasks.';
+                this.message='Change failed. Refresh and check Super Productivity.';
             } else {
                 if (input) { this.editing=false; this.draft=''; }
                 this.preferred=preferred;
@@ -859,7 +919,7 @@ class LifeprintPulse extends Applet.Applet {
             this.inboxOpen=false;
             this.page = 0;
             this.message = '';
-            this.update(true);
+            this.update(true,true);
         }
         this.menu.toggle();
     }
@@ -869,6 +929,10 @@ class LifeprintPulse extends Applet.Applet {
         this.endDrag();
         if (this.undoTimer) Mainloop.source_remove(this.undoTimer);
         if (this.watch) Mainloop.source_remove(this.watch);
+        if (this.readTimer) Mainloop.source_remove(this.readTimer);
+        if (this.releaseTimer) Mainloop.source_remove(this.releaseTimer);
+        if (this.resizeTimer) Mainloop.source_remove(this.resizeTimer);
+        for (const [box,signal] of this.sizeSignals) box.disconnect(signal);
         this.monitor?.cancel();
         this.settings?.finalize();
         this.menu?.destroy();

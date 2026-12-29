@@ -30,14 +30,13 @@
 
 ## What you can do
 
-Pick a date once and move between **Heatmaps**, **Calendar**, **Tasks** and **Habits**. Each tab keeps its own view. The side panel brings together the day's plans, completed tasks, habit goals and recorded focus time.
+Pick a date once and move between **Heatmaps**, **Calendar** and **Habits**. Each tab keeps its own view. The side panel brings together the day's plans, completed tasks, habit goals and recorded focus time.
 
 | Tab | On the desktop | In Statistics |
 | --- | --- | --- |
-| **Lifeprint** (Today) | Check off tasks and habits, start Focus, set goals and review insights. | Open Life Overview for a combined report. |
+| **Lifeprint** (Today) | Review task progress and check off habits, start Focus, set goals and review insights. | Open Life Overview for a combined report. |
 | **Heatmaps** | Explore a year, month or week. Pin a day to see activity across sources. | Compare trends or open a source such as Readest to see reading time by book. |
 | **Calendar** | Review your week or month and drag tasks or habits onto the day in Plan. | See free time, overlapping events and how planned time compares with recorded focus. |
-| **Tasks** | Add and complete Super Productivity tasks, filter by project and start a focus timer. | Track backlog changes, on-time completion and estimated versus actual time. |
 | **Habits** | Check off a routine, count progress or run a timer. Set weekdays or a weekly target. | See 7, 30 and 90 day completion rates, streaks and how often you return after a missed day. |
 
 Click **Lifeprint** to open Today or press **Ctrl+K → Open Today**. Start a session in **Lifeprint → Focus** and select **Mini** to keep the countdown visible while you work. Use **Calendar → Plan** to make time for a task and **Habits → Rules** to automate check-ins. These actions run directly on the Cinnamon desktop. [Set up the planner](docs/CONFIGURATION.md#daily-planner).
@@ -58,8 +57,6 @@ These screenshots use sample data on Cinnamon. Open any image for a closer look.
 
 ### Daily planner
 
-![Today in Lifeprint 1.9.1 with tasks, habits, the next event and goal progress](docs/images/planner-today.png)
-
 ![A large centered countdown with Pause, Stop and Mini controls](docs/images/planner-focus.png)
 
 ![Calendar Plan with local blocks, open time and recorded minutes](docs/images/planner-plan.png)
@@ -71,13 +68,11 @@ Click a square to check in or a name to see the habit's history. Use **Skip day*
 ![Habits with daily check-ins, a weekly running target, a meditation timer and a water counter at five of eight cups](docs/images/habits-today.png)
 
 <details>
-<summary><strong>Calendar and Tasks on the same day</strong></summary>
+<summary><strong>Calendar week</strong></summary>
 
-The calendar shows the day's events alongside the week. Open a task to check its estimate, start tracking time or jump to its due date.
+The calendar shows the day's events alongside the week.
 
 ![Calendar week with timed events and a side panel for Saturday](docs/images/calendar-week.png)
-
-![Open tasks across projects with a reading task selected and its estimate in the side panel](docs/images/tasks-open.png)
 
 </details>
 
@@ -171,7 +166,7 @@ Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess
 | **GitHub** | Sign in with GitHub CLI (`gh auth login --hostname github.com`). Leave username blank to use the active `gh` account | Commit contributions per repository and day |
 | **Obsidian Journal** | Enter the full path to an Obsidian vault with the **Journal Insights** plugin installed | Daily note word count in the configured Daily folder (default cuts `99, 299, 699`) |
 | **Readest** | Automatic on Linux (`~/.local/share/com.bilingify.readest/Readest/statistics.db`), or specify a custom `statistics.db` / folder path | Whole reading minutes (`>= 1` minute per active day) |
-| **Super Productivity** | Use automatic backups or select a backup in **Sources**. For live task edits and timers, enable the Local REST API and choose **Set Super Productivity Access Token** in Lifeprint | Tracked minutes & distinct tasks in Heatmaps, plus interactive Projects & Tasks workspace in the **Tasks** tab |
+| **Super Productivity** | Use automatic backups or select a backup in **Sources**. For live task edits and timers, enable the Local REST API and choose **Set Super Productivity Access Token** in Lifeprint | Tracked minutes & distinct tasks in Heatmaps, plus task controls in Pulse and project reports in Statistics |
 | **ActivityWatch** | Automatically reads the local ActivityWatch server database. A custom database file can be selected in **Sources** | Active computer time per day, shown in hours and minutes. The default shade changes above 2, 4 and 6 hours. |
 | **Local Git** *(optional)* | Add local repository folder paths (one per line) and author email, then enable **Local Git** under **Display** | Unique commits authored across local branches |
 

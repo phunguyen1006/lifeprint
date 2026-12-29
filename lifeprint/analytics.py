@@ -6,9 +6,8 @@ from collections import Counter
 from datetime import date, timedelta
 
 from .analytics_engine.selectors import DateWindow
-from .config import CORE, SOURCES, VALID_THEMES, get_zone, is_light_theme, now
-from .inputs import decode_json, read_input
-from .statistics import COMPUTER_TIME_CUTS, auto_cuts, heatmaps_snapshot, intensity, snapshot
+from .config import CORE, SOURCES, VALID_THEMES, desklet_settings, get_zone, is_light_theme, now
+from .statistics import COMPUTER_TIME_CUTS, auto_cuts, heatmaps_snapshot, intensity
 from .analytics_engine import (
     SOURCE_LABELS,
     SOURCE_UNITS,
@@ -98,26 +97,16 @@ def clamp_year(year, current_year):
 
 def read_desklet_prefs(paths, *, default_demo=False):
     """Read visual preferences from Cinnamon spices JSON with schema-aligned defaults."""
+    raw, demo = desklet_settings(paths, default_demo=default_demo)
     prefs = {
         "theme": "dark",
-        "demo": default_demo,
+        "demo": demo,
         "display-year": 0,
         "colors": dict(DEFAULT_COLORS),
         "visible": {s: s != "local_git" and s != "combined" for s in (*SOURCES, "combined")},
         "order": [*SOURCES, "combined"],
         "hidden_calendars": [],
     }
-    spices = paths.config.parent / "cinnamon/spices/lifeprint@phu/lifeprint@phu.json"
-    try:
-        raw = decode_json(read_input(spices, 4 * 1024 * 1024))
-    except FileNotFoundError:
-        return prefs
-    except (OSError, ValueError):
-        prefs["demo"] = True
-        return prefs
-    if not isinstance(raw, dict):
-        prefs["demo"] = True
-        return prefs
 
     def val(key, default):
         entry = raw.get(key)
@@ -126,8 +115,6 @@ def read_desklet_prefs(paths, *, default_demo=False):
     theme = val("theme", "dark")
     if theme in VALID_THEMES:
         prefs["theme"] = theme
-    if "demo" in raw:
-        prefs["demo"] = val("demo", None) is not False
     try:
         prefs["display-year"] = int(val("display-year", 0) or 0)
     except (TypeError, ValueError):
@@ -655,8 +642,7 @@ def compute_analytics(db, paths, cfg, year=0, *, demo=False, moment=None):
         sources_data, hourly_by_src, punch_by_src, source_details = _demo_sources_and_details(selected_year, today_date, zone)
         sync_states = {s: {"status": "demo", "last_success": instant.isoformat()} for s in SOURCES}
     else:
-        snap = snapshot(db, cfg, instant)
-        sources_data = snap["sources"]
+        sources_data = heatmaps_snapshot(db, cfg, instant, zone=zone)["sources"]
         sync_states = {
             s: {"status": sources_data[s].get("status", "cached"), "last_success": sources_data[s].get("last_success")}
             for s in SOURCES
@@ -975,29 +961,21 @@ def compute_analytics(db, paths, cfg, year=0, *, demo=False, moment=None):
     }
 
 
-def _load_base_state(db, paths, cfg, *, demo=False, moment=None):
+def _load_base_state(db, paths, cfg, *, demo=False, moment=None, zone=None):
     instant = moment or now()
-    zone = get_zone(cfg["timezone"])
+    zone = zone or get_zone(cfg["timezone"])
     today_date = instant.astimezone(zone).date()
-    prefs = read_desklet_prefs(paths)
     fp = db_fingerprint(db, paths, cfg, bool(demo))
 
     def _build():
         if demo:
             s_data, _, _, _ = _demo_sources_and_details(max(MIN_YEAR, today_date.year), today_date, zone)
-            s_states = {s: {"status": "demo", "last_success": instant.isoformat()} for s in SOURCES}
         else:
-            snap = heatmaps_snapshot(db, cfg, instant)
-            s_data = snap["sources"]
-            s_states = {
-                s: {"status": s_data[s].get("status", "cached"), "last_success": s_data[s].get("last_success")}
-                for s in SOURCES
-            }
-        d_matrix = build_daily_matrix(s_data, today_date, demo=demo)
-        return s_data, s_states, d_matrix
+            s_data = heatmaps_snapshot(db, cfg, instant, zone=zone)["sources"]
+        return s_data, build_daily_matrix(s_data, today_date, demo=demo)
 
-    sources_data, sync_states, daily_matrix = cached_call(("base_state", fp, today_date.isoformat()), _build)
-    return instant, zone, today_date, prefs, fp, sources_data, sync_states, daily_matrix
+    sources_data, daily_matrix = cached_call(("base_state", fp, today_date.isoformat()), _build)
+    return fp, sources_data, daily_matrix
 
 
 def _parse_filter_ids(raw) -> list[str] | None:
@@ -1053,8 +1031,8 @@ def compute_dashboard_analytics(
     prefs = read_desklet_prefs(paths)
     selected_sources = resolve_selected_sources(sources, prefs.get("visible"))
     if calculate_heatmaps:
-        _, _, _, _, heat_fp, sources_data, _, daily_matrix = _load_base_state(
-            db, paths, cfg, demo=demo, moment=instant
+        heat_fp, sources_data, daily_matrix = _load_base_state(
+            db, paths, cfg, demo=demo, moment=instant, zone=zone
         )
     else:
         sources_data = {}
@@ -1307,7 +1285,7 @@ def compute_dashboard_analytics(
 
 def inspect_day(db, paths, cfg, target_day: str, *, demo=False, moment=None) -> dict:
     """Return full Daily Detail View drill-down for a specific YYYY-MM-DD."""
-    _, _, _, _, _, sources_data, _, daily_matrix = _load_base_state(
+    _, sources_data, daily_matrix = _load_base_state(
         db, paths, cfg, demo=demo, moment=moment
     )
     return build_day_inspector(db, sources_data, daily_matrix, target_day, demo=bool(demo))

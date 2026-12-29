@@ -1098,7 +1098,6 @@ function buildEventDetailContent(container, ev, opts) {
         body.add_actor(new St.Label({text: 'No additional details or links for this event.', style_class: 'lp-muted lp-cal-empty-msg'}));
     }
 
-    if (ev.taskId && opts.onTask) UI.add(body,UI.detailAction('Open linked task','Open linked task',()=>opts.onTask(ev.taskId)));
     scroll.add_actor(body);
     addBoxChild(container, scroll, {expand: true, x_fill: true, y_fill: true});
 

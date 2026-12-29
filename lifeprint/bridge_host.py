@@ -69,7 +69,7 @@ def process(paths, request):
         with contextlib.closing(connect(paths.db)) as db:
             changed = save(db, accepted)
         if changed:
-            from .service import enqueue
+            from .config import enqueue
             enqueue(paths, "snapshot")
     return {"session_id": session, "accepted": len(accepted), "rejected": rejected,
             "retry": retry, "changed": changed}

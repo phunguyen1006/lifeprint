@@ -192,7 +192,7 @@ class Workspace(Store):
         spring = date(2027, 3, 14)
         self.assertFalse(local_calendar(self.db, spring, spring, TODAY, get_zone("America/New_York"))[1])
 
-    @patch("lifeprint.service.enqueue")
+    @patch("lifeprint.config.enqueue")
     def test_linked_task_local_date_reopen_and_manual_override(self, enqueue):
         hid = self.habit()
         action(self.db, self.cfg, "link", hid, "run")

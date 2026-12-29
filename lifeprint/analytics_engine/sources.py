@@ -950,9 +950,13 @@ def build_xp_analytics(
     level_history = []
     running_xp = 0.0
     last_lvl = 1
+    next_level = character_level_from_xp(0)["next_xp"]
     for d in sorted(day_xp):
         running_xp += day_xp[d]["total"]
+        if round(running_xp) < next_level:
+            continue
         lvl_info = character_level_from_xp(running_xp)
+        next_level = lvl_info["total_xp"] - lvl_info["level_xp"] + lvl_info["next_xp"]
         if lvl_info["level"] > last_lvl:
             last_lvl = lvl_info["level"]
             level_history.append({

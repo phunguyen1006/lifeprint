@@ -35,6 +35,14 @@ function estimate(task) {
     return m ? m+'m' : '';
 }
 
+// The desktop owns the full calendar, history and heatmaps. Pulse only needs
+// today's history in addition to the current task list.
+function pulseSnapshot({today,enabled,auto_sync,tasks}) {
+    const {history,workMinutes,...current} = tasks;
+    if (history?.[today]) current.history = {[today]:history[today]};
+    return {today,enabled,auto_sync,tasks:current};
+}
+
 // Keep the planner's root counts. A parent is a group, never a second timer.
 function today(snapshot, preferred, priority='') {
     const day = snapshot.today, t = snapshot.tasks;
@@ -125,15 +133,19 @@ function confirmedNext(m,intent,now) {
     return m.t.items.some(x=>x.id===intent.id && x.isDone && !x.pending && x.doneDay===m.day);
 }
 
-function syncDue(data,open,last,now) {
-    if (!data?.enabled || !data.auto_sync || !data.tasks.apiConnected) return false;
+function syncDelay(data,open,last,now) {
+    if (!data?.enabled || !data.auto_sync || !data.tasks.apiConnected) return Infinity;
     const gap = data.tasks.currentTaskId || data.tasks.focus || open ? 12 : 30;
-    return now-Math.max(last || 0,data.tasks.sampled || 0)>=gap;
+    return gap-(now-Math.max(last || 0,data.tasks.sampled || 0));
+}
+
+function syncDue(data,open,last,now) {
+    return syncDelay(data,open,last,now)<=0;
 }
 
 function inboxTasks(m, scheduled, query) {
     const fold = text=>text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
-    const words = fold(query).trim().split(/\s+/);
+    const words = query.trim() ? fold(query).trim().split(/\s+/) : null;
     const projects = new Map((m.t.projects || []).map(p=>[p.id,clean(p.title)]));
     const blocked = new Set(m.t.inboxExcluded || []);
     for (const task of m.t.items) if (task.parentId) blocked.add(task.parentId);
@@ -142,8 +154,11 @@ function inboxTasks(m, scheduled, query) {
         if (task.isDone || task.parentId || blocked.has(task.id) || !!task.dueDay!==scheduled ||
             task.dueDay>m.day) continue;
         const project = projects.get(task.projectId) || (task.projectId==='INBOX_PROJECT'?'Inbox':'');
-        const text = fold(clean(task.title)+' '+project);
-        if (words.every(word=>text.includes(word))) rows.push({task,project});
+        if (words) {
+            const text = fold(clean(task.title)+' '+project);
+            if (!words.every(word=>text.includes(word))) continue;
+        }
+        rows.push({task,project});
     }
     return rows;
 }

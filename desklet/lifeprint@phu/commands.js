@@ -19,7 +19,7 @@ class CommandPalette {
         this.actor = new St.BoxLayout({vertical:true, style_class:'lp-day-popup lp-command-palette',
             visible:false, reactive:true});
         this.input = new St.Entry({hint_text:'Search commands…', accessible_name:'Search Lifeprint commands',
-            style_class:'lp-task-entry lp-command-input', can_focus:true});
+            style_class:'lp-item-entry lp-command-input', can_focus:true});
         this.input.clutter_text.set_single_line_mode(true);
         this.list = new St.BoxLayout({vertical:true, style_class:'lp-command-results'});
         this.scroll = new St.ScrollView({hscrollbar_policy:Gtk.PolicyType.NEVER,

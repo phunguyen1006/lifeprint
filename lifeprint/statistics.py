@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from .config import CORE, SOURCES, file_lock, get_zone, now, thresholds, write_json
 from .focus import state, task_totals, work_days
 from .workspace import completion_day, local_calendar
-from .database import anki_days, effective, local_day, productivity_days, source_revisions
+from .database import anki_days, calendar_status, effective, local_day, productivity_days, source_revisions, source_status
 
 COMPUTER_TIME_CUTS = [120, 240, 360]
 
@@ -27,9 +27,11 @@ def auto_cuts(counts):
 
 def summarize(days, year, today, active_days=None):
     end = min(date(year, 12, 31), today)
+    end_key = end.isoformat()
+    start_key = date(year, 1, 1).isoformat()
     if active_days is None:
         active_days = {d for d, count in days.items() if count > 0}
-    selected = {d: days[d] for d in sorted(active_days) if int(d[:4]) == year and d <= end.isoformat()}
+    selected = {d: days[d] for d in sorted(d for d in active_days if start_key <= d <= end_key)}
     total = sum(selected.values())
     longest = run = 0
     previous = None
@@ -49,15 +51,19 @@ def summarize(days, year, today, active_days=None):
     week = (end - timedelta(days=end.weekday())).isoformat()
     return {"total": total, "active": len(selected), "average": round(total / len(selected), 1) if selected else 0,
             "current": current, "longest": longest, "best": max(selected, key=selected.get, default=None),
-            "week": sum(n for d, n in days.items() if week <= d <= end.isoformat()),
-            "month": sum(n for d, n in selected.items() if d[:7] == end.isoformat()[:7])}
+            "week": sum(n for d, n in days.items() if week <= d <= end_key),
+            "month": sum(n for d, n in selected.items() if d[:7] == end_key[:7])}
 
 
-def schedule_snapshot(db, cfg, today, *, definitions=None):
-    win_start = (today - timedelta(days=90)).isoformat()
-    win_end = (today + timedelta(days=120)).isoformat()
-    gcal_state = db.execute("SELECT status,last_sync_completed,last_error,note FROM sync_state WHERE source='gcal'").fetchone()
-    sync_info = dict(gcal_state) if gcal_state else {"status": "pending", "last_sync_completed": None, "last_error": "", "note": ""}
+def _calendar_events(db, win_start, win_end, cache):
+    if cache is not None:
+        revision = db.execute("SELECT revision FROM analytics_revisions WHERE domain='schedule'").fetchone()[0]
+        # Task links are independent of the calendar provider's revision.
+        links = tuple(map(tuple, db.execute(
+            "SELECT calendar_id,event_id,start_utc,task_id FROM calendar_task_links ORDER BY 1,2,3")))
+        key = (db, revision, win_start, win_end, links)
+        if cache.get("calendar_key") == key:
+            return cache["calendar"]
     rows = db.execute(
         """SELECT e.*, l.task_id AS linked_task FROM calendar_events e
            LEFT JOIN calendar_task_links l ON l.calendar_id=e.calendar_id AND l.event_id=e.id
@@ -65,9 +71,7 @@ def schedule_snapshot(db, cfg, today, *, definitions=None):
            WHERE end_date >= ? AND start_date <= ?
            ORDER BY start_date, all_day DESC, start_time, summary""",
         (win_start, win_end),
-    ).fetchall()
-    blocks, local_events = local_calendar(db, date.fromisoformat(win_start), date.fromisoformat(win_end),
-                                          today, get_zone(cfg["timezone"]), definitions)
+    )
     counts = {}
     events = []
     for r in rows:
@@ -104,6 +108,20 @@ def schedule_snapshot(db, cfg, today, *, definitions=None):
             counts[r["calendar_id"]] -= 1
             continue
         events.append(ev_obj)
+    if cache is not None:
+        cache.update(calendar_key=key, calendar=(counts, events))
+    return counts, events
+
+
+def schedule_snapshot(db, cfg, today, *, definitions=None, cache=None, zone=None):
+    win_start = (today - timedelta(days=90)).isoformat()
+    win_end = (today + timedelta(days=120)).isoformat()
+    sync_info = calendar_status(db)
+    counts, external = _calendar_events(db, win_start, win_end, cache)
+    # Local blocks depend on habits and tasks. Never append them to cached data.
+    events = list(external)
+    blocks, local_events = local_calendar(db, date.fromisoformat(win_start), date.fromisoformat(win_end),
+                                          today, zone or get_zone(cfg["timezone"]), definitions)
     cal_rows = db.execute(
         """SELECT id,name,color,backend,account,enabled,updated_at,sync_error,covered_from,covered_through FROM calendar_sources
            ORDER BY CASE backend WHEN 'caldav' THEN 0 WHEN 'local' THEN 1 ELSE 2 END, lower(name)"""
@@ -141,7 +159,7 @@ def schedule_snapshot(db, cfg, today, *, definitions=None):
     }
 
 
-def tasks_snapshot(db, cfg, today):
+def tasks_snapshot(db, cfg, today, *, zone=None):
     api_row = db.execute("SELECT value FROM app_state WHERE key='sp_api_state'").fetchone()
     api_state = {"connected": False, "error": "", "current_task_id": "", "mode": "backup"}
     if api_row:
@@ -199,7 +217,7 @@ def tasks_snapshot(db, cfg, today):
         "totalCount": counts.get(p["id"], [0, 0])[1],
     } for p in proj_rows]
 
-    zone = get_zone(cfg["timezone"])
+    zone = zone or get_zone(cfg["timezone"])
     local = task_totals(db)
     shortcuts = api_state.get("link_sources", {})
     items = [{
@@ -271,9 +289,9 @@ def habits_snapshot(db, cfg, today, source_days=None, *, definitions=None):
             "items": items, "archived": archived}
 
 
-def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
+def heatmaps_snapshot(db, cfg, moment=None, *, cache=None, zone=None):
     instant = moment or now()
-    zone = get_zone(cfg["timezone"])
+    zone = zone or get_zone(cfg["timezone"])
     today = instant.astimezone(zone).date()
     # One entry per daemon, inside publish's consistent read transaction.
     # Only reuse derived counts. Connection state and timestamps always come from SQLite.
@@ -284,15 +302,11 @@ def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
                tuple(cfg["thresholds-" + s] for s in SOURCES))
         if cache.get("key") == key:
             cached = cache["derived"]
-    sources = {}
+    sources = source_status(db, cfg, instant, zone)
     active = {}
-    for src in SOURCES:
-        state = db.execute("""SELECT s.*, h.last_success FROM sync_state s
-          LEFT JOIN source_config c USING(source) LEFT JOIN history h ON h.stream=c.stream
-          WHERE s.source=?""", (src,)).fetchone()
-        data = dict(state) if state else {"status": "cached", "last_success": None}
+    for src, data in sources.items():
         if cached:
-            sources[src] = {**data, **cached[src]}
+            data.update(cached[src])
             continue
         if src == "super_productivity":
             totals = productivity_days(db)
@@ -307,7 +321,6 @@ def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
         else:
             data["days"] = effective(db, src)
             active[src] = {day for day, count in data["days"].items() if count > 0}
-        sources[src] = data
     if cached:
         sources["combined"] = cached["combined"]
         return {"schema_version": 1, "generated_at": instant.isoformat(), "timezone": str(zone),
@@ -323,7 +336,7 @@ def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
         years.update(int(d[:4]) for d in data["days"])
     for src, data in sources.items():
         days = data["days"]
-        activity_today = date.fromisoformat(local_day(instant, zone, cfg["anki-rollover"])) if src == "anki" else today
+        activity_today = date.fromisoformat(data["today"]) if src == "anki" else today
         data["today"] = activity_today.isoformat()
         manual = thresholds(cfg["thresholds-" + src]) if src != "combined" else [1, 2, 3]
         if src == "journal" and manual is None:
@@ -343,7 +356,8 @@ def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
 
 
 def snapshot(db, cfg, moment=None, *, cache=None):
-    data = heatmaps_snapshot(db, cfg, moment, cache=cache)
+    zone = get_zone(cfg["timezone"])
+    data = heatmaps_snapshot(db, cfg, moment, cache=cache, zone=zone)
     from .languages import daily_practice
     if cache is None:
         practice = daily_practice(db, data["today"])
@@ -355,8 +369,7 @@ def snapshot(db, cfg, moment=None, *, cache=None):
     today = date.fromisoformat(data["today"])
     from . import habits, routines
     from .planner import desktop_data
-    zone = get_zone(cfg["timezone"])
-    tasks = tasks_snapshot(db, cfg, today)
+    tasks = tasks_snapshot(db, cfg, today, zone=zone)
     sources = {k: v["days"] for k, v in data["sources"].items()}
     sources["focus"] = tasks["workMinutes"]
     previous = cache.get("metrics", {}) if cache is not None else {}
@@ -377,7 +390,7 @@ def snapshot(db, cfg, moment=None, *, cache=None):
     return {**data,
             "practice": practice,
             "planner": planner,
-            "schedule": schedule_snapshot(db, cfg, today, definitions=definitions),
+            "schedule": schedule_snapshot(db, cfg, today, definitions=definitions, cache=cache, zone=zone),
             "tasks": tasks,
             "habits": habits_snapshot(db, cfg, today, definitions=definitions),
             "auto_sync": cfg["auto-sync"], "enabled": cfg["enabled"]}

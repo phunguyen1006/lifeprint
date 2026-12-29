@@ -48,10 +48,9 @@ from .analytics import (  # noqa: E402
 )
 from .adapters.super_productivity_habits import perform_habit_action  # noqa: E402
 from .analytics_engine import clear_analytics_cache  # noqa: E402
-from .config import get_zone, is_light_theme, now, read_config, theme_bg_rgb  # noqa: E402
+from .config import enqueue, get_zone, is_light_theme, now, read_config, theme_bg_rgb  # noqa: E402
 from .database import connect, valid_day  # noqa: E402
 from .inputs import decode_json, read_input  # noqa: E402
-from .service import enqueue  # noqa: E402
 from .statistics import publish  # noqa: E402
 
 UI_ROOT = Path(__file__).resolve().parent / "ui"

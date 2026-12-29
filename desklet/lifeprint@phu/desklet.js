@@ -13,7 +13,6 @@ const Planner = require('./planner');
 const UI = require('./workspace');
 const Themes = require('./themes');
 const Schedule = require('./schedule');
-const Tasks = require('./tasks');
 const Habits = require('./habits');
 const {CommandPalette} = require('./commands');
 const {Heatmap} = require('./heatmap');
@@ -47,12 +46,12 @@ const LEVELS = TRACKED.map(s => 'thresholds-' + s);
 const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
 // One row including the toolbar divider. Never size the frame from the previous tab.
 const TOOLBAR_HEIGHT = 38;
-const PRIMARY_TABS = {today:'Lifeprint', heatmaps:'Heatmaps', schedule:'Calendar', tasks:'Tasks', habits:'Habits'};
+const PRIMARY_TABS = {today:'Lifeprint', heatmaps:'Heatmaps', schedule:'Calendar', habits:'Habits'};
 const TAB_KEYS = Object.keys(PRIMARY_TABS).map(id=>'show-tab-'+id);
 const VISUAL = [...TAB_KEYS,'grid-columns','grid-rows','heatmap-order','fit-screen','lock-position','allow-desktop-resize','custom-width','custom-height','show-headings','show-stats',
     'show-summary','overview-view',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
     'desktop-tab','calendar-mode','show-view-year','show-view-month','show-view-week','schedule-view','schedule-show-weekends','gcal-hidden-calendars',
-    'tasks-default-view','habits-default-view',
+    'habits-default-view',
     'auto-hide-header','show-calendar-axes','display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
     'tooltips','tooltip-detail','animations','click-behavior','demo',
     ...SOURCES.map(s => 'color-' + s),...SOURCES.map(s => 'show-' + s)];
@@ -439,6 +438,7 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _canOpenTab(tab) {
+        if (!Object.hasOwn(PRIMARY_TABS,tab)) return false;
         if (this._visibleTabs().includes(tab)) return true;
         this._notice('Show '+PRIMARY_TABS[tab]+' in Settings → Display → Desktop tabs.');
         return false;
@@ -464,11 +464,6 @@ class Lifeprint extends Desklet.Desklet {
         return Object.hasOwn(Schedule.SCHEDULE_MODES, raw) ? raw : 'month';
     }
 
-    _tasksViewMode() {
-        const raw = this.tasksModeOverride || this.p('tasks-default-view');
-        return Object.hasOwn(Tasks.TASKS_MODES, raw) ? raw : 'today';
-    }
-
     _habitsViewMode() {
         const raw = this.habitsModeOverride || this.p('habits-default-view');
         return Object.hasOwn(Habits.HABITS_MODES, raw) ? raw : 'checklist';
@@ -490,7 +485,7 @@ class Lifeprint extends Desklet.Desklet {
         const data=this.snap?.tasks;
         const past=data?.history?.[this._activeTab()==='today'?today:this.workspaceDay];
         if (past) return {...data,items:data.items.concat(past)};
-        return data || {apiConfigured: false, apiConnected: false, apiError: '', mode: 'backup', pendingOps: 0, currentTaskId: '', projects: [], items: []};
+        return data || {apiConnected:false, currentTaskId:'', projects:[], items:[]};
     }
 
     _habitsData(today = this.today || this._today()) {
@@ -536,15 +531,10 @@ class Lifeprint extends Desklet.Desklet {
         }
         if (!this._rememberDay(day)) return;
         this._endDrillDown();
-        if (tab==='tasks' || tab==='habits') {
+        if (tab==='habits') {
             this.temporaryTab=tab;
-            if (tab==='tasks') {
-                this.tasksModeOverride='today';
-                if (!this.inspectTaskId && this.tasksView) this.tasksView.inspectedTaskId=this.tasksView.linking=null;
-            } else {
-                this.habitsModeOverride='checklist';
-                if (!this.inspectHabit && this.habitsView) this.habitsView.detail=null;
-            }
+            this.habitsModeOverride='checklist';
+            if (!this.inspectHabit && this.habitsView) this.habitsView.detail=null;
         }
         if (tab==='heatmaps' && this.p('enabled') && this.p('click-behavior')!=='none') {
             const src=source || this._orderedSources().find(k=>this.p('show-'+k));
@@ -561,7 +551,6 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _endDrillDown() {
-        if (this.temporaryTab==='tasks') this.tasksModeOverride=null;
         if (this.temporaryTab==='habits') this.habitsModeOverride=null;
         this.temporaryTab=null;
     }
@@ -644,29 +633,13 @@ class Lifeprint extends Desklet.Desklet {
             tasks:taskText,habits:habitText,sources,future,past,
             planned:plannedText,
             focus:taskData.workMinutes?.[day] ?? this.dataSources?.super_productivity?.days?.[day],next};
-        const linkedEvents=summary.tab!=='tasks' ? [] : schedule.events.filter(e=>e.taskId && calendars[e.cal]?.enabled!==false &&
-            !Schedule.isCalendarHidden(calendars[e.cal] || {id:e.cal},hidden)).map(e=>({...e,
-                calColor:calendars[e.cal]?.color || '#7BA7E1',calName:calendars[e.cal]?.name || 'Calendar'}));
-        return {summary,schedule,habits,colors,events,linkedEvents};
+        return {summary,schedule,habits,colors,events};
     }
 
     _openEvent(day,event) {
         if (!this._canOpenTab('schedule')) return;
         this._openWorkspace('schedule',day);
         this._openScheduleEvent(event,null,day);
-    }
-
-    _inspectTask(id,day) {
-        if (!this._canOpenTab('tasks')) return;
-        const all=this._tasksData();
-        const task=all.items.find(t=>t.id===id) ||
-            Object.values(all.history || {}).flat().find(t=>t.id===id);
-        if (!task) {
-            this._notice('This task is no longer in the local task list. Its recorded progress is kept.');
-            return;
-        }
-        this.inspectTaskId=id;
-        this._openWorkspace('tasks',day);
     }
 
     _workspaceHint(body,x,y,actor) {
@@ -708,8 +681,8 @@ class Lifeprint extends Desklet.Desklet {
         }
         this.tip?.hide();
         this.hoverDay = this.hoverSource = null;
-        if (this.tasksInputFocused) {
-            this.tasksInputFocused = false;
+        if (this.workspaceInputFocused) {
+            this.workspaceInputFocused = false;
             this._releaseDayFocus();
         }
         // A primary tab switch resumes that tab. Only explicit drill-downs change its mode.
@@ -720,14 +693,6 @@ class Lifeprint extends Desklet.Desklet {
         if (this.schedulePopupMode==='date') this._closeSchedulePopup();
         if (tab !== 'schedule') this._closeCalendarPanels?.(true);
         this._rememberView('desktop-tab', tab);
-        this._render();
-    }
-
-    _setTasksViewMode(mode) {
-        if (!Object.hasOwn(Tasks.TASKS_MODES, mode)) return;
-        this._endDrillDown();
-        this.tasksModeOverride = mode;
-        this._rememberView('tasks-default-view', mode);
         this._render();
     }
 
@@ -898,104 +863,6 @@ class Lifeprint extends Desklet.Desklet {
             return;
         }
         this._ctl(['habit', 'enable', habit.id, '--enabled', enabled ? '1' : '0'], res => {
-            if (res && res.ok === false && res.error) this._notice(res.error);
-            this._checkSnapshot();
-        });
-    }
-
-    _recomputeDemoCounts() {
-        if (!this.demoTasksData) return;
-        const counts = Object.create(null);
-        for (const t of this.demoTasksData.items) {
-            if (t.parentId) continue;
-            const pid = t.projectId || 'INBOX_PROJECT';
-            if (!counts[pid]) counts[pid] = [0, 0];
-            counts[pid][1]++;
-            if (!t.isDone) counts[pid][0]++;
-        }
-        for (const p of this.demoTasksData.projects) {
-            const c = counts[p.id] || [0, 0];
-            p.openCount = c[0];
-            p.totalCount = c[1];
-        }
-    }
-
-    _handleTaskAdd(title, projectId, dueToday) {
-        const today = this.today || this._today();
-        const dueDay = this._workDay();
-        if (this.p('demo')) {
-            const d = this._tasksData(today);
-            d.items.unshift({
-                id: 'dt_' + Date.now(),
-                title,
-                projectId: projectId || 'INBOX_PROJECT',
-                parentId: '',
-                dueDay: dueToday ? dueDay : '',
-                isDone: false,
-                doneOn: null,
-                timeSpent: 0,
-                timeEstimate: 0,
-                pending: false
-            });
-            this._recomputeDemoCounts();
-            this._render();
-            return;
-        }
-        const args = ['task', 'add', title];
-        if (projectId) args.push('--project', projectId);
-        if (dueToday) args.push('--due', dueDay);
-        return this._ctl(args, res => {
-            if (res?.note) this._notice(res.note);
-            this._checkSnapshot();
-        });
-    }
-
-    _handleTaskToggle(task) {
-        const today = this.today || this._today();
-        if (this.p('demo')) {
-            const d = this._tasksData(today);
-            const item = d.items.find(t => t.id === task.id);
-            if (item) {
-                item.isDone = !item.isDone;
-                item.doneOn = item.isDone ? Date.now() : null;
-                item.doneDay = item.isDone ? today : null;
-                if (item.isDone && d.currentTaskId === item.id) d.currentTaskId = '';
-            }
-            this._recomputeDemoCounts();
-            this._render();
-            return;
-        }
-        this._ctl(['task', 'toggle', task.id, '--done', task.isDone ? '0' : '1'], res => {
-            if (res?.note) this._notice(res.note);
-            this._checkSnapshot();
-        });
-    }
-
-    _handleTaskMove(task, nextProj) {
-        const today = this.today || this._today();
-        if (this.p('demo')) {
-            const d = this._tasksData(today);
-            const item = d.items.find(t => t.id === task.id);
-            if (item) item.projectId = nextProj.id;
-            this._recomputeDemoCounts();
-            this._render();
-            return;
-        }
-        this._ctl(['task', 'move', task.id, '--project', nextProj.id], res => {
-            if (res?.note) this._notice(res.note);
-            this._checkSnapshot();
-        });
-    }
-
-    _handleTaskTrack(task, isTracking) {
-        const today = this.today || this._today();
-        if (this.p('demo')) {
-            const d = this._tasksData(today);
-            d.currentTaskId = isTracking ? '' : task.id;
-            this._render();
-            return;
-        }
-        this._ctl(isTracking ? ['task', 'stop'] : ['task', 'track', task.id], res => {
             if (res && res.ok === false && res.error) this._notice(res.error);
             this._checkSnapshot();
         });
@@ -1178,16 +1045,6 @@ class Lifeprint extends Desklet.Desklet {
 
         this.views.add_actor(this.scheduleModeBar);
 
-        this.tasksModeBar = new St.BoxLayout({style_class:'lp-segmented lp-calendar-modes',y_align:Clutter.ActorAlign.CENTER,visible:false});
-        this.tasksModeButtons = {};
-        for (const [mode,title] of Object.entries(Tasks.TASKS_MODES)) {
-            const control = button(title,() => this._setTasksViewMode(mode),null,'lp-button lp-mode-button');
-            control.accessible_name = 'Tasks ' + title;
-            this.tasksModeButtons[mode] = control;
-            this.tasksModeBar.add_actor(control);
-        }
-        this.views.add_actor(this.tasksModeBar);
-
         this.habitsModeBar = new St.BoxLayout({style_class:'lp-segmented lp-calendar-modes',y_align:Clutter.ActorAlign.CENTER,visible:false});
         this.habitsModeButtons = {};
         for (const [mode,title] of Object.entries(Habits.HABITS_MODES)) {
@@ -1209,7 +1066,7 @@ class Lifeprint extends Desklet.Desklet {
         this.views.add_actor(this.todayModeBar);
         this.stateBadge = label('','lp-muted');
         this.stateBadge.hide();
-        this.modeBars = [this.modeBar,this.todayModeBar,this.scheduleModeBar,this.tasksModeBar,this.habitsModeBar];
+        this.modeBars = [this.modeBar,this.todayModeBar,this.scheduleModeBar,this.habitsModeBar];
         this.views.add_actor(this.stateBadge);
         this.header.add(this.brand,{expand:true,x_fill:false,x_align:St.Align.START});
 
@@ -1339,49 +1196,20 @@ class Lifeprint extends Desklet.Desklet {
         });
         this.scheduleView.actor.hide();
         this.body.add_actor(this.scheduleView.actor);
-        this.tasksView = new Tasks.TasksView({
-            onAcquireFocus: entry => {
-                this.tasksInputFocused = true;
-                this._updateHeaderVisibility();
-                this._focusDay(entry);
-            },
-            onReleaseFocus: () => {
-                this.tasksInputFocused = false;
-                this._updateHeaderVisibility();
-                this._releaseDayFocus();
-            },
-            onPlanner:(...args)=>this._openPlanner(...args),
-            onAddTask: (title, projectId, dueToday) => this._handleTaskAdd(title, projectId, dueToday),
-            onToggleTask: task => this._handleTaskToggle(task),
-            onMoveProject: (task, nextProj) => this._handleTaskMove(task, nextProj),
-            onToggleTrack: (task, tracking) => this._handleTaskTrack(task, tracking),
-            onSelectProject: () => this._render(),
-            onHover: (...args)=>this._workspaceHint(...args),
-            onCalendar: day=>this._openWorkspace('schedule',day),
-            onWorkspace:(...args)=>this._openWorkspace(...args),
-            onExpand:()=>this._expandInspector('tasks'),
-            onHabit: (id,day)=>this._inspectHabit(id,day),
-            onLink: (op,hid,tid)=>{
-                if (!this.p('demo')) this._ctl(['habit',op,'--',hid,tid],()=>this._checkSnapshot());
-            }
-        });
-        this.tasksView.actor.hide();
-        this.body.add_actor(this.tasksView.actor);
         this.habitsView = new Habits.HabitsView({
             onAcquireFocus: entry => {
-                this.tasksInputFocused = true;
+                this.workspaceInputFocused = true;
                 this._updateHeaderVisibility();
                 this._focusDay(entry);
             },
             onReleaseFocus: () => {
-                this.tasksInputFocused = false;
+                this.workspaceInputFocused = false;
                 this._updateHeaderVisibility();
                 this._releaseDayFocus();
             },
             onDay: day=>this._chooseDay(day),
             onPlanner:(...args)=>this._openPlanner(...args),
             onInspect: (id,day)=>this._inspectHabit(id,day),
-            onTask: (id,day)=>this._inspectTask(id,day),
             onExpand:()=>this._expandInspector('habits'),
             onEditable:button=>{
                 button.connect('enter-event',()=>{this._setCursor(Cinnamon?.Cursor?.POINTING_HAND ?? null);return Clutter.EVENT_PROPAGATE;});
@@ -1434,7 +1262,7 @@ class Lifeprint extends Desklet.Desklet {
         this.body.add_actor(this.habitsHost);
         this.planner = new Planner.DesktopPlanner({
             open:(...args)=>this._openPlanner(...args),
-            inspect:(kind,id,day)=>kind==='task'?this._inspectTask(id,day):this._inspectHabit(id,day),
+            inspectHabit:(id,day)=>this._inspectHabit(id,day),
             event:(day,e)=>this._openEvent(day,e),
             workspace:(...args)=>this._openWorkspace(...args),
             send:(body,after)=>this._plannerAction(body,after),
@@ -1442,7 +1270,7 @@ class Lifeprint extends Desklet.Desklet {
             notice:text=>this._notice(text),
             render:()=>this._render(),
             focus:entry=>{
-                this.tasksInputFocused=!!entry;
+                this.workspaceInputFocused=!!entry;
                 this._updateHeaderVisibility();
                 if (entry) this._focusDay(entry);
                 else this._releaseDayFocus();
@@ -1555,7 +1383,7 @@ class Lifeprint extends Desklet.Desklet {
     _updateHeaderVisibility() {
         if (!this.header) return;
         if (this.focusStage?.visible) {this.header.hide();return;}
-        const show = !this.p('auto-hide-header') || Boolean(this.commandPalette?.actor?.visible || this.frameHovered || this.selected || this.tasksInputFocused || this.schedulePopupMode || this.scheduleEventDetail);
+        const show = !this.p('auto-hide-header') || Boolean(this.commandPalette?.actor?.visible || this.frameHovered || this.selected || this.workspaceInputFocused || this.schedulePopupMode || this.scheduleEventDetail);
         if (typeof this.header.set_opacity === 'function') this.header.set_opacity(show ? 255 : 0);
         this.header.reactive = show;
     }
@@ -1688,16 +1516,7 @@ class Lifeprint extends Desklet.Desklet {
         const list = [
             ['heatmaps', 'Open Heatmaps', 'activity overview', () => this._setDesktopTab('heatmaps')],
             ['schedule', 'Open Calendar', 'schedule agenda', () => this._setDesktopTab('schedule')],
-            ['tasks', 'Open Tasks', 'projects todo', () => this._setDesktopTab('tasks')],
             ['habits', 'Open Habits', 'checklist routines', () => this._setDesktopTab('habits')],
-            ['tasks', 'Add task', 'create quick add', () => {
-                this._setDesktopTab('tasks');
-                this._focusDay(this.tasksView.entry.clutter_text);
-            }],
-            ['tasks', 'Find tasks', 'search filter project', () => {
-                this._setDesktopTab('tasks');
-                this.tasksView.openSearch();
-            }],
             ['habits', 'Add habit', 'create checklist', () => {
                 this.habitsModeOverride='checklist';
                 this.habitsView.archivedOpen=false;
@@ -1784,7 +1603,6 @@ class Lifeprint extends Desklet.Desklet {
         if (this.focusStage?.visible) { this._miniFocus(); return Clutter.EVENT_STOP; }
         if (this.planner?.actor.visible && this.planner.cancel()) return Clutter.EVENT_STOP;
         if (this._activeTab()==='habits' && this.habitsView?.closeDetail?.()) return Clutter.EVENT_STOP;
-        if (this._activeTab()==='tasks' && this.tasksView?.closeDetail?.()) return Clutter.EVENT_STOP;
         if (this._activeTab()==='heatmaps' && this.crossPin && !this.selected) {
             this.crossPin=null;
             this._syncDayMarks();
@@ -2101,7 +1919,6 @@ class Lifeprint extends Desklet.Desklet {
             onOpenUrl: url => {
                 if (!Schedule.openSafeUrl(url)) this._notice('Could not open the link.');
             },
-            onTask:id=>this._inspectTask(id,this._workDay()),
             onClose: () => this._closeEventDrawer()
         });
 
@@ -2403,6 +2220,7 @@ class Lifeprint extends Desklet.Desklet {
             } catch (e) { /* Periodic polling also covers missing directories at login. */ }
         };
         watch(this.cache,'snapshot.json','data',() => this._checkSnapshot());
+        watch(this.cache,'service.json','health',() => this._checkHealth());
         watch(GLib.path_get_dirname(this.config),'config.json','config',() => this._loadConfig());
         if (this.settings?.file) {
             const spPath = this.settings.file.get_path?.();
@@ -2462,13 +2280,12 @@ class Lifeprint extends Desklet.Desklet {
                 this._timer('sync-drag-lock',0,() => this._syncDragLock());
             });
         }
-        this._timer('focus-clock',1000,()=>this._updateClock(),true);
         this._timer('check',5000,() => {
             this._ensureSettingsRegistered();
             this._checkSnapshot();
             this._checkHealth();
             const today = this._today();
-            const hhmm = (['today','schedule'].includes(this._activeTab()) && !this.tasksInputFocused && !this.planner?.dragging)
+            const hhmm = (['today','schedule'].includes(this._activeTab()) && !this.workspaceInputFocused && !this.planner?.dragging)
                 ? dateAt(new Date().toISOString(), this.snap?.timezone, '%H:%M')
                 : null;
             if (this.today !== today || (hhmm && hhmm !== this._lastScheduleMinute)) this._render();
@@ -2505,14 +2322,14 @@ class Lifeprint extends Desklet.Desklet {
 
     _workspaceChanged(next) {
         const tab = this._activeTab();
-        if (JSON.stringify(this.snap?.tasks?.focus)!==JSON.stringify(next.tasks?.focus)) return true;
-        if (!this.snap || this.snap.today !== next.today || this.snap.timezone !== next.timezone ||
-            this.p('demo')) return true;
+        if (!this.snap || this.snap.today !== next.today || this.snap.timezone !== next.timezone) return true;
+        if (this.p('demo')) return false;
+        if (JSON.stringify(this.snap.tasks?.focus)!==JSON.stringify(next.tasks?.focus)) return true;
         const planning=tab==='today' || (tab==='habits' && this._habitsViewMode()==='rules') ||
             (tab==='schedule' && this._scheduleViewMode()==='plan');
-        if (planning && (this.planner?.dragging || this.tasksInputFocused)) return false;
+        if (planning && (this.planner?.dragging || this.workspaceInputFocused)) return false;
         const shared=this.selected || planning || tab==='schedule' ||
-            (this.sidebarButton && !this.collapsed?.[tab] && (tab==='tasks' || tab==='habits'));
+            (this.sidebarButton && !this.collapsed?.[tab] && tab==='habits');
         if (shared) {
             const day=tab==='today'?this.today:this._workDay();
             const inputs=s=>{
@@ -2522,15 +2339,18 @@ class Lifeprint extends Desklet.Desklet {
                 const calendars=filters?schedule?.calendars:
                     schedule?.calendars?.map(({lastSynced,...calendar})=>calendar);
                 const setup=['needs_configuration','authentication_required'].includes(schedule?.sync?.status);
-                return [s.tasks,s.habits,schedule?.events,calendars,schedule?.window,
+                // Pulse polling and queue metadata do not affect desktop views.
+                const t=s.tasks;
+                const progress=[t?.items,t?.history?.[day],t?.workMinutes?.[day]];
+                if (planning) progress.push(t?.currentTaskId,t?.apiConnected,t?.projects);
+                return [progress,s.habits,schedule?.events,calendars,schedule?.window,
                     filters?schedule?.sync:tab==='schedule' && setup,planning && s.planner,
                     TRACKED.map(k=>s.sources?.[k]?.days?.[day])];
             };
             if (JSON.stringify(inputs(this.snap))!==JSON.stringify(inputs(next))) return true;
             if (tab!=='heatmaps') return false;
         }
-        if (tab === 'tasks' && JSON.stringify(this.snap.habits)!==JSON.stringify(next.habits)) return true;
-        if (tab === 'tasks' || tab === 'habits')
+        if (tab === 'habits')
             return JSON.stringify(this.snap[tab]) !== JSON.stringify(next[tab]);
         if (tab !== 'heatmaps') return true;
         if (JSON.stringify(this.snap.practice)!==JSON.stringify(next.practice)) return true;
@@ -2570,10 +2390,26 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _checkHealth() {
-        this._read(path(this.cache,'service.json'),state => {
-            this.serviceOn = state.running && Number.isInteger(state.pid) &&
-                GLib.file_test('/proc/' + state.pid, GLib.FileTest.IS_DIR);
-            this._syncStateIndicator();
+        const name=path(this.cache,'service.json');
+        let tag;
+        try {
+            tag=file(name).query_info('etag::value',Gio.FileQueryInfoFlags.NONE,null).get_etag();
+        } catch (_) { /* Keep the PID check if the heartbeat is missing. */ }
+        const checkPid=()=>{
+            const online=!!this.servicePid && GLib.file_test('/proc/' + this.servicePid, GLib.FileTest.IS_DIR);
+            if (online!==this.serviceOn) {
+                this.serviceOn=online;
+                this._syncStateIndicator();
+            }
+        };
+        if (tag && tag===this.healthTag) return checkPid();
+        if (!tag && this.servicePid) return checkPid();
+        const seq=this.healthSeq=(this.healthSeq || 0)+1;
+        this._read(name,state => {
+            if (seq!==this.healthSeq) return;
+            this.healthTag=tag;
+            this.servicePid=state.running && Number.isInteger(state.pid) ? state.pid : 0;
+            checkPid();
         });
     }
 
@@ -2611,24 +2447,13 @@ class Lifeprint extends Desklet.Desklet {
         this.planner?.resetSource();
         this.scheduleView?.resetSource();
         this.lastDay=this.dayContext=null;
-        this.inspectHabit=this.inspectTaskId=null;
-        this.tasksInputFocused=false;
+        this.inspectHabit=null;
+        this.workspaceInputFocused=false;
         this.miniSession=this.focusFace=this.faceKey=null;
         this.focusStage?.set_child(null);
         this.undoAction=null;
         this.undoMessage?.set_text('');
         this.undoBar?.hide();
-        const tasks=this.tasksView;
-        if (tasks) {
-            // Clearing the search entry triggers a refresh. Detach the old snapshot first.
-            tasks.lastOpts=null;
-            tasks.inspectedTaskId=tasks.linking=null;
-            tasks.selectedProject='ALL';
-            tasks.composeProjectId='INBOX_PROJECT';
-            tasks.expandedGroups.clear();
-            tasks.entry.set_text('');
-            tasks.search.set_text('');
-        }
         if (this.habitsView) {
             this.habitsView.detail=null;
             this.habitsView.entry.set_text('');
@@ -2696,7 +2521,6 @@ class Lifeprint extends Desklet.Desklet {
         if (key === 'heatmap-order') this._timer('order-normalize',180,() => this._ensureValidOrder());
         if (key === 'display-year') this.calendarDay = null;
         if (key === 'desktop-tab' && this.p('desktop-tab') !== 'heatmaps') this._closeDetails();
-        if (key === 'tasks-default-view') this.tasksModeOverride = null;
         if (key === 'habits-default-view') this.habitsModeOverride = null;
         if (key === 'display-year' || key === 'click-behavior') this._closeDetails();
         if (key === 'demo') {
@@ -2943,6 +2767,13 @@ class Lifeprint extends Desklet.Desklet {
     _focusLayout(width,height,ui,theme) {
         if (!this.focusStage) return false;
         const clock=this.p('demo')?null:this.snap?.tasks?.focus;
+        const ticking=clock && !clock.paused && clock.phase!=='ready';
+        if (ticking && !this.timers.has('focus-clock')) {
+            this._timer('focus-clock',1000,()=>this._updateClock(),true);
+        } else if (!ticking && this.timers.has('focus-clock')) {
+            GLib.source_remove(this.timers.get('focus-clock'));
+            this.timers.delete('focus-clock');
+        }
         const full=!!clock && this.miniSession!==clock.id;
         this.header.visible=this.scroll.visible=!full;
         this.focusStage.visible=full;
@@ -2991,8 +2822,6 @@ class Lifeprint extends Desklet.Desklet {
             Object.assign(context,{start:range.start,end:range.end});
             if (this.scheduleEventDetail?.cal) context.calendar=this.scheduleEventDetail.cal;
         } else {
-            if (tab==='tasks' && this.tasksView?.selectedProject && this.tasksView.selectedProject!=='ALL')
-                context.project=this.tasksView.selectedProject;
             if (tab==='habits' && this.habitsView?.detail) context.habit=this.habitsView.detail;
             const view=tab==='habits'?this._habitsViewMode():'';
             if (view==='week') Object.assign(context,Calendar.rangeFor('week',anchor));
@@ -3000,7 +2829,6 @@ class Lifeprint extends Desklet.Desklet {
             else if (anchor!==today) Object.assign(context,{start:UI.shift(anchor,-29),end:anchor});
         }
         if (this.p('demo')) {
-            if (context.project) context.project=({'demo:study':'proj_chinese','demo:chess':'proj_health'})[context.project] || context.project;
             if (context.calendar) context.calendar=({'demo:working':'work','demo:study':'study','demo:todoist':'life','demo:reading':'study'})[context.calendar];
             if (context.habit) context.habit=({dh_read:'demo_read',dh_stretch:'demo_stretch'})[context.habit];
         }
@@ -3035,11 +2863,7 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _setYear(y) {
-        if (['today','schedule'].includes(this._activeTab()) && y === 0) {
-            this._jumpScheduleToday();
-            return;
-        }
-        if (['tasks','habits'].includes(this._activeTab()) && y===0) {
+        if (y===0 && ['today','schedule','habits'].includes(this._activeTab())) {
             this._jumpScheduleToday();
             return;
         }
@@ -3089,8 +2913,8 @@ class Lifeprint extends Desklet.Desklet {
 
     _moveCalendar(delta) {
         const tab=this._activeTab();
-        if (tab==='tasks' || tab==='habits') {
-            const mode=tab==='tasks'?'day':this._habitsViewMode();
+        if (tab==='habits') {
+            const mode=this._habitsViewMode();
             const next=mode==='heatmap'?Calendar.moveDate(this._workDay(),'year',delta):
                 UI.shift(this._workDay(),delta*(mode==='week'?7:1));
             this._chooseDay(next);
@@ -3125,7 +2949,6 @@ class Lifeprint extends Desklet.Desklet {
     _updateCalendarControls(range, anchor) {
         const activeTab = this._activeTab();
         const isSchedule = activeTab === 'schedule';
-        const isTasks = activeTab === 'tasks';
         const isHabits = activeTab === 'habits';
         const hMode = isHabits ? this._habitsViewMode() : 'checklist';
         if (this.tabButtons) {
@@ -3140,11 +2963,11 @@ class Lifeprint extends Desklet.Desklet {
         if (this.todayModeBar) this.todayModeBar.visible=activeTab==='today';
         if (this.statsButton) this.statsButton.accessible_name=({
             today:'Life',
-            heatmaps:'Activity',schedule:'Calendar',tasks:'Task',habits:'Habit'
+            heatmaps:'Activity',schedule:'Calendar',habits:'Habit'
         })[activeTab]+' Statistics';
         const day=this._workDay();
         const away=day!==this.today;
-        const futureReport=!isHabits && !isSchedule && !isTasks && day>this.today;
+        const futureReport=!isHabits && !isSchedule && day>this.today;
         if (this.sidebarButton) {
             const heat=activeTab==='heatmaps';
             const open=heat?Boolean(this.selected):!this.collapsed?.[activeTab];
@@ -3154,15 +2977,15 @@ class Lifeprint extends Desklet.Desklet {
             setStyleClass(this.sidebarButton,'lp-button lp-action'+(open?' lp-active':''));
         }
         if (this.contextDate) {
-            this.contextDate.visible=away && !isTasks && (!isHabits || hMode!=='checklist');
+            this.contextDate.visible=away && (!isHabits || hMode!=='checklist');
             this.contextDate.set_text(futureReport?UI.dayLabel(day)+' · Data through today':UI.dayLabel(day));
         }
         if (this.periodGroup) this.periodGroup.visible = !isHabits || !['streaks','rules'].includes(hMode);
         if (this.scheduleTodayButton) this.scheduleTodayButton.visible=away;
         if (this.dateButton) this.dateButton.accessible_name='Choose date · '+UI.dayLabel(day);
-        for (const control of [this.tasksModeButtons?.today,this.habitsModeButtons?.checklist]) {
-            const label=control?.get_child?.();
-            if (!label?.set_text) continue;
+        const checklist=this.habitsModeButtons?.checklist?.get_child?.();
+        if (checklist?.set_text) {
+            const label=checklist;
             const text=label.clutter_text;
             if (text && label._dayFont!==text.get_font_name()) {
                 // Measure the actual Clutter text without borrowing its Pango
@@ -3181,14 +3004,14 @@ class Lifeprint extends Desklet.Desklet {
             for (const control of [this.contextDate,this.sidebarButton,this.periodGroup,this.scheduleTodayButton]) if(control) control.hide();
         }
         if (activeTab==='today') {
-            for (const group of [this.modeBar,this.scheduleModeBar,this.habitsModeBar,this.tasksModeBar,this.contextDate,this.periodGroup,this.scheduleTodayButton]) group?.hide();
+            for (const group of [this.modeBar,this.scheduleModeBar,this.habitsModeBar,this.contextDate,this.periodGroup,this.scheduleTodayButton]) group?.hide();
             for (const [id,b] of Object.entries(this.todayButtons))
                 setStyleClass(b,'lp-button lp-mode-button'+(this.todayMode===id?' lp-active':''));
             if (this.sidebarButton) this.sidebarButton.visible=['overview','insights'].includes(this.todayMode);
             return;
         }
-        if (isHabits || isTasks) {
-            const unit=isHabits && hMode==='week'?'week':isHabits && hMode==='heatmap'?'year':'day';
+        if (isHabits) {
+            const unit=hMode==='week'?'week':hMode==='heatmap'?'year':'day';
             for (const [step,control] of [[-1,this.previousButton],[1,this.nextButton]]) {
                 const target=unit==='year'?Calendar.moveDate(day,'year',step):UI.shift(day,step*(unit==='week'?7:1));
                 const maxYear=Number(this.today.slice(0,4))+(unit==='year'?0:1);
@@ -3199,24 +3022,8 @@ class Lifeprint extends Desklet.Desklet {
                 if (enabled) control.remove_style_class_name('lp-disabled');
                 else control.add_style_class_name('lp-disabled');
             }
-        }
-        if (isTasks) {
-            const tMode = this._tasksViewMode();
             if (this.modeBar) this.modeBar.visible = false;
             if (this.scheduleModeBar) this.scheduleModeBar.visible = false;
-            if (this.habitsModeBar) this.habitsModeBar.visible = false;
-            if (this.tasksModeBar) this.tasksModeBar.visible = true;
-            for (const [id, control] of Object.entries(this.tasksModeButtons || {})) {
-                setStyleClass(control, 'lp-button lp-mode-button' + (tMode === id ? ' lp-active' : ''));
-            }
-            this.periodButton.get_child().set_text(UI.dayLabel(day));
-            this.periodButton.accessible_name=UI.dayLabel(day)+' · Return to today';
-            return;
-        }
-        if (isHabits) {
-            if (this.modeBar) this.modeBar.visible = false;
-            if (this.scheduleModeBar) this.scheduleModeBar.visible = false;
-            if (this.tasksModeBar) this.tasksModeBar.visible = false;
             if (this.habitsModeBar) this.habitsModeBar.visible = true;
             for (const [id, control] of Object.entries(this.habitsModeButtons || {})) {
                 setStyleClass(control, 'lp-button lp-mode-button' + (hMode === id ? ' lp-active' : ''));
@@ -3234,7 +3041,6 @@ class Lifeprint extends Desklet.Desklet {
             const sRange = Schedule.periodRange(sMode, sAnchor);
             const maxFuture = (Number(this.today.slice(0,4)) + 1) + '-12-31';
             if (this.modeBar) this.modeBar.visible = false;
-            if (this.tasksModeBar) this.tasksModeBar.visible = false;
             if (this.habitsModeBar) this.habitsModeBar.visible = false;
             if (this.scheduleModeBar) this.scheduleModeBar.visible = true;
             for (const [id, control] of Object.entries(this.scheduleModeButtons || {})) {
@@ -3270,7 +3076,6 @@ class Lifeprint extends Desklet.Desklet {
         }
         const enabled = this._enabledCalendarModes();
         if (this.scheduleModeBar) this.scheduleModeBar.visible = false;
-        if (this.tasksModeBar) this.tasksModeBar.visible = false;
         if (!isHabits && this.habitsModeBar) this.habitsModeBar.visible = false;
         if (!isHabits && this.modeBar) this.modeBar.visible = enabled.length > 0;
         for (const [id,control] of Object.entries(this.calendarButtons)) {
@@ -3557,7 +3362,6 @@ class Lifeprint extends Desklet.Desklet {
 
         setStyle(this.title, `font-size:${Math.max(13,Math.round((font+3)*density))}px;`);
         const isSchedule = activeTab === 'schedule';
-        const isTasks = activeTab === 'tasks';
         const isHabits = activeTab === 'habits';
         setStyle(this.body, 'spacing:0px; padding-right:4px;');
 
@@ -3608,7 +3412,6 @@ class Lifeprint extends Desklet.Desklet {
         if (!isHabits || page) habitsHost?.hide();
         if (this.planner && page) {
             this.scheduleView.actor.hide();
-            this.tasksView.actor.hide();
             const time=dateAt(new Date().toISOString(),this.snap?.timezone,'%H:%M');
             this._lastScheduleMinute=time;
             this.planner.update({page,day,today:this.today,now:UI.minutes(time),context,theme,ui,
@@ -3618,7 +3421,6 @@ class Lifeprint extends Desklet.Desklet {
         }
         this.planner?.hide();
         if (isSchedule && this.scheduleView) {
-            if (this.tasksView) this.tasksView.actor.hide();
             const hhmm = dateAt(new Date().toISOString(), this.snap?.timezone, '%H:%M');
             this._lastScheduleMinute = hhmm;
             const nowMinutes = (Number(hhmm.slice(0,2)) || 0) * 60 + (Number(hhmm.slice(3,5)) || 0);
@@ -3656,31 +3458,8 @@ class Lifeprint extends Desklet.Desklet {
             return;
         }
 
-        if (isTasks && this.tasksView) {
-            if (this.scheduleView) this.scheduleView.actor.hide();
-            this.tasksView.update({
-                mode: this._tasksViewMode(),
-                animations:this.p('animations'),
-                today: this.today,
-                tasksData: this._tasksData(this.today),
-                selectedDate:this._workDay(),
-                ...common,
-                habits:context.habits,
-                events:context.linkedEvents,
-                inspect:this.inspectTaskId,
-                theme,
-                width: panelWidth,
-                height: panelBodyH,
-                uiScale: ui
-            });
-            this.tasksView.actor.show();
-            this.inspectTaskId=null;
-            return;
-        }
-
         if (isHabits && this.habitsView) {
             if (this.scheduleView) this.scheduleView.actor.hide();
-            if (this.tasksView) this.tasksView.actor.hide();
             const habitMode = this._habitsViewMode();
             const habitWidth = panelWidth;
             if (this.habitsHost) this.habitsView.actor.set_width(habitWidth);
@@ -3713,7 +3492,6 @@ class Lifeprint extends Desklet.Desklet {
         }
 
         if (this.scheduleView) this.scheduleView.actor.hide();
-        if (this.tasksView) this.tasksView.actor.hide();
         const arrangement = items.join(',') + ':' + cols;
         if (arrangement !== this.gridArrangement) {
             this.gridArrangement = arrangement;
@@ -3871,18 +3649,14 @@ class Lifeprint extends Desklet.Desklet {
             const demo = this.p('demo');
             const active = this._activeTab();
             const calendar = this.snap?.schedule;
-            const tasks = this.snap?.tasks;
             const stale = (calendar?.calendars || []).filter(cal => cal.syncError).length;
             const calendarStatus = stale ? `${stale} cached` :
                 ['disconnected','error','authentication_required','needs_configuration'].includes(calendar?.sync?.status)
                     ? STATUS[calendar.sync.status] : '';
-            const taskStatus = tasks?.attention?.length ? 'Needs attention' : tasks?.pendingOps ? 'Pending sync' :
-                tasks && !tasks.apiConnected ? 'Cached tasks' : '';
             let status = '';
             if (!demo && syncing) status = 'Syncing…';
             else if (!demo && this.serviceOn === false) status = 'Offline';
             else if (!demo && active === 'schedule') status = calendarStatus;
-            else if (!demo && active === 'tasks') status = taskStatus;
             this.syncStatusButton.get_child().set_text(status);
             this.syncStatusButton.accessible_name = status ? status + ' · Open sync diagnostics' : 'Open sync diagnostics';
             this.syncStatusButton.visible = Boolean(status);
@@ -4200,7 +3974,6 @@ class Lifeprint extends Desklet.Desklet {
         this.childrenProc.clear();
         for (const row of Object.values(this.rows)) row.chart.dispose();
         this.scheduleView?.dispose();
-        this.tasksView?.dispose();
         this.habitsView?.dispose();
         this.summaryCard?.actor.destroy();
         this.tip.destroy();

@@ -29,6 +29,31 @@ class GCalTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         initialize(self.db, self.cfg)
 
+    def test_snapshot_cache_tracks_window_links_and_live_sync_status(self):
+        cache = {}
+        self.db.execute("""INSERT INTO calendar_events
+            (id,calendar_id,summary,start_utc,end_utc,start_date,end_date)
+            VALUES ('a','cal','Class','2026-12-09T01:00Z','2026-12-09T02:00Z','2026-12-09','2026-12-09')""")
+
+        def view(month=12, year=2026):
+            moment = datetime(year, month, 9, 12, tzinfo=timezone.utc)
+            result = snapshot(self.db, self.cfg, moment, cache=cache)["schedule"]
+            self.assertEqual(result, snapshot(self.db, self.cfg, moment)["schedule"])
+            return result
+
+        first = view()
+        self.db.execute("UPDATE sync_state SET status='syncing' WHERE source='gcal'")
+        again = view()
+        self.assertIs(first["events"][0], again["events"][0])
+        self.assertEqual(again["sync"]["status"], "syncing")
+        self.db.execute("INSERT INTO calendar_task_links VALUES ('cal','a','2026-12-09T01:00Z','study')")
+        self.assertEqual(view()["events"][0]["taskId"], "study")
+        self.db.execute("DELETE FROM calendar_task_links")
+        self.assertNotIn("taskId", view()["events"][0])
+        self.db.execute("UPDATE calendar_events SET summary='Edited'")
+        self.assertEqual(view()["events"][0]["title"], "Edited")
+        self.assertEqual(view(6, 2027)["events"], [])
+
     def test_color_and_url_normalization(self):
         self.assertEqual(gcal.normalize_color("#abc"), "#AABBCC")
         self.assertEqual(gcal.normalize_color("#52798cff"), "#52798C")

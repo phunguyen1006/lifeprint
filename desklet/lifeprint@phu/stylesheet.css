@@ -843,7 +843,7 @@
 .lp-cal-up-text { font-size: 0.86em; }
 .lp-cal-empty-msg { padding: 6px 0; font-size: 0.9em; }
 
-/* Sharp theme consistency across Schedule, Tasks, Habits (bw_minimal, bw_noir, brutalist, angular, retro_arcade) */
+/* Sharp theme consistency across Schedule and Habits (bw_minimal, bw_noir, brutalist, angular, retro_arcade) */
 .lp-sharp .lp-cal-pill,
 .lp-sharp .lp-cal-filter-btn,
 .lp-sharp .lp-cal-pop-item,
@@ -856,15 +856,11 @@
 .lp-sharp .lp-cal-up-btn,
 .lp-sharp .lp-cal-today-btn,
 .lp-sharp .lp-cal-drawer,
-.lp-sharp .lp-task-composer,
-.lp-sharp .lp-task-row,
-.lp-sharp .lp-proj-item,
-.lp-sharp .lp-task-check,
-.lp-sharp .lp-task-pick-proj,
-.lp-sharp .lp-task-due-chip,
-.lp-sharp .lp-task-add-btn,
-.lp-sharp .lp-task-chip,
-.lp-sharp .lp-task-proj-tag,
+.lp-sharp .lp-item-composer,
+.lp-sharp .lp-item-row,
+.lp-sharp .lp-item-check,
+.lp-sharp .lp-item-due-chip,
+.lp-sharp .lp-item-add-btn,
 .lp-sharp .lp-habit-mark,
 .lp-sharp .lp-habit-check,
 .lp-sharp .lp-habit-new-btn,
@@ -873,37 +869,20 @@
 .lp-sharp .lp-habit-grid-cell,
 .lp-sharp .lp-habit-stat-pill { border-radius: 0px; }
 
-/* ==================== Tasks Tab (Super Productivity Minimalist B&W + Project Colors) ==================== */
-
-.lp-tasks-root { spacing: 8px; }
-.lp-tasks-main { spacing: 12px; }
-.lp-tasks-sidebar {
-    border-right: 1px solid rgba(255, 255, 255, 0.11);
-    padding-right: 10px;
-}
-.lp-light .lp-tasks-sidebar { border-color: rgba(0, 0, 0, 0.11); }
-.lp-tasks-proj-list { spacing: 3px; padding-right: 4px; }
-.lp-proj-item {
-    padding: 5px 8px;
-    border-radius: 6px;
-    text-align: left;
-}
-.lp-proj-row { spacing: 8px; }
-.lp-proj-cnt { font-size: 0.85em; font-weight: 600; }
-
-.lp-tasks-pane { spacing: 8px; }
-.lp-task-composer {
+/* Shared planner and habit controls */
+.lp-habits-pane { spacing: 8px; }
+.lp-item-composer {
     spacing: 6px;
     padding: 5px 7px;
     border-radius: 8px;
     background-color: rgba(255, 255, 255, 0.03);
     border: 1px solid rgba(255, 255, 255, 0.14);
 }
-.lp-light .lp-task-composer {
+.lp-light .lp-item-composer {
     background-color: rgba(0, 0, 0, 0.025);
     border-color: rgba(0, 0, 0, 0.14);
 }
-.lp-task-entry {
+.lp-item-entry {
     background-color: transparent;
     border: 0px solid transparent;
     box-shadow: none;
@@ -911,21 +890,19 @@
     padding: 2px 6px;
     min-height: 22px;
 }
-.lp-light .lp-task-entry { color: #14161a; }
-.lp-task-pick-proj, .lp-task-due-chip, .lp-task-add-btn {
+.lp-light .lp-item-entry { color: #14161a; }
+.lp-item-due-chip, .lp-item-add-btn {
     min-height: 22px;
     padding: 0 8px;
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 6px;
     font-size: 0.86em;
 }
-.lp-light .lp-task-pick-proj,
-.lp-light .lp-task-due-chip,
-.lp-light .lp-task-add-btn { border-color: rgba(0, 0, 0, 0.14); }
-.lp-task-add-btn { font-weight: 600; }
+.lp-light .lp-item-due-chip,
+.lp-light .lp-item-add-btn { border-color: rgba(0, 0, 0, 0.14); }
+.lp-item-add-btn { font-weight: 600; }
 
-.lp-tasks-list { spacing: 0px; padding-right: 4px; }
-.lp-task-row {
+.lp-item-row {
     spacing: 9px;
     padding: 7px 6px;
     border-radius: 4px;
@@ -933,20 +910,19 @@
     border: 1px solid transparent;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
-.lp-light .lp-task-row {
+.lp-light .lp-item-row {
     background-color: transparent;
     border-bottom-color: rgba(0, 0, 0, 0.08);
 }
-.lp-task-tracking {
+.lp-item-tracking {
     border: 1px solid rgba(255, 255, 255, 0.32);
     background-color: rgba(255, 255, 255, 0.06);
 }
-.lp-light .lp-task-tracking {
+.lp-light .lp-item-tracking {
     border: 1px solid rgba(0, 0, 0, 0.32);
     background-color: rgba(0, 0, 0, 0.05);
 }
-.lp-task-row-done { opacity: 145; }
-.lp-task-check {
+.lp-item-check {
     width: 16px;
     height: 16px;
     border-radius: 4px;
@@ -954,44 +930,21 @@
     background-color: transparent;
     padding: 0;
 }
-.lp-light .lp-task-check { border-color: rgba(0, 0, 0, 0.45); }
-.lp-task-check-done {
+.lp-light .lp-item-check { border-color: rgba(0, 0, 0, 0.45); }
+.lp-item-check-done {
     background-color: #eef1f5;
     border-color: #eef1f5;
     color: #0b0d10;
 }
-.lp-light .lp-task-check-done {
+.lp-light .lp-item-check-done {
     background-color: #14161a;
     border-color: #14161a;
     color: #ffffff;
 }
-.lp-task-check-glyph { font-size: 0.78em; font-weight: 700; }
-.lp-task-mid { spacing: 2px; }
-.lp-task-title-done { text-decoration: line-through; }
-.lp-task-meta { spacing: 6px; }
-.lp-task-chip {
-    padding: 1px 6px;
-    border-radius: 5px;
-    font-size: 0.80em;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-}
-.lp-light .lp-task-chip { border-color: rgba(0, 0, 0, 0.12); }
-.lp-task-chip-today {
-    background-color: rgba(255, 255, 255, 0.12);
-    font-weight: 600;
-}
-.lp-light .lp-task-chip-today { background-color: rgba(0, 0, 0, 0.09); }
-.lp-task-time { font-size: 0.82em; }
-.lp-task-proj-tag {
-    padding: 1px 6px;
-    border-radius: 5px;
-    font-size: 0.80em;
-    border: 1px solid rgba(255, 255, 255, 0.10);
-}
-.lp-light .lp-task-proj-tag { border-color: rgba(0, 0, 0, 0.10); }
-.lp-task-track-btn { min-width: 22px; min-height: 20px; padding: 0 5px; font-size: 0.82em; }
-.lp-tasks-footer { padding-top: 2px; }
-.lp-task-status { font-size: 0.82em; }
+.lp-item-check-glyph { font-size: 0.78em; font-weight: 700; }
+.lp-item-title-done { text-decoration: line-through; }
+.lp-item-time { font-size: 0.82em; }
+.lp-item-track-btn { min-width: 22px; min-height: 20px; padding: 0 5px; font-size: 0.82em; }
 
 /* Habit history */
 .lp-habit-section {
@@ -1042,12 +995,12 @@
 .lp-bw.lp-light .lp-primary-tab-line { background-color: #0a0a0a; }
 .lifeprint .lp-calendar-modes { border-width: 0; padding: 2px; }
 .lifeprint .lp-calendar-modes .lp-mode-button { min-height: 24px; }
-.lifeprint .lp-button:focus, .lifeprint .lp-task-check:focus,
+.lifeprint .lp-button:focus, .lifeprint .lp-item-check:focus,
 .lifeprint .lp-cal-canvas-wrap:focus, .lp-day-popup .lp-button:focus,
 .lp-day-popup .lp-link:focus {
     box-shadow: inset 0 0 0 2px #90b9e5;
 }
-.lp-light .lp-button:focus, .lp-light .lp-task-check:focus,
+.lp-light .lp-button:focus, .lp-light .lp-item-check:focus,
  .lp-light .lp-cal-canvas-wrap:focus,
 .lp-day-popup.lp-light .lp-button:focus, .lp-day-popup.lp-light .lp-link:focus {
     box-shadow: inset 0 0 0 2px #315f91;
@@ -1073,42 +1026,31 @@
 
 .lp-list-head { min-height: 24px; spacing: 8px; }
 .lp-list-section { padding: 10px 6px 3px 6px; }
-.lp-tasks-sidebar { padding: 6px; border-right: 1px solid rgba(167, 175, 184, 0.23); padding-right: 8px; }
-.lp-tasks-sidebar .lp-proj-item { padding: 4px 8px; min-height: 23px; }
-.lp-tasks-sidebar .lp-proj-row { text-align: left; }
-.lp-tasks-sidebar .lp-proj-name { text-align: left; }
-.lp-task-search { padding: 7px 9px; }
-.lp-task-title-button { padding: 2px 5px; text-align: left; }
-.lp-task-title-button .lp-task-title { color: #e9edf0; }
-.lp-light .lp-task-title-button .lp-task-title { color: #20262b; }
-.lp-task-title-button .lp-task-title-done { color: #a7afb8; }
-.lp-light .lp-task-title-button .lp-task-title-done { color: #525f6a; }
-.lp-task-row-done { opacity: 255; }
-.lp-task-row { padding: 4px 6px; }
-.lp-task-check { padding: 2px; }
-.lp-task-date,.lp-task-time { font-size: 0.92em; }
-.lp-task-overdue { color: #e6b283; }
-.lp-light .lp-task-overdue { color: #805125; }
-.lp-task-chip, .lp-task-proj-tag, .lp-light .lp-task-chip, .lp-light .lp-task-proj-tag { border-width: 0; }
-.lp-task-project-name { max-width: 104px; }
-.lp-task-track-btn { min-width: 26px; min-height: 26px; }
-.lp-task-group { min-height: 28px; padding: 3px 8px; text-align: left; font-weight: 600; }
-.lp-task-detail { padding: 6px 8px 8px 36px; spacing: 4px; background-color: rgba(167, 175, 184, 0.11); }
-.lp-theme-seamless_dark .lp-tasks-sidebar, .lp-theme-seamless_dark .lp-cal-inspector {
+.lp-item-title-button { padding: 2px 5px; text-align: left; }
+.lp-item-title-button .lp-item-title { color: #e9edf0; }
+.lp-light .lp-item-title-button .lp-item-title { color: #20262b; }
+.lp-item-title-button .lp-item-title-done { color: #a7afb8; }
+.lp-light .lp-item-title-button .lp-item-title-done { color: #525f6a; }
+.lp-item-row { padding: 4px 6px; }
+.lp-item-check { padding: 2px; }
+.lp-item-time { font-size: 0.92em; }
+.lp-item-overdue { color: #e6b283; }
+.lp-light .lp-item-overdue { color: #805125; }
+.lp-theme-seamless_dark .lp-cal-inspector {
     background-color: rgba(23, 26, 30, 0.70);
     border-radius: 6px;
 }
-.lp-theme-seamless_light .lp-tasks-sidebar, .lp-theme-seamless_light .lp-cal-inspector {
+.lp-theme-seamless_light .lp-cal-inspector {
     background-color: rgba(246, 247, 247, 0.84);
     border-radius: 6px;
 }
-.lp-theme-seamless_dark .lp-task-composer {
+.lp-theme-seamless_dark .lp-item-composer {
     background-color: rgba(23, 26, 30, 0.84);
     border-radius: 6px;
     padding-left: 8px;
     padding-right: 8px;
 }
-.lp-theme-seamless_light .lp-task-composer {
+.lp-theme-seamless_light .lp-item-composer {
     background-color: rgba(246, 247, 247, 0.92);
     border-radius: 6px;
     padding-left: 8px;
@@ -1128,8 +1070,8 @@
 
 .lp-bw .lp-day-key { border-color: #fafafa; }
 .lp-bw.lp-light .lp-day-key { border-color: #0a0a0a; }
-.lp-bw .lp-task-title-button .lp-task-title { color: #fafafa; }
-.lp-bw.lp-light .lp-task-title-button .lp-task-title { color: #0a0a0a; }
+.lp-bw .lp-item-title-button .lp-item-title { color: #fafafa; }
+.lp-bw.lp-light .lp-item-title-button .lp-item-title { color: #0a0a0a; }
 
 .lp-h-control { padding: 0; border: 0; background-color: transparent; }
 .lp-h-control:focus { box-shadow: inset 0 0 0 2px #90b9e5; }
@@ -1139,8 +1081,8 @@
 /* Shared workspace controls. Content remains on the desktop surface. */
 .lp-quiet-action { padding: 3px 6px; font-size: 0.9em; border-radius: 4px; }
 .lp-cal-inspector { padding: 10px 12px; }
-.lp-task-row { min-height: 28px; }
-.lp-task-check { width: 18px; height: 18px; padding: 2px; }
+.lp-item-row { min-height: 28px; }
+.lp-item-check { width: 18px; height: 18px; padding: 2px; }
 .lp-routine, .lp-habit-heading { spacing: 8px; padding: 4px 6px; }
 .lp-habit-heading { padding: 8px 7px 4px; }
 .lp-week-cell, .lp-month-day {
@@ -1183,6 +1125,6 @@
 .lp-pl-digits { font-family: 'DejaVu Sans'; font-weight: 400; }
 .lp-pl-item { spacing: 7px; padding: 7px 5px; border-radius: 5px; }
 
-.lp-light .lp-planner .lp-muted, .lp-light .lp-planner .lp-task-due-chip { color: #525f6a; }
+.lp-light .lp-planner .lp-muted, .lp-light .lp-planner .lp-item-due-chip { color: #525f6a; }
 .lp-pl-item:focus { box-shadow: inset 0 0 0 1px #90b9e5; }
 .lp-light .lp-pl-item:focus { box-shadow: inset 0 0 0 1px #315f91; }

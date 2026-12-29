@@ -233,7 +233,7 @@ def perform_habit_action(
         from ..workspace import task_values
         floor = task_values(db, p, h["type"], thresh, today_iso, zone).get(target_day, 0)
         if floor >= thresh and action == "toggle":
-            raise ValueError("This goal is met by linked tasks. Unlink the task or reopen it in Tasks.")
+            raise ValueError("This goal is met by linked tasks. Unlink the task or reopen it in Super Productivity.")
         previous = p.pop("_undo", None)
         change = p.pop("_lastChange", None)
         if action == "undo":

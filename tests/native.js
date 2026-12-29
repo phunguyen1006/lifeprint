@@ -26,7 +26,7 @@ const read = name => JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/'+na
 function assert(ok,msg) { if (!ok) throw new Error(msg); }
 let passed = 0;
 function group(name,fn) { fn(); passed++; print('OK  ' + name); }
-const cal=mod('calendar'), themes=mod('themes'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary'), sched=mod('schedule'), tasks=mod('tasks'), habits=mod('habits');
+const cal=mod('calendar'), themes=mod('themes'), ui=mod('desklet'), heat=mod('heatmap'), demo=mod('demo'), summary=mod('summary'), sched=mod('schedule'), habits=mod('habits');
 const meta=read('metadata.json'), schema=read('settings-schema.json');
 
 group('Cinnamon imports and native APIs',() => {
@@ -86,7 +86,7 @@ group('Rapid navigation applies immediately and saves one set of preferences',()
     flush();
     assert(writes===1 && desk['option_desktop-tab']==='habits' &&
         desk['option_calendar-mode']==='week','one write updates both Cinnamon bindings');
-    desk._rememberView('desktop-tab','tasks');
+    desk._rememberView('desktop-tab','schedule');
     desk._rememberView('desktop-tab','habits');
     flush();
     assert(writes===1,'returning to the persisted tab needs no write');
@@ -668,14 +668,13 @@ group('Planner drafts survive refreshes but never cross a Demo switch',()=>{
 });
 group('Demo switches invalidate pending replies, calendar hits and unsaved quick entries',()=>{
     const entry=()=>({text:'Draft',set_text(v){this.text=v;}});
-    const tasksView={entry:entry(),search:entry(),expandedGroups:new Set(['Draft']),selectedProject:'work'};
     const habitsView={entry:entry(),detail:'habit'};
     const schedule=Object.assign(Object.create(sched.ScheduleView.prototype),{
         state:{mode:'week'},hoverEvent:{title:'Draft'},keyboardEventKey:'work',
         hitInfo:{hitEvents:[{ev:{title:'Draft'}}]},canvasWrap:{},inspectorList:new St.BoxLayout()
     });
     const desk=Object.assign(Object.create(ui.Lifeprint.prototype),{
-        ready:true,option_demo:false,tasksView,habitsView,scheduleView:schedule,
+        ready:true,option_demo:false,habitsView,scheduleView:schedule,
         cli:'/usr/bin/printf',childrenProc:new Set(),cancellable:new Gio.Cancellable(),_render(){}
     });
     // Queue a local response, then switch twice before CJS dispatches it.
@@ -685,12 +684,11 @@ group('Demo switches invalidate pending replies, calendar hits and unsaved quick
     for (const next of [true,false]) {
         desk.option_demo=next;
         desk._changed('demo');
-        assert(!tasksView.entry.text && !tasksView.search.text && !habitsView.entry.text &&
-            tasksView.selectedProject==='ALL' && !tasksView.expandedGroups.size && !habitsView.detail,
+        assert(!habitsView.entry.text && !habitsView.detail,
             'clear drafts, searches and source IDs on a switch');
         assert(!schedule.hoverEvent && !schedule.keyboardEventKey && !schedule.hitInfo.hitEvents.length &&
             !schedule._handleClick(0,0),'old events cannot be opened before repaint');
-        tasksView.entry.text=tasksView.search.text=habitsView.entry.text='Another draft';
+        habitsView.entry.text='Another draft';
     }
     while (desk.childrenProc.size) GLib.MainContext.default().iteration(true);
     assert(!delivered,'ignore replies from before a Demo round trip');
@@ -1528,158 +1526,17 @@ group('Calendar tab (Month, Week), B&W + calendar colors, live Week clock, and D
         !desk.scheduleView.lastOpts.schedule.events.some(e => e.title.includes('Tiếng Việt')),
         'Demo mode strictly isolates real Google Calendar schedule');
 });
-group('Tasks tab (Today | Open | Done), Projects filter, Quick Add, Demo isolation, and REST privacy', () => {
-    assert(tasks.formatDurationMs(0) === '' && tasks.formatDurationMs(60000) === '1m' && tasks.formatDurationMs(3720000) === '1h 2m',
-        'formatDurationMs formats SP milliseconds into compact labels');
-
-    const sampleProjects = [
-        {id: 'INBOX_PROJECT', title: 'Inbox', color: '#90BBA5', openCount: 1, totalCount: 1},
-        {id: 'p_study', title: 'Chinese', color: '#EC407A', openCount: 2, totalCount: 3}
-    ];
-    const sampleItems = [
-        {id: 't1', title: 'Morning Anki', projectId: 'p_study', parentId: '', dueDay: '2026-12-02', isDone: false, timeSpent: 900000, pending: false},
-        {id: 't2', title: 'Read article', projectId: 'p_study', parentId: '', dueDay: '2026-12-09', isDone: false, timeSpent: 0, pending: false},
-        {id: 't2_sub', title: 'Highlight notes', projectId: 'p_study', parentId: 't2', dueDay: '2026-12-02', isDone: true, timeSpent: 0, pending: false},
-        {id: 't3', title: 'Inbox errand', projectId: 'INBOX_PROJECT', parentId: '', dueDay: '2026-12-01', isDone: false, timeSpent: 0, pending: true},
-        {id: 't4', title: 'Finished warmup', projectId: 'p_study', parentId: '', dueDay: '2026-12-02', isDone: true, timeSpent: 1200000, pending: false}
-    ];
-    const pMap = tasks.projectMap(sampleProjects);
-    assert(pMap.p_study.color === '#EC407A', 'projectMap retains exact project color');
-    const subs = tasks.subtaskCounts(sampleItems);
-    assert(subs.t2.total === 1 && subs.t2.done === 1, 'subtaskCounts tallies done and total child tasks');
-    assert(tasks.filterTasks(sampleItems, 'today', 'ALL', '2026-12-02').map(t => t.id).join(',') === 't1,t3',
-        'Today filter shows open due/overdue root tasks without subtasks');
-    assert(tasks.filterTasks(sampleItems, 'open', 'p_study', '2026-12-02').map(t => t.id).join(',') === 't1,t2',
-        'Open + project filter narrows to active root tasks in selected project');
-    assert(tasks.filterTasks(sampleItems, 'done', 'ALL', '2026-12-02').map(t => t.id).join(',') === 't4',
-        'Done filter isolates completed root tasks');
-
-    // Live connection status omits redundant 127.0.0.1 banner and hides footer bar
-    const tv = Object.create(tasks.TasksView.prototype);
-    tv.footer = {visible: true};
-    tv.statusText = {text: 'old', set_text(t) { this.text = t; }};
-    const updateFooter = (data, isDemo) => {
-        let status = '';
-        if (isDemo) status = 'Demo · interactive preview (not saved)';
-        else if (data.apiConnected) status = data.pendingOps ? `${data.pendingOps} syncing` : '';
-        tv.statusText.set_text(status);
-        tv.footer.visible = Boolean(status);
-    };
-    updateFooter({apiConnected: true, pendingOps: 0}, false);
-    assert(tv.statusText.text === '' && tv.footer.visible === false &&
-        !/Live · Super Productivity/.test(String(tasks.TasksView.prototype.update)),
-        'TasksView removes Live · Super Productivity (127.0.0.1:3876) text cleanly');
-
-    const demoSet = demo.exampleTasks('2026-12-02');
-    assert(demoSet.projects.length >= 2 && demoSet.items.length >= 4 && demoSet.mode === 'demo',
-        'exampleTasks builds self-contained demo projects and tasks');
-
-    // Verify real St/Clutter TasksView instantiation and desklet tab/action routing
-    const ctlCalls = [];
-    const options = Object.fromEntries(Object.entries(schema).filter(([, e]) => 'default' in e).map(([k, e]) => [k, e.default]));
-    const desk = Object.create(ui.Lifeprint.prototype);
-    const makeMock = () => ({
-        visible: true, reactive: true, opacity: 255, style: '', styleClass: '', text: '', accessible_name: '',
-        show(){ this.visible = true; }, hide(){ this.visible = false; },
-        set_style(s){ this.style = s; }, set_style_class_name(c){ this.styleClass = c; },
-        remove_style_class_name(){}, add_style_class_name(){},
-        set_width(w){ this.width = w; }, set_height(h){ this.height = h; }, set_size(w, h){ this.width = w; this.height = h; },
-        set_position(x, y){ this.x = x; this.y = y; },
-        set_text(t){ this.text = t; }, get_text(){ return this.text; }, get_child(){ return this; },
-        get_parent(){ return this.parent; }, set_opacity(v){ this.opacity = v; }, get_preferred_height(){ return [26, 26]; }
-    });
-    for (const field of ['root','frame','title','tip','body','scroll','header','periodButton','previousButton','nextButton','modeBar','scheduleModeBar','tasksModeBar','tabBar','refreshButton'])
-        desk[field] = makeMock();
-    desk.scroll = Object.assign(makeMock(), {vscroll: {adjustment: {value: 0}}});
-    desk.tabButtons = {heatmaps: makeMock(), schedule: makeMock(), tasks: makeMock()};
-    desk.calendarButtons = {year: makeMock(), month: makeMock(), week: makeMock()};
-    desk.scheduleModeButtons = {month: makeMock(), week: makeMock()};
-    desk.tasksModeButtons = {today: makeMock(), open: makeMock(), done: makeMock()};
-    desk.gridBox = Object.assign(makeMock(), {remove_all_children(){}});
-    desk.gridLayout = {attach(child){ child.parent = desk.gridBox; }, set_column_spacing(){}, set_row_spacing(){}};
-    desk.summaryCard = {actor: makeMock(), update(){}};
-    desk.rows = Object.fromEntries(ui.resolveOrder(null).map(src => [src, {
-        box: makeMock(), line: makeMock(), identity: makeMock(), dot: makeMock(), total: makeMock(),
-        chart: Object.assign(Object.create(heat.Heatmap.prototype), {actor: makeMock(), hoverMark: makeMock(), pinMark: makeMock(), canvas: {queue_repaint(){}}})
-    }]));
-    desk.scheduleView = {actor: makeMock(), update(){}, dispose(){}};
-    desk.tasksView = {
-        actor: makeMock(), lastOpts: null, disposed: false,
-        update(o){ this.lastOpts = o; },
-        dispose(){ this.disposed = true; }
-    };
-    desk._layoutHeader = () => {};
-    desk.timers = new Map();
-    desk._timer = () => {};
-    desk.p = key => options[key];
-    desk._setSetting = (key, val) => { options[key] = val; };
-    desk._setSettings = entries => { for (const [k, v] of entries) options[k] = v; };
-    desk._closeDetails = () => {};
-    desk._releaseDayFocus = () => {};
-    desk._notice = () => {};
-    desk._today = () => '2026-12-02';
-    desk._ctl = (args, cb) => { ctlCalls.push(args); if (cb) cb({ok: true}); return Promise.resolve({ok: true}); };
-    desk._checkSnapshot = () => {};
-    Main.layoutManager = {primaryMonitor: {index: 0, x: 0, y: 0, width: 1366, height: 768}};
-    desk.snap = {
-        today: '2026-12-02', timezone: 'Asia/Ho_Chi_Minh', sources: {},
-        schedule: {enabled: false, sync: {status: 'disabled', note: ''}, calendars: [], events: []},
-        tasks: {
-            apiConfigured: false, apiConnected: false, apiError: '', mode: 'backup',
-            pendingOps: 1, currentTaskId: '',
-            projects: sampleProjects,
-            items: sampleItems
-        }
-    };
-
-    desk._setDesktopTab('tasks');
-    assert(desk._activeTab() === 'tasks' && desk.tasksView.actor.visible && !desk.gridBox.visible && !desk.scheduleView.actor.visible,
-        'switching to Tasks tab shows TasksView actor and hides Heatmaps/Schedule');
-    assert(desk.tasksModeBar.visible && !desk.modeBar.visible && !desk.scheduleModeBar.visible,
-        'Tasks tab swaps top segmented mode bar to Today|Open|Done');
-    assert(desk.previousButton.visible && desk.nextButton.visible && desk.periodButton.text === 'Dec 2, 2026',
-        'Tasks tab keeps the shared date navigation');
-    assert(desk.tasksView.lastOpts?.mode === 'today' && desk.tasksView.lastOpts?.tasksData?.projects.length === 2,
-        'TasksView receives current mode, date, and SP projects/tasks');
-
-    desk._setTasksViewMode('open');
-    assert(desk._tasksViewMode() === 'open' && desk.tasksView.lastOpts?.mode === 'open',
-        'switching Tasks mode updates TasksView to Open');
-    desk._setYear(0);
-    assert(desk._tasksViewMode() === 'open' && !ctlCalls.some(c => c[0] === 'task' && c[1] === 'sync'),
-        'returning to today preserves Open without triggering a sync');
-
-    desk._handleTaskAdd('Practice chess endgames', 'p_study', true);
-    desk._handleTaskToggle(sampleItems[0]);
-    desk._handleTaskMove(sampleItems[0], sampleProjects[0]);
-    desk._handleTaskTrack(sampleItems[0], false);
-    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'add' && c[2] === 'Practice chess endgames' && c.includes('--project') && c.includes('p_study')),
-        'live Quick Add dispatches lifeprintctl task add');
-    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'toggle' && c[2] === 't1' && c[4] === '1'),
-        'live checkbox dispatches lifeprintctl task toggle');
-    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'move' && c[2] === 't1' && c[4] === 'INBOX_PROJECT'),
-        'live project move dispatches lifeprintctl task move');
-    assert(ctlCalls.some(c => c[0] === 'task' && c[1] === 'track' && c[2] === 't1'),
-        'live timer start dispatches lifeprintctl task track');
-
-    // Demo mode isolates live tasks and never calls _ctl
-    const liveCtlCount = ctlCalls.length;
-    options.demo = true;
-    desk._render();
-    assert(desk._tasksData('2026-12-02').mode === 'demo' && desk.tasksView.lastOpts?.tasksData?.mode === 'demo',
-        'Demo tasks activate in demo mode');
-    const demoFirst = desk._tasksData('2026-12-02').items[0];
-    desk._handleTaskToggle(demoFirst);
-    desk._handleTaskAdd('Local demo errand', 'INBOX_PROJECT', true);
-    assert(ctlCalls.length === liveCtlCount, 'Demo task mutations stay in memory and never invoke _ctl');
-    assert(desk.snap.tasks.items.every(t => t.title !== 'Local demo errand'), 'Demo additions never pollute live snap.tasks');
-
-    desk._setDesktopTab('heatmaps');
-    assert(!desk.tasksView.actor.visible && desk.gridBox.visible && desk.previousButton.visible,
-        'switching back to Heatmaps restores gridBox and arrow buttons');
-    desk.tasksView.dispose();
-    assert(desk.tasksView.disposed === true, 'TasksView disposes cleanly on desklet removal');
+group('Removed Tasks workspace preserves legacy settings and statistics',()=>{
+    const desk=Object.create(ui.Lifeprint.prototype);
+    const prefs={'desktop-tab':'tasks','show-tab-heatmaps':false};
+    desk.p=k=>prefs[k];
+    assert(!schema['show-tab-tasks'] && !schema['tasks-default-view'],'no retired settings');
+    assert(desk._activeTab()==='today' && !desk._canOpenTab('tasks'),'legacy tab falls back safely');
+    assert(!desk._commands().some(c=>/Open Tasks|Find tasks|Add task/.test(c.label)),'no task shortcuts');
+    assert(!desk._handleTaskAdd && !desk._tasksViewMode,'no old task controls');
+    assert(!desk._visibleTabs().includes('tasks'),'no Tasks tab');
 });
+
 group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () => {
     assert(habits.formatHabitValue('ClickCounter', 3) === '3' && habits.formatHabitValue('StopWatch', 900000) === '15m',
         'formatHabitValue formats counters and stopwatch durations');
@@ -1816,13 +1673,12 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
         set_text(t){ this.text = t; }, get_text(){ return this.text; }, get_child(){ return this; },
         get_parent(){ return this.parent; }, set_opacity(v){ this.opacity = v; }, get_preferred_height(){ return [26, 26]; }
     });
-    for (const field of ['root','frame','title','tip','body','scroll','header','periodButton','previousButton','nextButton','modeBar','scheduleModeBar','tasksModeBar','habitsModeBar','tabBar','refreshButton'])
+    for (const field of ['root','frame','title','tip','body','scroll','header','periodButton','previousButton','nextButton','modeBar','scheduleModeBar','habitsModeBar','tabBar','refreshButton'])
         desk[field] = makeMock();
     desk.scroll = Object.assign(makeMock(), {vscroll: {adjustment: {value: 0}}});
-    desk.tabButtons = {heatmaps: makeMock(), schedule: makeMock(), tasks: makeMock(), habits: makeMock()};
+    desk.tabButtons = {heatmaps: makeMock(), schedule: makeMock(), habits: makeMock()};
     desk.calendarButtons = {year: makeMock(), month: makeMock(), week: makeMock()};
     desk.scheduleModeButtons = {month: makeMock(), week: makeMock()};
-    desk.tasksModeButtons = {today: makeMock(), open: makeMock(), done: makeMock()};
     desk.habitsModeButtons = {checklist: makeMock(), week: makeMock(), streaks: makeMock(), heatmap: makeMock()};
     desk.gridBox = Object.assign(makeMock(), {remove_all_children(){}});
     desk.gridLayout = {attach(child){ child.parent = desk.gridBox; }, set_column_spacing(){}, set_row_spacing(){}};
@@ -1832,7 +1688,6 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
         chart: Object.assign(Object.create(heat.Heatmap.prototype), {actor: makeMock(), hoverMark: makeMock(), pinMark: makeMock(), canvas: {queue_repaint(){}}})
     }]));
     desk.scheduleView = {actor: makeMock(), update(){}, dispose(){}};
-    desk.tasksView = {actor: makeMock(), update(){}, dispose(){}};
     desk.habitsView = {actor: makeMock(), lastOpts: null, update(o){ this.lastOpts = o; }, dispose(){}};
     desk._layoutHeader = () => {};
     desk.timers = new Map();
@@ -1865,17 +1720,12 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     desk._chooseDay(chosen);
     desk._setDesktopTab('schedule');
     assert(desk.scheduleSelectedDate===chosen && desk.scheduleDay===chosen,'calendar follows selected habit date');
-    desk._setDesktopTab('tasks');
     const past=desk._tasksData().items;
-    assert(tasks.filterTasks(past,'today','ALL',desk.today,chosen).length===1 &&
-        tasks.filterTasks(past,'open','ALL',desk.today,chosen).length===0,'old completions use done day');
-    desk._handleTaskAdd('Read',null,true);
-    assert(ctlCalls.some(c=>c.join()==='task,add,Read,--due,'+chosen),'quick add uses shared date');
+    assert(past.length===1 && past[0].doneDay===chosen,'selected day retains completion history');
     desk._setDesktopTab('heatmaps');
     assert(desk.crossPin===chosen && desk._calendarAnchor(desk.today)===chosen,'heatmaps follow the workspace date');
     desk._setDesktopTab('habits');
     desk._setHabitsViewMode('week');
-    desk._setDesktopTab('tasks');
     desk._setDesktopTab('heatmaps');
     desk._setDesktopTab('habits');
     assert(desk._habitsViewMode()==='week' && desk._workDay()===chosen,
@@ -1889,11 +1739,6 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     assert(desk.scheduleSelectedDate==='2026-12-14','calendar returns to the future date');
     desk._setDesktopTab('habits');
     desk._setHabitsViewMode('heatmap');
-    let inspected;
-    desk.tasksView.update=o=>{inspected=o;};
-    desk._inspectTask('done',desk.today);
-    assert(inspected.inspect==='done' && !inspected.tasksData.items.length &&
-        inspected.tasksData.history[chosen][0].id==='done','direct task link resolves beyond the Done limit');
     desk._inspectHabit('h_stand',chosen);
     assert(desk.habitsView.lastOpts.selectedDate===chosen && desk.habitsView.lastOpts.inspect==='h_stand'
         && desk._habitsViewMode()==='checklist' && options['habits-default-view']==='heatmap',
@@ -1923,7 +1768,7 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
     desk.scheduleView.update=o=>desk.scheduleView.lastOpts=o;
     options['show-tab-habits']=false;
     desk._render();
-    assert(!desk.tabButtons.habits.visible && desk.tabButtons.tasks.visible,'hide only the disabled tab');
+    assert(!desk.tabButtons.habits.visible && desk.tabButtons.schedule.visible,'hide only the disabled tab');
     options['show-tab-habits']=true;
     desk._render();
     assert(desk.tabButtons.habits.visible,'restore the tab');
@@ -1936,7 +1781,6 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
         if (w) assert(frame.join()===[w,h].join(),'honor saved frame even when charts are short');
         desk._setDesktopTab('schedule');
         const panel=desk.scheduleView.lastOpts;
-        desk._setDesktopTab('tasks');
         desk._setDesktopTab('habits');
         assert(desk.habitsHost.visible && desk.habitsView.lastOpts.height===panel.height,'Habits uses the shared viewport');
         desk.scroll.vscroll.adjustment.value=15;
@@ -1945,7 +1789,7 @@ group('Habits tab, Cairo heatmap engine across themes, and Demo isolation', () =
             !desk.habitsHost.visible && !desk.scroll.vscroll.adjustment.value,'home replaces previous content at the same origin');
         assert(desk.planner.lastOpts.height===panel.height && desk.planner.lastOpts.width===panel.width,
             'Today and Calendar have identical panel dimensions');
-        for (const tab of ['schedule','tasks','habits','today','heatmaps']) {
+        for (const tab of ['schedule','habits','today','heatmaps']) {
             desk._setDesktopTab(tab);
             assert([desk.root.width,desk.root.height].join()===frame.join() &&
                 [desk.lastRenderWidth,desk.lastRenderHeight].join()===frame.join(),'stable frame on '+tab);
@@ -2120,7 +1964,7 @@ group('Statistics launcher passes active desklet tab', () => {
     const origSpawn = GLib.spawn_async;
     const origWatch = GLib.child_watch_add;
     const desk = Object.create(ui.Lifeprint.prototype);
-    const tabs = ['heatmaps', 'schedule', 'tasks', 'habits'];
+    const tabs = ['heatmaps', 'schedule', 'habits'];
     let curTab = 'heatmaps';
     Object.assign(desk, {
         cli: '/tmp/fake-lifeprintctl',
@@ -2129,7 +1973,6 @@ group('Statistics launcher passes active desklet tab', () => {
         year: 2025,
         selected: {src:'readest'},
         _scheduleViewMode: () => 'week',
-        tasksView: {selectedProject:'demo:study'},
         habitsView: {detail:'dh_read'},
         _activeTab: () => curTab,
         p: k => (k === 'demo' ? true : (k === 'display-year' ? 2026 : false)),
@@ -2150,16 +1993,15 @@ group('Statistics launcher passes active desklet tab', () => {
         GLib.spawn_async = origSpawn;
         GLib.child_watch_add = origWatch;
     }
-    assert(launched.length === 6, 'launched scoped reports, Life Overview and Languages');
+    assert(launched.length === 5, 'launched scoped reports, Life Overview and Languages');
     const arg = (i, flag) => launched[i][launched[i].indexOf(flag)+1];
     const ctx = i => JSON.parse(arg(i,'--context'));
     assert(ctx(0).source==='readest' && arg(0,'--year')==='2025', 'source and year');
     assert(ctx(1).start==='2026-12-07' && ctx(1).end==='2026-12-13', 'calendar week');
-    assert(ctx(2).project==='proj_chinese' && ctx(2).end==='2026-12-09', 'project and day');
-    assert(ctx(3).habit==='demo_read', 'selected habit');
-    assert(arg(4,'--tab')==='life' && !ctx(4).habit && !ctx(4).project, 'independent Life Overview');
-    assert(arg(5,'--tab')==='life' && ctx(5).languages && ctx(5).start==='2026-12-09' &&
-        ctx(5).end===ctx(5).start && arg(5,'--preset')==='custom','open language results for one day');
+    assert(ctx(2).habit==='demo_read', 'selected habit');
+    assert(arg(3,'--tab')==='life' && !ctx(3).habit && !ctx(3).project, 'independent Life Overview');
+    assert(arg(4,'--tab')==='life' && ctx(4).languages && ctx(4).start==='2026-12-09' &&
+        ctx(4).end===ctx(4).start && arg(4,'--preset')==='custom','open language results for one day');
     for (let i = 0; i < tabs.length; i++) {
         const argv = launched[i];
         const idx = argv.indexOf('--tab');
@@ -2191,7 +2033,7 @@ group('Quiet Precision keyboard commands, day navigation, and overdue grouping',
     const commands = mod('commands');
     const selected = [];
     const actions = [
-        {label:'Open Tasks', keywords:'todo list', run:() => selected.push('tasks')},
+        {label:'Open Habits', keywords:'routine', run:() => selected.push('habits')},
         {label:'Open Calendar', keywords:'agenda schedule', run:() => selected.push('calendar')},
         {label:'Sync sources', keywords:'refresh', run:() => selected.push('sync')},
     ];
@@ -2229,7 +2071,7 @@ group('Quiet Precision keyboard commands, day navigation, and overdue grouping',
         {id:'two', projectId:'A', title:'review Anki'},
         {id:'three', projectId:'B', title:'Review Anki'},
     ];
-    const groups = tasks.overdueGroups(repeated);
+    const groups = mod('timeGrid').overdueGroups(repeated);
     assert(groups.length === 2 && groups[0].tasks.map(task => task.id).join() === 'one,two',
         'grouping preserves occurrence IDs and does not combine projects');
 });
@@ -2283,42 +2125,6 @@ group('Multi-day timed events occupy each day without becoming all-day events',(
     }
 });
 
-group('Large task lists reuse unchanged rows and drop obsolete deferred work',()=>{
-    // Use non-interactive St rows. A real St.Button needs a running shell.
-    const view=Object.create(tasks.TasksView.prototype);
-    const box=()=>new St.BoxLayout({vertical:true});
-    let created=0;
-    Object.assign(view,{actor:box(),taskList:box(),sidebar:box(),mainRow:box(),pane:box(),
-        listScroll:box(),details:box(),detailsList:box(),detailsScroll:box(),
-        projectButton:{get_child:()=>new St.Label()},viewLabel:new St.Label(),statusText:new St.Label(),
-        search:{visible:false},footer:box(),rows:new Map(),pendingRows:[],listButtons:new Map(),
-        expandedGroups:new Set(),pageSize:80,query:'',selectedProject:'ALL',_syncComposerChrome(){},
-        _buildTaskRow(){created++;const r=box();r.titleButton=new St.Label();r.add_actor(r.titleButton);return r;}});
-    view.sidebar.hide();
-    const items=Array.from({length:60},(_,i)=>({id:'t'+i,title:'Item '+i}));
-    const opts={mode:'open',today:'2026-12-13',width:1220,height:500,uiScale:1,collapsed:true,
-        theme:themes.getTheme('seamless_dark'),tasksData:{items}};
-    view.update(opts);
-    const first=view.rows.get('t0');
-    assert(first && created<items.length && view.pendingRows.length && !view.rowTimer,
-        'draw a viewport and defer offscreen work while unmapped');
-    view.query='item 0';
-    view.update(opts);
-    assert(!view.pendingRows.length && view.rows.size===1 && view.rows.get('t0')===first,
-        'search discards pending rows and retains matching controls');
-    view.query='';
-    view.update(opts);
-    while (view.pendingRows.length) view.pendingRows.shift()();
-    assert(view.taskList.get_children().map(a=>a.taskId).join()===items.map(t=>t.id).join(),
-        'deferred rows preserve task order');
-    const built=created;
-    items[3].title='Renamed';
-    view.update(opts);
-    assert(created===built+1 && view.rows.get('t0')===first && view.listButtons.size===items.length,
-        'only a changed task needs a new control');
-    view.dispose();
-    assert(view.rows.size===0 && view.pendingRows.length===0,'dispose releases cached rows and pending work');
-});
 group('Poll-only changes skip unrelated workspace redraws', () => {
     const state = Object.create(ui.Lifeprint.prototype);
     state.p = () => false;
@@ -2332,10 +2138,6 @@ group('Poll-only changes skip unrelated workspace redraws', () => {
     delete next.practice;
     next.sources.anki.days[next.today] = 1;
     assert(state._workspaceChanged(next),'fresh counts redraw heatmaps');
-    state._activeTab = () => 'tasks';
-    assert(!state._workspaceChanged(next),'heatmaps do not interrupt task entry');
-    next.tasks.pendingOps++;
-    assert(state._workspaceChanged(next),'queued change redraws tasks');
     state._activeTab=()=>'schedule';
     state.today=state.snap.today;
     state.snap.schedule={calendars:[{id:'demo',lastSynced:'before'}],events:[],
@@ -2343,6 +2145,12 @@ group('Poll-only changes skip unrelated workspace redraws', () => {
     const fresh=JSON.parse(JSON.stringify(state.snap));
     fresh.schedule.calendars[0].lastSynced=fresh.schedule.sync.last_sync_completed='after';
     assert(!state._workspaceChanged(fresh),'calendar timestamps do not redraw the grid');
+    fresh.tasks.sampled=12345;
+    fresh.tasks.pendingOps++;
+    assert(!state._workspaceChanged(fresh),'Pulse polling and queue alone do not redraw Calendar');
+    fresh.tasks.workMinutes={[state.today]:18};
+    assert(state._workspaceChanged(fresh),'tracked minutes update the desktop summary');
+    delete fresh.tasks.workMinutes;
     state.schedulePopupMode='calendars';
     assert(state._workspaceChanged(fresh),'the calendar popover shows freshness');
     state.schedulePopupMode=null;
@@ -2374,7 +2182,7 @@ group('Today reuses unchanged content and refreshes at event boundaries',()=>{
 });
 group('Desktop navigation and local planning stay in the desklet',()=>{
     const planner=mod('planner');
-    assert(Object.values(ui.PRIMARY_TABS).join()==='Lifeprint,Heatmaps,Calendar,Tasks,Habits' &&
+    assert(Object.values(ui.PRIMARY_TABS).join()==='Lifeprint,Heatmaps,Calendar,Habits' &&
         ui.PRIMARY_TABS.today==='Lifeprint','Lifeprint is the only home tab');
     assert(Object.values(schema['desktop-tab'].options).join()===Object.keys(ui.PRIMARY_TABS).join() &&
         schema['desktop-tab'].options['Lifeprint (Today)']==='today','saved Today setting still opens Lifeprint');
@@ -2419,7 +2227,6 @@ group('Desktop tab visibility, shortcuts and fallback',()=>{
     hide('habits');
     assert(desk._activeTab()==='today' && prefs['desktop-tab']==='today','switch away from hidden Habits');
     desk._openPlanner('rules');
-    hide('tasks');
     desk._setDesktopTab('tasks');
     assert(!desk.habitsModeOverride && desk._activeTab()==='today','block hidden destinations');
     assert(!desk._commands().some(c=>/habit|task/i.test(c.label)),'filter hidden shortcuts');
@@ -2477,6 +2284,25 @@ group('Task Inbox filters projects, schedules and Vietnamese search',()=>{
     const ids=(tab,q='')=>model.inboxTasks(m,tab,q).map(r=>r.task.id).join(',');
     assert(ids(false)==='a' && ids(true)==='b,c','only movable standalone tasks');
     assert(ids(false,'trung DOC sach')==='a' && !ids(false,'other'),'accent-insensitive search');
+});
+
+group('Pulse keeps only current history and preserves sync deadlines',()=>{
+    const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
+    const day='2026-12-31';
+    const tasks={sampled:100,apiConnected:true,workMinutes:{[day]:5},
+        items:[{id:'now',dueDay:day}],history:{old:[{id:'old'}],
+            [day]:[{id:'finished',isDone:true,doneDay:day}]}};
+    const full={tasks,enabled:true,auto_sync:true,today:day,schedule:{events:[{}]},sources:{}};
+    const snapshot=model.pulseSnapshot(full);
+    assert(!snapshot.schedule && !snapshot.sources && !snapshot.tasks.workMinutes,'drop desktop-only data');
+    assert(!snapshot.tasks.history.old && tasks.history.old,'drop unrelated days without mutating input');
+    const m=model.today(snapshot);
+    assert(m.done===1 && m.total===2 && m.task.id==='now','today totals and priority');
+    assert(model.syncDelay(snapshot,false,0,129)===1 && model.syncDelay(snapshot,true,0,112)===0,'idle and open');
+    snapshot.tasks.currentTaskId='now';
+    assert(model.syncDelay(snapshot,false,110,118)===4,'active timer uses the last request');
+    snapshot.auto_sync=false;
+    assert(model.syncDelay(snapshot,false,0,118)===Infinity,'disabled never requests a wake');
 });
 
 group('Pulse P1 switches, drag, Smart Sync and confirmed Auto Next',()=>{

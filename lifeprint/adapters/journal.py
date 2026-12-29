@@ -148,16 +148,16 @@ def daily_notes(vault, daily, excluded, checkpoint=None):
     with vault_directory(vault, daily) as daily_fd:
         for parent, folders, names, fd in os.fwalk(".", dir_fd=daily_fd, onerror=directory_error):
             root = daily / parent
+            prefix = root.relative_to(vault).as_posix() + "/"
             folders[:] = [d for d in folders if not d.startswith(".") and root / d not in excluded]
             for leaf in names:
                 if checkpoint:
                     checkpoint()
-                note = root / leaf
-                if note.suffix.lower() != ".md" or leaf.startswith("."):
+                if leaf.startswith(".") or not leaf.lower().endswith(".md"):
                     continue
                 info = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
                 if stat.S_ISREG(info.st_mode):
-                    yield note, fd, info
+                    yield root, leaf, fd, info, signature(prefix + leaf)
 
 
 def note_stamp(info):
@@ -184,9 +184,12 @@ def daily_note_path(db, configured, day):
         vault = Path(configured).resolve()
         daily, excluded = daily_scope(vault)
         matches = []
-        for note, fd, info in daily_notes(vault, daily, excluded):
-            saved = candidates.get(signature(note.relative_to(vault).as_posix()))
-            if not saved or note.resolve() != note:
+        for root, leaf, fd, info, key in daily_notes(vault, daily, excluded):
+            saved = candidates.get(key)
+            if not saved:
+                continue
+            note = root / leaf
+            if note.resolve() != note:
                 continue
             words = saved[2]
             if note_stamp(info) != saved[0]:
@@ -200,7 +203,7 @@ def daily_note_path(db, configured, day):
         return None
 
 
-def sync(cfg, history, add, checkpoint):
+def sync(cfg, history, add, checkpoint, *, stage=None):
     configured = cfg["journal-vault"]
     if not configured:
         raise SyncError("needs_configuration", "Select your Obsidian vault in Settings.")
@@ -213,13 +216,13 @@ def sync(cfg, history, add, checkpoint):
     cached = previous.get("files", {}) if previous.get("word_rules") == 1 else {}
     files, days = {}, {}
     today = now().astimezone(get_zone(cfg["timezone"])).date().isoformat()
-    for note, fd, info in daily_notes(vault, daily, excluded, checkpoint):
+    for root, leaf, fd, info, key in daily_notes(vault, daily, excluded, checkpoint):
         stamp = note_stamp(info)
-        key = signature(note.relative_to(vault).as_posix())
         saved = cached.get(key)
         if saved and saved[0] == stamp:
             _, day, words = saved
         else:
+            note = root / leaf
             raw = read_note(note, fd, info)
             day, words = note_day(note.stem, raw), count_words(raw)
         files[key] = [stamp, day, words]
@@ -227,6 +230,14 @@ def sync(cfg, history, add, checkpoint):
             days[day] = max(days.get(day, 0), words)
     if not daily.is_dir():
         raise SyncError("disconnected", "The Daily folder changed during sync. Lifeprint will retry.")
-    for day, words in days.items():
-        add(Event("day:" + day, day=day, count=words, kind="summary", title="Journal Insights"))
+    # Compare against actual rows, not just a file stamp. This also repairs
+    # missing days and picks up future notes as they become current.
+    if stage is not None and files == cached:
+        stored = stage.db.execute("""SELECT local_date,activity_count FROM activity_events
+            WHERE stream=? AND kind='summary' AND external_id='day:'||local_date
+              AND title='Journal Insights' AND occurred_at_utc IS NULL AND url='' AND metadata_json='{}'""", (stream,))
+        stage.unchanged = dict(stored) == days and stage.count_existing(stream) == len(days)
+    if stage is None or not stage.unchanged:
+        for day, words in days.items():
+            add(Event("day:" + day, day=day, count=words, kind="summary", title="Journal Insights"))
     return stream, {"word_rules": 1, "files": files}, "Obsidian Journal Insights · daily word counts"

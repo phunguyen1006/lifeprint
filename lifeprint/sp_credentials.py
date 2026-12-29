@@ -28,6 +28,27 @@ def _secret_tool(action, attrs, **kwargs):
     if tool:
         label = ["--label=Lifeprint " + label_name] if action == "store" else []
         command = [tool, action, *label, *attrs]
+    elif action == "lookup":
+        # The daemon polls frequently. Use the same Secret Service on each
+        # lookup without launching another Python interpreter or caching tokens.
+        try:
+            import gi
+            gi.require_version("Secret", "1")
+            from gi.repository import Gio, GLib, Secret
+        except (ImportError, ValueError, RuntimeError):
+            return subprocess.CompletedProcess([action], 1, stdout="")
+        from threading import Timer
+        cancel = Gio.Cancellable()
+        timeout = Timer(5, cancel.cancel)
+        timeout.daemon = True
+        timeout.start()
+        try:
+            value = Secret.password_lookup_sync(None, dict(zip(attrs[::2], attrs[1::2])), cancel)
+        except (GLib.Error, RuntimeError):
+            value = None
+        finally:
+            timeout.cancel()
+        return subprocess.CompletedProcess([action], 0 if value else 1, stdout=value or "")
     else:
         command = [sys.executable, "-m", "lifeprint.sp_credentials", action, *attrs]
     return subprocess.run(command, capture_output=True, text=True,

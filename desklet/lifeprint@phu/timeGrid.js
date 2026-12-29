@@ -4,8 +4,18 @@
 const {St,Clutter}=imports.gi;
 const UI=require('./workspace');
 const Schedule=require('./schedule');
-const Tasks=require('./tasks');
 const {add,minutes,timedIntervals,duration,label}=UI;
+
+function overdueGroups(items) {
+    const groups = new Map();
+    for (const task of items) {
+        const key = JSON.stringify([task.projectId, task.title.trim().toLocaleLowerCase()]);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(task);
+    }
+    return [...groups].map(([key,tasks]) => ({key,tasks}));
+}
+
 const fit=(v,min,max)=>Math.min(max,Math.max(min,v));
 const snap=v=>Math.round(v/15)*15;
 const pad=n=>String(n).padStart(2,'0');
@@ -213,7 +223,7 @@ function render(p,{box,action,heading,text}) {
                 open(draft(t)); return Clutter.EVENT_STOP;
             });
         };
-        for (const group of Tasks.overdueGroups(ordered.filter(t=>t.kind==='task'))) {
+        for (const group of overdueGroups(ordered.filter(t=>t.kind==='task'))) {
             const first=group.tasks[0], repeated=group.tasks.length>1;
             if (repeated) {
                 const expanded=p.expanded.has(group.key);
@@ -248,7 +258,7 @@ function render(p,{box,action,heading,text}) {
         };
         p.input(add(fields,box(true,4),true),'Starts',b,'at','HH:MM',update);
         p.input(add(fields,box(true,4),true),'Minutes',b,'minutes','30',update);
-        const warn=text(side,'','lp-task-overdue');
+        const warn=text(side,'','lp-item-overdue');
         const controls=add(side,box());
         const commit=action(controls,'Add block',()=>save(b,true),true);
         action(controls,'Cancel',()=>{close();p.redraw();});
@@ -280,11 +290,11 @@ function render(p,{box,action,heading,text}) {
             const t=lookup(key(b));
             const actual=b.kind==='task'?p.data.actuals[b.target]?.[day]:
                 t?.type==='StopWatch' && t.days[day]!=null?t.days[day]/60000:null;
-            UI.fact(side,b.title,duration(b.minutes)+' / '+(actual==null?'—':duration(actual)),()=>p.cb.inspect(b.kind,b.target,day));
+            UI.fact(side,b.title,duration(b.minutes)+' / '+(actual==null?'—':duration(actual)),b.kind==='habit'?()=>p.cb.inspectHabit(b.target,day):null);
         }
         text(side,'Drag a block to move it. Drag its bottom edge to resize.');
         if (events.length) heading(side,'Agenda');
         for (const e of events) UI.fact(side,e.title,e.allDay?'All day':e.startTime,()=>e.block?open({...e.block}):p.cb.event(day,e));
     }
 }
-module.exports={render,gaps,conflicts,adjust};
+module.exports={overdueGroups,render,gaps,conflicts,adjust};

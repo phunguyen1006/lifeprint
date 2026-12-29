@@ -51,7 +51,7 @@ Each day shows the total tracked minutes and the number of distinct tasks with p
 
 Lifeprint stores daily totals in SQLite. Editing or removing logged time updates the corresponding days after the next valid backup. CSV and JSON daily exports use `count` for whole minutes and `task_count` for tracked tasks. A minutes-only import displays the task count as unavailable.
 
-Task editing uses the Local REST API independently of backup availability. Enable it in Super Productivity and choose **Set Super Productivity Access Token** under Lifeprint **Settings → Sources**. Offline edits show **Pending** or **Retrying**. If a change shows **Needs attention**, use the queue number shown in Tasks:
+Task editing uses the Local REST API independently of backup availability. Enable it in Super Productivity and choose **Set Super Productivity Access Token** under Lifeprint **Settings → Sources**. Offline edits show **Pending** or **Retrying**. If a change shows **Needs attention**, use the queue number returned by `task queue`.
 
 ```bash
 "$lp" task queue

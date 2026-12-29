@@ -69,18 +69,28 @@ def compare_covered(matrix, sources, curr_dates, prev_dates, current, previous, 
     if not prev_dates:
         return comp
 
-    def covered(day):
-        return all(matrix["recorded"](src, day) for src in sources) and all(
-            matrix["observed_metric"](metric, day) is not None for metric in metrics
-        )
+    recorded = matrix["recorded"]
 
-    curr_observed = sum(covered(d) for d in curr_dates)
-    prev_observed = sum(covered(d) for d in prev_dates)
-    if curr_observed != len(curr_dates) or prev_observed != len(prev_dates):
+    def covered(day):
+        for src in sources:
+            if not recorded(src, day):
+                return False
+        for metric in metrics:
+            if matrix["observed_metric"](metric, day) is None:
+                return False
+        return True
+
+    curr_observed = sum(map(covered, curr_dates))
+    prev_observed = sum(map(covered, prev_dates))
+    return _with_coverage(comp, curr_observed, prev_observed, len(curr_dates), len(prev_dates))
+
+
+def _with_coverage(comp, curr_observed, prev_observed, current_days, previous_days):
+    if curr_observed != current_days or prev_observed != previous_days:
         comp = {
-            **safe_comparison(current, None),
+            **safe_comparison(comp["current"], None),
             "status": "insufficient_coverage",
-            "formatted": f"Coverage {curr_observed}/{len(curr_dates)}d · prior {prev_observed}/{len(prev_dates)}d",
+            "formatted": f"Coverage {curr_observed}/{current_days}d · prior {prev_observed}/{previous_days}d",
         }
     return {**comp, "current_recorded_days": curr_observed, "previous_recorded_days": prev_observed}
 
@@ -385,6 +395,9 @@ def build_period_comparisons(
             prev_val = sum(int(s_days.get(d, 0) or 0) for d in p_dates)
             curr_act = sum(1 for d in c_dates if d in s_act)
             prev_act = sum(1 for d in p_dates if d in s_act)
+            # Values and active days have exactly the same observation window.
+            coverage = (sum(daily_matrix["recorded"](src, d) for d in c_dates),
+                        sum(daily_matrix["recorded"](src, d) for d in p_dates), len(c_dates), len(p_dates))
             items.append({
                 "source": src,
                 "label": cap.label,
@@ -395,8 +408,8 @@ def build_period_comparisons(
                 "previous": prev_val,
                 "current_active_days": curr_act,
                 "previous_active_days": prev_act,
-                "comparison": compare_covered(daily_matrix, [src], c_dates, p_dates, curr_val, prev_val),
-                "active_comparison": compare_covered(daily_matrix, [src], c_dates, p_dates, curr_act, prev_act),
+                "comparison": _with_coverage(safe_comparison(curr_val, prev_val), *coverage),
+                "active_comparison": _with_coverage(safe_comparison(curr_act, prev_act), *coverage),
             })
         # Also include unified Active Days comparison across selected sources
         c_any = sum(1 for d in c_dates if any(d in daily_matrix["active_sets"][s] for s in selected_sources))

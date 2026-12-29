@@ -169,7 +169,7 @@ def change(db, paths, cfg, req):
         else:
             raise ValueError("Unknown planner action.")
     if op in ("goal", "rule"):
-        from .service import enqueue
+        from .config import enqueue
 
         metrics = {c["metric"] for c in req.get("conditions", [req])}
         if metrics & {"site", "app"}:

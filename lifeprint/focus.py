@@ -238,7 +238,7 @@ def control(db, paths, cfg, request, instant=None):
             queue_change(db, cfg, remote_op, task, {"focus": task}, instant.isoformat())
         save(db, "focus", clock, "tasks", "habits", "schedule")
     if remote_op:
-        from .service import enqueue
+        from .config import enqueue
 
         enqueue(paths, "sp_tasks")
     if notify:

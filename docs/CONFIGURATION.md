@@ -4,7 +4,7 @@ Click the gear button on the desklet (or run `./scripts/configure.sh`) to open S
 
 | Page | Controls |
 | --- | --- |
-| Display | Grid layout and screen sizing (`Columns`, `Rows`, `Always fit to screen`, `Lock widget position on desktop`, `Allow resizing by dragging edges on desktop`, `Width`, `Height`, `Reset automatic size`), tab switcher (`Lifeprint` / `Heatmaps` / `Calendar` / `Tasks` / `Habits`), heatmap views (`Year`, `Month`, `Week`, visibility toggles), calendar tab (`Month`, `Week`, `Plan`, weekends toggle, `Auto-hide top bar`, `Show month & weekday labels`), tasks tab default view (`Today`, `Open`, `Done`), custom **Heatmap order** (`↑` / `↓` reorderable list and reset button), enable/pause Lifeprint, show/hide individual sources and totals, display year, demo mode, tooltips, click behavior |
+| Display | Grid layout and screen sizing (`Columns`, `Rows`, `Always fit to screen`, `Lock widget position on desktop`, `Allow resizing by dragging edges on desktop`, `Width`, `Height`, `Reset automatic size`), tab switcher (`Lifeprint` / `Heatmaps` / `Calendar` / `Habits`), heatmap views (`Year`, `Month`, `Week`, visibility toggles), calendar tab (`Month`, `Week`, `Plan`, weekends toggle, `Auto-hide top bar`, `Show month & weekday labels`), custom **Heatmap order** (`↑` / `↓` reorderable list and reset button), enable/pause Lifeprint, show/hide individual sources and totals, display year, demo mode, tooltips, click behavior |
 | Appearance | Visual theme selector + interactive `@2x` **Theme gallery** with category filters across 14 themes (`Midnight Slate`, `Daylight Clean`, `Seamless Black`, `Seamless White`, `Soft Monochrome`, `Pure B&W (Light)`, `Pure B&W (Dark)`, `Toon Pop`, `Ink Sketch`, `Cyber Chamfer`, `Brutalist Grid`, `Retro Pixel`, `Riso Print`, `Clay Pastel`), per-source colors, opacity, desklet scale, font size, cell size, spacing, corner radius, section gap |
 | Sources | Google Calendar sync toggle & hidden calendar filter, Chess provider, usernames, combined account filter and optional Lichess token, AnkiConnect port/decks/rollover, Obsidian Journal vault, Readest path, Super Productivity backup path + Local REST API URL (`127.0.0.1`) & Access Token, ActivityWatch database, GitHub username, Local Git repos/email, time zone, CSV/JSON import |
 | Sync | Automatic sync toggle, per-source & Google Calendar sync intervals, maximum retry delay, manual sync, diagnostics |
@@ -23,7 +23,7 @@ Click the chart beside Sync to open the current report. A second launch reuses t
 
 - **Heatmaps** carries the visible period and opens Sources for a selected activity. Peak hours require actual timestamps. Daily totals such as Readest minutes support day trends.
 - **Calendar** uses the planning range, including future dates. Event duration includes overlaps. Planned time merges timed intervals. Free time and density use the chosen hours on days with full coverage. The focus comparison uses days with both coverage and a recording.
-- **Tasks** carries the project. Completed counts use the local completion date. Completion rate counts tasks due in range that are now done. On time uses completions in range with a due date. Backlog change is created minus completed. The open list reflects the current cache.
+- **Tasks** in Statistics lets you filter by project. Completed counts use the local completion date. Completion rate counts tasks due in range that are now done. On time uses completions in range with a due date. Backlog change is created minus completed. The open list reflects the current cache.
 - **Habits** carries a selected routine. Its report includes 7, 30 and 90 day rates, recovery on the next scheduled day, missed weekdays and milestones. Skipped days and missing automatic observations do not count as misses.
 
 Open **Life Overview** from the grid beside Lifeprint, the command palette, a focused report or `./scripts/stats.sh --tab life`. The return button restores the previous report when opened from one. Select a daily bar to inspect that date. Longer ranges group the chart by month.
@@ -32,7 +32,7 @@ Open **Life Overview** from the grid beside Lifeprint, the command palette, a fo
 
 ### Display and time settings
 
-Use **Display → Desktop tabs** to show or hide Lifeprint, Heatmaps, Calendar, Tasks and Habits. Hiding the active tab opens the first visible tab. Keep at least one visible. Hidden tabs disappear from the command palette too. Tracking, sync, saved records and Statistics are unaffected.
+Use **Display → Desktop tabs** to show or hide Lifeprint, Heatmaps, Calendar and Habits. Hiding the active tab opens the first visible tab. Keep at least one visible. Hidden tabs disappear from the command palette too. Tracking, sync, saved records and Statistics are unaffected.
 
 **Year selection.** Display year `0` follows the current calendar year. The `<` and `>` buttons step one year at a time down to `2023`, and clicking the year number resets to `0`. **Combined** counts how many of the six core sources (`Chess`, `Anki`, `GitHub`, `Journal`, `Readest`, `Super Productivity`) were active on each day.
 
@@ -55,7 +55,7 @@ lp="$HOME/.local/share/lifeprint/app/lifeprintctl"
 
 **Keyboard on the desklet.** Use the search icon or **Ctrl+K** while the desklet has focus. Type a command, choose it with the arrow keys, and press **Enter**. In Heatmaps, move the date with the arrow keys, use **Home** to return to today, and press **Enter** to open the selected date. In Calendar Week, use the horizontal arrows to select a day and the vertical arrows to select a visible event.
 
-**Tasks and Habits.** Click a task title to inspect its due date, project, completion, and recorded time. The Tasks search follows the active view and project. In Today, matching overdue titles are grouped by project. Open a group to act on its individual tasks. Manage local and synced routines in [Habits](#habits).
+Use [Pulse](#lifeprint-pulse) for daily tasks and [Habits](#habits) for local and synced routines.
 
 ### Chess accounts
 
@@ -85,15 +85,15 @@ Each feature has its own switch in Settings.
 - **Smart Sync** requests a task refresh through the existing Lifeprint service after 12 seconds while tracking or viewing the popup, otherwise 30 seconds. It requires automatic sync and a live API connection. Turning it off keeps the normal provider interval.
 - **Auto Next** is off initially. When enabled, completing the featured task starts the next eligible task only after Super Productivity confirms completion and the prior timer has stopped. An offline source, changed priority, another timer or a 35-second timeout cancels the handoff.
 
-For live controls open Super Productivity with its Local REST API enabled and configure its token in Lifeprint. Review pending changes in Lifeprint Tasks. From the checkout, run `python3 scripts/deploy.py pulse-off` to remove only Pulse from the panel or `python3 scripts/deploy.py pulse-on` to restore it. Upgrades respect removal. Panel changes save the previous list in the Lifeprint backups directory as `panel.json`.
+For live controls open Super Productivity with its Local REST API enabled and configure its token in Lifeprint. Review pending changes with `"$lp" task queue`. From the checkout, run `python3 scripts/deploy.py pulse-off` to remove only Pulse from the panel or `python3 scripts/deploy.py pulse-on` to restore it. Upgrades respect removal. Panel changes save the previous list in the Lifeprint backups directory as `panel.json`.
 
 ## Daily planner
 
-Click **Lifeprint** to open Today or use **Ctrl+K → Open Today**. The desktop stays on the current local day even if Calendar is showing another date. Today shows open tasks due today or overdue, tasks completed today, scheduled habits and recorded focus. Select an item name for its native details. Use the square to complete or reopen a task, or to check off a manual counter. The Focus target follows **Weekly Review → Edit targets → Tracked work**. Demo is read-only.
+Click **Lifeprint** to open Today or use **Ctrl+K → Open Today**. Today shows task progress, scheduled habits and recorded focus for the current local day. Check off manual counters here. Use Pulse to manage tasks. The Focus target follows **Weekly Review → Edit targets → Tracked work**. Demo is read-only.
 
 ### Plan
 
-Open **Calendar → Plan** or select **Plan** on a task or habit. The planner carries the selected calendar date. Drag an item to a 15-minute slot, drag a local block to move it, or drag its lower edge to resize. For precise times select the item, enter the start and duration, and save. Select an existing block to edit or remove it. A conflicting drop opens the editor for review before saving. The date range runs from 90 days ago through 120 days ahead.
+Open **Calendar → Plan** or select **Plan** on a habit. The planner carries the selected calendar date. Drag an item to a 15-minute slot, drag a local block to move it, or drag its lower edge to resize. For precise times select the item, enter the start and duration, and save. Select an existing block to edit or remove it. A conflicting drop opens the editor for review before saving. The date range runs from 90 days ago through 120 days ahead.
 
 Open time considers visible timed events between 07:00 and 23:00 and lists remaining gaps of 15 minutes or more. Earlier and later times work in the form. Hidden calendars, all-day entries and unsynced calendars may contain other commitments. Planned totals merge overlapping time. Each item compares its scheduled duration with recorded time on that date. A dash indicates missing data. Blocks stay in Lifeprint and leave external calendars and task due dates unchanged. Edit recurring habit schedules under Habits.
 
@@ -103,7 +103,7 @@ Choose a task, a habit or open focus. Use 25/5, 50/10, custom work and break min
 
 Lifeprint records local minutes on pause, stop and work completion, splitting sessions at local midnight. A timer habit receives its elapsed time. For a manual counter, select **Count each full timed round as one check-in** to count completed intervals. Automatic habits follow their own rules. A linked task contributes its recorded minutes to linked timer habits. Linked counters use task completion.
 
-**Track in Super Productivity** is available for a connected task. Start, pause and stop go through the existing local sync queue. The provider supplies the time for that session. Allow time for sync and check Tasks for any requests needing attention. With tracking off, the time stays in Lifeprint. Stop a running external task before starting a local timer.
+**Track in Super Productivity** is available for a connected task. Start, pause and stop go through the existing local sync queue. The provider supplies the time for that session. Allow time for sync and run `"$lp" task queue` for any requests needing attention. With tracking off, the time stays in Lifeprint. Stop a running external task before starting a local timer.
 
 ### Smart Habits
 
@@ -119,11 +119,11 @@ Use **Daily log** for books finished, puzzles solved or chess rating. Saving a d
 
 ## Shared dates
 
-Use the calendar icon in the toolbar, or press **Ctrl+K** and choose **Choose date**. The selected day follows you between Heatmaps, Calendar, Tasks and Habits. Switching tabs keeps the current view in each tab. A direct date link may temporarily open Day. Use **Today** to return. Heatmaps end today and keep a future planning date for the other tabs. Calendar and Habits can also show future plans. The desklet loads calendar events from the previous 90 days through the next 120 days.
+Use the calendar icon in the toolbar, or press **Ctrl+K** and choose **Choose date**. The selected day follows you between Heatmaps, Calendar and Habits. Switching tabs keeps the current view in each tab. A direct date link may temporarily open Day. Use **Today** to return. Heatmaps end today and keep a future planning date for the other tabs. Calendar and Habits can also show future plans. The desklet loads calendar events from the previous 90 days through the next 120 days.
 
-Use the split panel button beside the date picker to show or hide day details. The day summary shows open tasks due on the selected date, completions, habit progress, planned time and recorded focus. Click a related row to see its details. Visible timed blocks count once when they overlap. All-day events add no minutes. Partial coverage shows the visible total with **shown**. **No recording** means that no focus value was available.
+Use the split panel button beside the date picker to show or hide day details. The day summary shows open tasks due on the selected date, completions, habit progress, planned time and recorded focus. Task totals are read-only. Visible timed blocks count once when they overlap. All-day events add no minutes. Partial coverage shows the visible total with **shown**. **No recording** means that no focus value was available.
 
-**Projects** shows counts for the current Tasks view and search. The day summary spans all projects. On a different date, Tasks shows open tasks due on that day and tasks completed that day in your configured time zone. The date chip in Quick Add uses this date. A task completed now counts on its actual completion day, even if its due date was earlier. The general Done list keeps the latest 120 completions. Older days can still show matching tasks from the local cache.
+Task totals span all projects. A task counts as completed on its actual completion day in the configured time zone. Open **Statistics → Tasks** to review individual projects.
 
 ## Habits
 
@@ -137,7 +137,7 @@ Use the split panel button beside the date picker to show or hide day details. T
 
 ### Connect a habit
 
-- **Tasks → task name → Link habit.** Choose an active manual habit and a synced task. For a counter, each completed linked task contributes one check-in on its completion date. Reopening the task removes that contribution. A timer uses recorded work for each day, including work on open tasks. Manual and linked progress use the larger of the two totals to avoid counting the same work twice. Click **Open task** in a habit to inspect the linked task, even after it leaves Today. Use **Manage** to reveal **Unlink**. Removing a link keeps manual logs.
+- **Linked tasks.** To connect an active manual habit to a synced task, run `"$lp" habit link -- HABIT_ID TASK_ID`. For a counter, each completed linked task contributes one check-in on its completion date. Reopening the task removes that contribution. A timer uses recorded work for each day, including work on open tasks. Manual and linked progress use the larger of the two totals to avoid counting the same work twice. Use **Manage** to reveal **Unlink**. Removing a link keeps manual logs.
 - **Habits → habit name → Schedule.** In **Calendar**, enable **Show at**, enter a local time in HH:MM format and a duration ending by midnight, then save. Click the block in Calendar to reopen the habit. A check on a scheduled block means the goal was met on that date. Blocks respect scheduled weekdays, weekly targets and skips. They belong to the local **Lifeprint habits** calendar. Hide it with the calendar filter. Editing a time replaces the plan starting today. Archiving or clearing the schedule removes the blocks. Planned minutes stay separate from recorded work.
 - **Habits → automatic habit → source name.** Open that day in Heatmaps. The source controls the displayed color. A missing recording stays distinct from a recorded zero.
 - **Habits → Statistics → Activity on goal days.** Compare average activity on scheduled days when a goal was met and when it was missed. Each group needs at least three recorded days. The comparison excludes a habit’s own automatic source and excludes Super Productivity for task-linked habits. These comparisons describe patterns and cannot establish causation.
