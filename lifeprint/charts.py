@@ -9,7 +9,7 @@ gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo  # noqa: E402
 
-from .config import LIGHT_THEMES, THEME_CUSTOM_PALETTES, VALID_THEMES, is_light_theme  # noqa: E402
+from .config import THEME_CUSTOM_PALETTES, is_light_theme  # noqa: E402
 
 MONTH_SHORT = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 WEEKDAY_SHORT = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")

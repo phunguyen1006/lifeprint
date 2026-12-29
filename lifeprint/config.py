@@ -124,10 +124,8 @@ def get_zone(name=""):
     candidates = [os.getenv("TZ", "").removeprefix(":")]
     if localtime.exists():
         candidates.append(str(localtime.resolve()).partition("/zoneinfo/")[2])
-    try:
+    with contextlib.suppress(OSError):
         candidates.append(Path("/etc/timezone").read_text().strip())
-    except OSError:
-        pass
     for key in filter(None, candidates):
         try:
             return ZoneInfo(key)
@@ -176,9 +174,8 @@ def validate(cfg):
             cfg[path_key] = ""
     for repo_line in cfg["local-repos"].splitlines():
         raw_repo = repo_line.strip()
-        if raw_repo:
-            if "\0" in raw_repo or not Path(raw_repo).expanduser().is_absolute():
-                raise ValueError("Use the full path to each local Git repository.")
+        if raw_repo and ("\0" in raw_repo or not Path(raw_repo).expanduser().is_absolute()):
+            raise ValueError("Use the full path to each local Git repository.")
     for key in ("chesscom-user", "lichess-user", "github-user"):
         cfg[key] = cfg[key].strip().lower()
         if cfg[key] and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", cfg[key]):

@@ -72,6 +72,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotEqual(self.package("v2.0.0", check=False).returncode, 0)
         self.assertEqual(sums.read_bytes(), before)
 
+    def test_selected_revision_must_supply_bridge_assets_even_if_present_in_checkout(self):
+        from scripts.bridge_files import required_files
+        repo = Path(__file__).resolve().parents[1]
+        helper = "scripts/bridge_files.py"
+        manifest = "lifeprint/bridge/manifest.json"
+        for name in {helper, *required_files((repo / manifest).read_bytes())}:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((repo / name).read_bytes())
+        self.git("add", ".")
+        self.git("rm", "--cached", "lifeprint/bridge/capture.js")
+        self.git("commit", "-qm", "Missing declared content script")
+        result = subprocess.run([sys.executable, self.script], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"lifeprint/bridge/capture.js", result.stderr)
+        self.assertFalse(list(self.output.iterdir()))
+        self.git("add", "lifeprint/bridge/capture.js")
+        self.git("commit", "-qm", "Complete extension")
+        subprocess.run([sys.executable, self.script], capture_output=True, check=True)
+
     def test_committed_paths_outside_product_are_omitted_and_shipped_links_rejected(self):
         other = self.root / "lifelens/source.py"
         other.parent.mkdir()

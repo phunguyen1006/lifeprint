@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lifeprint Bridge</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header>
+    <img src="icon.png" width="28" height="28" alt="">
+    <div>
+      <h1>Lifeprint Bridge</h1>
+      <div id="status" role="status">Checking connection…</div>
+    </div>
+    <button type="button" id="retry" disabled>Retry</button>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <main>
+    <div class="columns"><h2>Source</h2><span>Last sync</span></div>
+    <div class="row">
+      <div><strong>HSK</strong> <span>STUDY4</span></div>
+      <time id="study4">No sync yet</time>
+    </div>
+    <div class="row">
+      <div><strong>IELTS</strong> <span>Metro IELTS</span></div>
+      <time id="metroielts">No sync yet</time>
+    </div>
+  </main>
+  <footer>
+    <details>
+      <summary>Sync details <span id="queue"></span></summary>
+      <p>Open an HSK result on STUDY4 or Progress → Test history on Metro IELTS. View results in Life Overview → Languages.</p>
+      <label for="session">Session ID</label>
+      <input id="session" readonly spellcheck="false" aria-label="Chrome session ID">
+    </details>
+  </footer>
+</body>
+</html>

@@ -1,9 +1,9 @@
 """Local daily targets and observations for Weekly Review."""
 
-import json
 from datetime import timedelta
 
-from ..database import effective
+from .. import focus
+from ..database import effective, transaction
 
 METRICS = {
     "anki": ("Anki", "reviews"),
@@ -24,15 +24,15 @@ def save_goals(db, goals):
                 or goal["direction"] not in ("min", "max")
                 or type(goal["target"]) is not int or not 1 <= goal["target"] <= 1000000):
             raise ValueError("Choose a whole number from 1 to 1,000,000.")
-    db.execute("INSERT OR REPLACE INTO app_state VALUES ('daily_goals',?)", (json.dumps(goals),))
+    with transaction(db):
+        focus.save(db, "daily_goals", goals, "habits")
 
 
 def goal_summary(db, monday, today, work, *, demo=False):
     if demo:
         goals = {"anki": {"direction": "min", "target": 80}, "chess": {"direction": "max", "target": 5}}
     else:
-        row = db.execute("SELECT value FROM app_state WHERE key='daily_goals'").fetchone()
-        goals = json.loads(row[0]) if row else {}
+        goals = focus.state(db, "daily_goals", {})
     metrics, insights = [], []
     for source, (label, unit) in METRICS.items():
         if demo:

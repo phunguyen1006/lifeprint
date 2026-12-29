@@ -5,6 +5,7 @@ import contextlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import mimetypes
 from pathlib import Path
 import re
@@ -56,6 +57,23 @@ from .statistics import publish  # noqa: E402
 UI_ROOT = Path(__file__).resolve().parent / "ui"
 SAFE_LINK_DOMAINS = frozenset({"github.com", "chess.com", "www.chess.com", "lichess.org"})
 VALID_STATS_TABS = frozenset({"heatmaps", "schedule", "tasks", "habits", "review", "life", "planner"})
+DASHBOARD_FILTER_LIMITS = {"ids": 256, "query_bytes": 32 * 1024}
+
+
+def _dashboard_query(raw):
+    # The raw request target is still percent-encoded. Leave room for the token
+    # and HTTP framing below the server's request-line limit.
+    if len(raw) > DASHBOARD_FILTER_LIMITS["query_bytes"]:
+        raise ValueError("Dashboard query too large.")
+    query = parse_qs(raw, max_num_fields=16 + DASHBOARD_FILTER_LIMITS["ids"])
+    repeated = sum(len(query.get(key, ())) for key in ("calendar_id", "project_id", "habit_id"))
+    # Older callers can also pass comma-separated IDs. A repeated ID, however,
+    # is opaque and may itself contain a comma.
+    legacy = sum(value.count(",") + 1 for key in ("calendars", "projects", "habits")
+                 for value in query.get(key, ()))
+    if repeated + legacy > DASHBOARD_FILTER_LIMITS["ids"] or sum(map(len, query.values())) - repeated > 16:
+        raise ValueError("Too many dashboard filters.")
+    return query
 
 
 def _norm_tab(tab: str | None) -> str:
@@ -86,10 +104,39 @@ def stats_database(paths, demo):
         yield db
 
 
+def _dashboard(db, paths, cfg, query, demo):
+    def first(key, default=None):
+        return query[key][0] if key in query else default
+
+    payload = compute_dashboard_analytics(
+        db, paths, cfg, preset=first("preset", "30d").strip(), year=int(first("year", "0")),
+        start_date=first("start"), end_date=first("end"), sources=first("sources"),
+        tab=_norm_tab(first("tab")), calendars=query.get("calendar_id") or first("calendars"),
+        projects=query.get("project_id") or first("projects"), habits=query.get("habit_id") or first("habits"),
+        include_inactive_habits=first("include_inactive_habits", "0").lower() in ("1", "true", "yes"),
+        demo=demo, compact=True, week=first("week"), details=first("details", "1") != "0",
+    )
+    payload["filter_limits"] = DASHBOARD_FILTER_LIMITS
+    return payload
+
+
+def _save_review_link(db, payload):
+    from .analytics_engine.weekly import set_calendar_task_link
+
+    if not isinstance(payload, dict):
+        raise ValueError("Choose a calendar event and a synced task.")
+    # The link writer owns its transaction. Connection-local triggers make the
+    # revision part of that same commit, without changing the on-disk schema.
+    for action in ("INSERT", "DELETE"):
+        db.execute(f"""CREATE TEMP TRIGGER review_link_{action} AFTER {action} ON main.calendar_task_links
+                       BEGIN UPDATE analytics_revisions SET revision=revision+1 WHERE domain='schedule'; END""")
+    set_calendar_task_link(db, payload.get("event"), payload.get("task_id"))
+
+
 class StatsLocalServer:
     """
     Private 127.0.0.1 ephemeral loopback server scoped by a random 256-bit session path token.
-    Serves static UI assets from lifeprint/ui/ and read-only SQLite analytics JSON endpoints.
+    Serves the dashboard, its analytics and local editing endpoints.
     """
 
     def __init__(self, paths, *, forced_demo=False, fixed_token=None, port=0):
@@ -126,6 +173,13 @@ class StatsLocalServer:
         class Handler(BaseHTTPRequestHandler):
             timeout = 10
 
+            def handle_one_request(self):
+                try:
+                    super().handle_one_request()
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    # WebKit cancels outstanding requests when navigating.
+                    self.close_connection = True
+
             def log_message(self, fmt, *args):
                 return
 
@@ -158,11 +212,14 @@ class StatsLocalServer:
                     return None, None
                 try:
                     parsed = urlsplit(self.path)
-                    query = parse_qs(parsed.query, max_num_fields=16)
+                    prefix = "/" + parent.token
+                    if parsed.path == prefix + "/api/dashboard":
+                        query = _dashboard_query(parsed.query)
+                    else:
+                        query = parse_qs(parsed.query, max_num_fields=16)
                 except ValueError:
                     self._send_json({"error": "Invalid request."}, HTTPStatus.BAD_REQUEST)
                     return None, None
-                prefix = "/" + parent.token
                 if parsed.path == prefix:
                     return "/", query
                 if not parsed.path.startswith(prefix + "/"):
@@ -175,49 +232,30 @@ class StatsLocalServer:
                 if subpath is None:
                     return
 
-                if subpath == "/api/dashboard":
+                if subpath in ("/api/dashboard", "/api/day"):
+                    dashboard = subpath == "/api/dashboard"
+                    message = "Could not load the dashboard." if dashboard else "Could not load daily records."
                     try:
-                        preset = (query.get("preset", ["30d"])[0] or "30d").strip()
-                        year = int(query.get("year", ["0"])[0] or 0)
-                        start_d = query.get("start", [None])[0]
-                        end_d = query.get("end", [None])[0]
-                        sources = query.get("sources", [None])[0]
-                        tab = _norm_tab(query.get("tab", ["heatmaps"])[0])
-                        calendars = query.get("calendar_id") or query.get("calendars", [None])[0]
-                        projects = query.get("project_id") or query.get("projects", [None])[0]
-                        habits = query.get("habit_id") or query.get("habits", [None])[0]
-                        inc_inactive = (query.get("include_inactive_habits", ["0"])[0] or "0").lower() in ("1", "true", "yes")
                         cfg = read_config(parent.paths, recover=True)
                         demo = parent._effective_demo()
                         with stats_database(parent.paths, demo) as db:
-                            payload = compute_dashboard_analytics(
-                                db, parent.paths, cfg, preset=preset, year=year, start_date=start_d,
-                                end_date=end_d, sources=sources, tab=tab, calendars=calendars,
-                                projects=projects, habits=habits, include_inactive_habits=inc_inactive,
-                                demo=demo, compact=True, week=query.get("week", [None])[0],
-                            )
-                        if demo != parent._effective_demo():
-                            self._send_json({"error": "Display mode changed."}, HTTPStatus.CONFLICT)
-                            return
+                            if dashboard:
+                                payload = _dashboard(db, parent.paths, cfg, query, demo)
+                            else:
+                                day = valid_day(query.get("date", [""])[0])
+                                payload = inspect_day(db, parent.paths, cfg, day, demo=demo)
+                                payload["demo"] = demo
+                    except (ValueError, OverflowError):
+                        self._send_json({"error": message}, HTTPStatus.BAD_REQUEST)
+                        return
+                    except Exception:
+                        logging.exception(message)
+                        self._send_json({"error": message}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                        return
+                    if demo != parent._effective_demo():
+                        self._send_json({"error": "Display mode changed."}, HTTPStatus.CONFLICT)
+                    else:
                         self._send_json(payload)
-                    except Exception:
-                        self._send_json({"error": "Could not load the dashboard."}, HTTPStatus.BAD_REQUEST)
-                    return
-
-                if subpath == "/api/day":
-                    try:
-                        day_str = valid_day(query.get("date", [""])[0])
-                        cfg = read_config(parent.paths, recover=True)
-                        demo = parent._effective_demo()
-                        with stats_database(parent.paths, demo) as db:
-                            out = inspect_day(db, parent.paths, cfg, day_str, demo=demo)
-                        if demo != parent._effective_demo():
-                            self._send_json({"error": "Display mode changed."}, HTTPStatus.CONFLICT)
-                            return
-                        out["demo"] = demo
-                        self._send_json(out)
-                    except Exception:
-                        self._send_json({"error": "Could not load daily records."}, HTTPStatus.BAD_REQUEST)
                     return
 
                 rel = "index.html" if subpath in ("", "/") else subpath.lstrip("/")
@@ -295,33 +333,29 @@ class StatsLocalServer:
                                         HTTPStatus.BAD_REQUEST)
                     return
 
-                if subpath == "/api/goals":
-                    if parent._effective_demo():
-                        self._send_json({"error": "Goals are read-only in Demo mode."}, HTTPStatus.FORBIDDEN)
-                        return
+                if subpath in ("/api/goals", "/api/review-link"):
                     from .analytics_engine.goals import save_goals
-                    try:
-                        with contextlib.closing(connect(parent.paths.db)) as db:
-                            save_goals(db, decode_json(raw_body))
-                        self._send_json({"saved": True})
-                    except (ValueError, TypeError):
-                        self._send_json({"error": "Check the daily targets."}, HTTPStatus.BAD_REQUEST)
-                    return
 
-                if subpath == "/api/review-link":
+                    goals = subpath == "/api/goals"
                     if parent._effective_demo():
-                        self._send_json({"error": "Task links are unavailable in Demo mode."}, HTTPStatus.FORBIDDEN)
+                        message = "Goals are read-only in Demo mode." if goals else "Task links are unavailable in Demo mode."
+                        self._send_json({"error": message}, HTTPStatus.FORBIDDEN)
                         return
-                    try:
-                        from .analytics_engine.weekly import set_calendar_task_link
-                        payload = decode_json(raw_body)
-                        if not isinstance(payload, dict):
-                            raise ValueError("Choose a calendar event and a synced task.")
-                        with contextlib.closing(connect(parent.paths.db)) as db:
-                            set_calendar_task_link(db, payload.get("event"), payload.get("task_id"))
-                        self._send_json({"saved": True})
-                    except ValueError as exc:
-                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    save = save_goals if goals else _save_review_link
+                    with contextlib.closing(connect(parent.paths.db)) as db:
+                        try:
+                            save(db, decode_json(raw_body))
+                        except ValueError as exc:
+                            message = "Check the daily targets." if goals else str(exc)
+                            self._send_json({"error": message}, HTTPStatus.BAD_REQUEST)
+                            return
+                        try:
+                            publish(db, parent.paths, read_config(parent.paths, recover=True))
+                        except Exception:
+                            # The edit has committed. Only retry publication, never the edit.
+                            logging.exception("Could not publish Weekly Review changes. Queuing a snapshot.")
+                            enqueue(parent.paths, "snapshot")
+                    self._send_json({"saved": True})
                     return
 
                 if subpath == "/api/habit":
@@ -365,10 +399,8 @@ class StatsLocalServer:
                         if safe_external_url(url):
                             if GLib is not None and Gio is not None:
                                 def _launch_external(target=url):
-                                    try:
+                                    with contextlib.suppress(GLib.Error):
                                         Gio.AppInfo.launch_default_for_uri(target, None)
-                                    except GLib.Error:
-                                        pass
                                     return False
                                 GLib.idle_add(_launch_external)
                             self._send_json({"opened": True})
@@ -472,11 +504,9 @@ class StatsWindow:
             Path(__file__).resolve().parent.parent / "desklet/lifeprint@phu/icon.png",
         ):
             if candidate.is_file():
-                try:
+                with contextlib.suppress(GLib.Error):
                     self.gtk_win.set_icon_from_file(str(candidate))
                     return
-                except GLib.Error:
-                    pass
         self.gtk_win.set_icon_name("view-calendar-symbolic")
 
     def _mount_webview(self):
@@ -527,19 +557,23 @@ class StatsWindow:
                 return True
             if uri and self.server and not uri.startswith(self.server.base_url):
                 if safe_external_url(uri):
-                    try:
+                    with contextlib.suppress(GLib.Error):
                         Gio.AppInfo.launch_default_for_uri(uri, None)
-                    except GLib.Error:
-                        pass
                 decision.ignore()
                 return True
         return False
+
+    def _run_script(self, script):
+        if hasattr(self.webview, "evaluate_javascript"):
+            self.webview.evaluate_javascript(script, -1, None, None, None, None, None)
+        else:  # Older WebKitGTK 4.0 installations
+            self.webview.run_javascript(script, None, None, None)
 
     def _on_window_state(self, widget, event):
         if self.webview is not None:
             minimized = bool(event.new_window_state & Gdk.WindowState.ICONIFIED)
             js = f"window.LP_APP && window.LP_APP.setWindowPaused({'true' if minimized else 'false'});"
-            self.webview.run_javascript(js, None, None, None)
+            self._run_script(js)
         return False
 
     def _navigation(self):
@@ -579,12 +613,7 @@ class StatsWindow:
             self.webview.set_background_color(Gdk.RGBA(r, g, b, 1.0))
             action = ("navigate(" + json.dumps(self.requested_tab) + "," + json.dumps(self.requested_week) + "," + json.dumps(self._navigation()) + ")"
                       if navigate else "reloadFromBackend(" + json.dumps(domains) + ")")
-            self.webview.run_javascript(
-                f"if (window.LP_APP) window.LP_APP.{action};",
-                None,
-                None,
-                None,
-            )
+            self._run_script(f"if (window.LP_APP) window.LP_APP.{action};")
 
     def _step_year(self, delta):
         if not self.data:
@@ -623,12 +652,10 @@ class StatsWindow:
             (spices_dir, "lifeprint@phu.json"),
         )
         for directory, name in targets:
-            try:
+            with contextlib.suppress(GLib.Error):
                 mon = Gio.File.new_for_path(str(directory)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
                 sig = mon.connect("changed", self._on_file_changed(name))
                 self.monitors.append((mon, sig))
-            except GLib.Error:
-                pass
 
     def _on_file_changed(self, target_name):
         def handler(monitor, a, b, event_type):
@@ -735,10 +762,8 @@ class LifeprintStatsApp(_AppBase):
                 self, self.paths, year=self.year, preset=self.preset, demo=self.demo, tab=self.tab, week=self.week, context=self.context
             )
             for sig in (signal.SIGTERM, signal.SIGINT):
-                try:
+                with contextlib.suppress(AttributeError):
                     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_unix_signal)
-                except AttributeError:
-                    pass
         self.win.show_all()
         self.win.present()
         if self.self_test:

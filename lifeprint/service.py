@@ -57,8 +57,11 @@ def inactive_status(cfg, src):
 
 
 def initialize(db, cfg):
+    from .sp_scope import activate_provider
+
     redate(db, cfg)
     with transaction(db):
+        activate_provider(db, cfg)
         for src in ALL_SOURCES:
             values = selector(cfg, src)
             key = signature(*values)
@@ -112,6 +115,39 @@ def _select_stream(db, src, key, stream):
     # A no-op update fires the heatmap revision trigger and invalidates all clients.
     db.execute("""UPDATE source_config SET selector=?,stream=? WHERE source=?
                   AND (selector!=? OR stream!=?)""", (key, stream, src, key, stream))
+
+
+def _retire_missing(db, src, stream, cursor, complete):
+    """Keep confirmed removals in full-history exports, outside the active stream."""
+    retire = """UPDATE activity_events SET stream=? WHERE stream=? AND kind='event'
+                AND external_id NOT IN (SELECT external_id FROM incoming)"""
+    params = (stream + ":retired:" + complete, stream)
+    if src == "github":
+        # One event represents an entire repository-day. A rewrite can reduce
+        # its count without removing the external ID from the next page.
+        reduced = """SELECT i.external_id FROM incoming i JOIN activity_events e
+                     ON e.stream=? AND e.external_id=i.external_id
+                     WHERE e.kind='event' AND e.activity_count>i.activity_count"""
+        if cursor.pop("limited", False):
+            # Fewer visible commits on a day are not evidence of a rewrite.
+            db.execute(f"DELETE FROM temp.incoming WHERE external_id IN ({reduced})", (stream,))
+            return
+        db.execute(f"UPDATE activity_events SET stream=? WHERE stream=? AND external_id IN ({reduced})",
+                   (*params, stream))
+        # A missing private repository can indicate loss of access even without
+        # a restricted-contributions flag. Require evidence it is still visible.
+        windows = cursor.pop("verified_windows", ())
+        if windows:
+            db.executemany(retire + """
+                AND substr(occurred_at_utc,1,10) BETWEEN ? AND ?
+                AND (json_extract(metadata_json,'$.private')=0 OR
+                     json_extract(metadata_json,'$.repository_id') IN (
+                        SELECT json_extract(metadata_json,'$.repository_id') FROM incoming))""",
+                [(*params, start, end) for start, end in windows])
+    # An empty Anki response is not confirmation of removal.
+    elif src in ("local_git", "anki") and cursor.get("complete") and (
+            src == "local_git" or db.execute("SELECT 1 FROM incoming LIMIT 1").fetchone()):
+        db.execute(retire, params)
 
 
 class StopSync(Exception):
@@ -203,13 +239,8 @@ def run_source(db, paths, cfg, src, *, adapter=None, net=None, stop=None, cache=
             current = db.execute("SELECT selector FROM source_config WHERE source=?", (src,)).fetchone()
             if current[0] != selected_at_start:
                 return False  # A configuration change already installed a different scope and sync state.
+            _retire_missing(db, src, stream, cursor, complete)
             stage.publish(stream)
-            if src == "anki" and cursor.get("complete") and db.execute("SELECT 1 FROM incoming LIMIT 1").fetchone():
-                # A complete profile scan can reveal reviews undone after a prior sync.
-                # Keep them retrievable in full-history exports outside the active stream.
-                db.execute("""UPDATE activity_events SET stream=? WHERE stream=? AND kind='event'
-                              AND external_id NOT IN (SELECT external_id FROM incoming)""",
-                           (stream + ":retired:" + complete, stream))
             if src in ("journal", "readest", "super_productivity", "activitywatch"):
                 stage.remove_missing(stream)
             _select_stream(db, src, key, stream)

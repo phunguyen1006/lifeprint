@@ -256,37 +256,30 @@ function groupEventsByDay(events, startDate, endDate, calendarMap, hiddenSet) {
         const cal = calendarMap?.[ev.cal];
         if (cal && (cal.enabled===false || isCalendarHidden(cal, hiddenSet))) continue;
         if (hiddenSet && hiddenSet.has(String(ev.cal || '').toLowerCase())) continue;
+        const allDay = Boolean(ev.allDay);
+        const startTime = ev.startTime || '';
+        const endTime = ev.endTime || '';
         const from = ev.startDate < startDate ? startDate : ev.startDate;
         const to = ev.endDate > endDate ? endDate : ev.endDate;
         let cur = from;
         let guard = 0;
         while (cur <= to && guard++ < 120) {
+            // Clip to the civil day without changing the provider's all-day flag.
+            // Midnight can be 24:00 on this day or 00:00 on the following day.
+            const continued = !allDay && cur > ev.startDate;
+            if (continued && cur === ev.endDate && endTime === '00:00') break;
             if (!map[cur]) map[cur] = [];
-            let itemAllDay = Boolean(ev.allDay);
-            let itemStart = ev.startTime || '';
-            let itemEnd = ev.endTime || '';
-            if (!ev.allDay && ev.startDate !== ev.endDate) {
-                if (cur === ev.startDate) {
-                    itemEnd = '24:00';
-                } else if (cur === ev.endDate) {
-                    itemStart = '00:00';
-                } else {
-                    itemAllDay = true;
-                    itemStart = '';
-                    itemEnd = '';
-                }
-            }
             map[cur].push({
                 ...ev,
                 title: ev.completed?'✓ '+ev.title:ev.title,
-                allDay: itemAllDay,
-                startTime: itemStart,
-                endTime: itemEnd,
+                allDay,
+                startTime: continued ? '00:00' : startTime,
+                endTime: !allDay && cur < ev.endDate ? '24:00' : endTime,
                 origStartDate: ev.startDate,
                 origEndDate: ev.endDate,
-                origStartTime: ev.startTime || '',
-                origEndTime: ev.endTime || '',
-                origAllDay: Boolean(ev.allDay),
+                origStartTime: startTime,
+                origEndTime: endTime,
+                origAllDay: allDay,
                 calName: cal?.name || 'Calendar',
                 calColor: ev.habitColor || cal?.color || '#7BA7E1',
                 calAccount: cal?.account || ''
@@ -1158,13 +1151,7 @@ class ScheduleView {
         addBoxChild(this.inspector, this.inspectorScroll, {expand: true, x_fill: true, y_fill: true});
         this.contentArea.add_actor(this.inspector);
 
-        this.state = null;
-        this.hitInfo = {hitCells: [], hitEvents: []};
-        this.hoverDate = null;
-        this.hoverEvent = null;
-        this._pressCoords = null;
-        this.lastSelectedDate = null;
-        this.inspectorKey = '';
+        this.resetSource();
 
         this.paintId = this.canvas.connect('repaint', area => {
             if (!this.state) return;
@@ -1209,6 +1196,17 @@ class ScheduleView {
                 return this._handleClick(sx, sy) ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
             })
         ];
+    }
+
+    resetSource() {
+        // A queued repaint must not leave the previous calendar clickable.
+        this.state = this.summary = null;
+        this.hitInfo = {hitCells: [], hitEvents: []};
+        this.hoverDate = this.hoverEvent = this.keyboardEventKey = null;
+        this._pressCoords = this.lastSelectedDate = null;
+        this.paintKey = this.inspectorKey = '';
+        this.canvasWrap.accessible_name = 'Calendar grid';
+        this.inspectorList.destroy_all_children();
     }
 
     _stageRectForBox(x, y, w, h) {

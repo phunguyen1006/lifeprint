@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Lifeprint Bridge",
+  "version": "1.1.0",
+  "minimum_chrome_version": "112",
+  "description": "Save HSK results from STUDY4 and practice from Metro IELTS to Lifeprint on this computer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzq78Md8QwK4xB8G/oVMdCVJPmO2RQTfBD21COg2bBR0Jsh7wtewAt5lI2AjQ9GN+dA9VITsJSM2ThPY1gjVI2owKQLttdXFHKh/1dL8fxNr9f+qS9lvyvPnGfLNxf2wtze1jb9qPJATgA9AABWxvva74NIJXjZ+wz++nfE6HlOxOJoMnWBafJso39vNsA2d+IvywDDjvwqqqb3vLoolWDjnbL/7c3zweP7GCjE3svtTGP4gHB1waZ8i3dwtEt1cZAYuusPgkq+2essbNbUHcL2kz4DOV/cGYlhV0IwXZnJYe/I+eOu6Wvv7o8hyQBVFv2RViEyMuAPLadmO7Q7orqwIDAQAB",
+  "icons": {
+    "128": "icon.png"
+  },
+  "action": {
+    "default_title": "Lifeprint Bridge",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "nativeMessaging"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://study4.com/tests/*",
+        "https://www.metroielts.com/hom-nay*"
+      ],
+      "js": [
+        "adapters.js",
+        "capture.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "incognito": "not_allowed"
+}

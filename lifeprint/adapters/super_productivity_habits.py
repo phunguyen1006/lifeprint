@@ -8,12 +8,13 @@ from .super_productivity import MAX_BACKUP_BYTES, file_stamp, latest_backup
 from ..config import get_zone, now
 from ..database import transaction, valid_day
 from ..inputs import decode_json, read_input
+from ..sp_scope import activate_provider, active_scope
 
 VALID_HABIT_TYPES = frozenset({"ClickCounter", "StopWatch", "RepeatedCountdownReminder"})
 MAX_HABIT_VALUE = 86_400_000
 
 
-def extract_habits_from_backup(backup_obj):
+def extract_habits_from_backup(backup_obj, *, observed=None):
     """Extract Super Productivity simpleCounter habits and their daily values."""
     state = backup_obj.get("data", backup_obj)
     sc = state.get("simpleCounter")
@@ -46,21 +47,25 @@ def extract_habits_from_backup(backup_obj):
             clean_id, title, ctype, is_enabled, is_on, is_track, min_val, order, stamp_iso, "super_productivity"
         ))
 
-        count_map = item.get("countOnDay") or {}
-        if isinstance(count_map, dict):
-            for raw_day, raw_val in count_map.items():
-                try:
-                    day = valid_day(str(raw_day)[:10])
-                    val = max(0, int(raw_val or 0))
-                except (ValueError, TypeError):
-                    continue
-                if val > 0:
-                    days.append((clean_id, day, val))
+        for raw_day, value in item.get("countOnDay", {}).items():
+            try:
+                day = valid_day(raw_day)
+            except (ValueError, TypeError):
+                continue
+            # Only an explicit, valid observation (including zero) can supersede
+            # a local edit. Do not coerce false, null or a damaged value to zero.
+            if type(value) is not int or not 0 <= value <= MAX_HABIT_VALUE:
+                value = None
+            if observed is not None:
+                observed[clean_id, day] = value
+            if value:
+                days.append((clean_id, day, value))
     return habits, days
 
 
 def sync_habits_state(db, paths, cfg, *, backup_data=None):
     """Synchronize SP simpleCounter habits while preserving local habits and active check-in overrides."""
+    scope = activate_provider(db, cfg)
     stamp = None
     if backup_data is None:
         try:
@@ -75,15 +80,21 @@ def sync_habits_state(db, paths, cfg, *, backup_data=None):
         except (SyncError, OSError, ValueError):
             return {"habits": 0, "days": 0}
 
+    observed = {}
     try:
-        habits, days = extract_habits_from_backup(backup_data)
+        habits, days = extract_habits_from_backup(backup_data, observed=observed)
     except (ValueError, AttributeError, TypeError, OverflowError):
         # Some task-only exports have no counters. Never reconcile them as an empty list.
         return {"unchanged": True, "incomplete": True}
     sp_ids = {h[0] for h in habits}
-    backup_val_map = {(hid, day): val for hid, day, val in days}
-
     with transaction(db):
+        if active_scope(db) != scope:
+            return {"unchanged": True}
+        for (hid, day), value in observed.items():
+            if value is None:
+                prior = db.execute("SELECT value FROM sp_habit_days WHERE habit_id=? AND day=?", (hid, day)).fetchone()
+                if prior:
+                    days.append((hid, day, prior[0]))
         db.execute(
             "DELETE FROM sp_habit_days WHERE habit_id IN (SELECT id FROM sp_habits WHERE source='super_productivity')"
         )
@@ -106,8 +117,8 @@ def sync_habits_state(db, paths, cfg, *, backup_data=None):
             hid, day, ov_val, base_val = ov["habit_id"], ov["day"], int(ov["value"]), int(ov["base_value"])
             if hid not in sp_ids:
                 continue
-            b_val = int(backup_val_map.get((hid, day), 0))
-            if b_val != base_val:
+            b_val = observed.get((hid, day))
+            if b_val is not None and b_val != base_val:
                 # External Super Productivity state changed for this day; retire local override.
                 db.execute("DELETE FROM sp_habit_overrides WHERE habit_id=? AND day=?", (hid, day))
             elif ov_val > 0:

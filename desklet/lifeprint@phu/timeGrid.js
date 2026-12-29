@@ -5,21 +5,16 @@ const {St,Clutter}=imports.gi;
 const UI=require('./workspace');
 const Schedule=require('./schedule');
 const Tasks=require('./tasks');
-const {add,minutes,duration,label}=UI;
+const {add,minutes,timedIntervals,duration,label}=UI;
 const fit=(v,min,max)=>Math.min(max,Math.max(min,v));
 const snap=v=>Math.round(v/15)*15;
 const pad=n=>String(n).padStart(2,'0');
 const time=m=>pad(Math.floor(m/60))+':'+pad(m%60);
 const key=b=>b.kind+':'+b.target;
 
-function busy(events,exclude) {
-    return events.filter(e=>!e.allDay && (!exclude || e.block?.id!==exclude))
-        .map(e=>[minutes(e.startTime),minutes(e.endTime),e])
-        .filter(([a,b])=>a!=null && b!=null && a<b).sort((a,b)=>a[0]-b[0]);
-}
 function gaps(events,start=420,end=1380) {
     const free=[];
-    for (const [a,b] of busy(events)) {
+    for (const [a,b] of timedIntervals(events)) {
         if (a>=end) break;
         if (a>start) free.push([start,a]);
         start=Math.max(start,b);
@@ -30,7 +25,7 @@ function gaps(events,start=420,end=1380) {
 function conflicts(events,block) {
     const at=minutes(block.at);
     if (at==null) return [];
-    return busy(events,block.id).filter(([a,b])=>at<b && at+Number(block.minutes)>a).map(r=>r[2]);
+    return timedIntervals(events,block.id).filter(([a,b])=>at<b && at+Number(block.minutes)>a).map(r=>r[2]);
 }
 function adjust(block,minute,resize) {
     const start=minutes(block.at), n=Number(block.minutes);

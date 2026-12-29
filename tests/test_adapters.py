@@ -1,7 +1,6 @@
 import io
 import json
 import subprocess
-import tempfile
 import unittest
 import urllib.error
 from contextlib import contextmanager
@@ -9,7 +8,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from lifeprint.adapters import anki, chess, github, local_git
+from lifeprint.adapters import anki, chess, github
 from lifeprint.adapters.common import SyncError, Transport
 from lifeprint.database import anki_days, cursor_for, detail, effective
 from lifeprint.service import run_source

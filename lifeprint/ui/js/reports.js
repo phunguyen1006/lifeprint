@@ -186,9 +186,64 @@
     choose('rest-hour',1,24,endHour);
     redraw();
   }
+  function languages(node, data) {
+    const hsk = data.filter(r=>r.source==='study4' && r.kind==='test');
+    const ielts = data.filter(r=>r.source==='metroielts' && r.kind==='test');
+    const daily = data.filter(r=>r.source==='metroielts' && r.kind==='day');
+    const elapsed = seconds => Math.floor(seconds/60)+'m '+String(seconds%60).padStart(2,'0')+'s';
+    const stamp = new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+    function score(r) {
+      if (r.kind==='day') return [r.minutes+' / '+r.goal+' min'];
+      if (r.band != null) return ['Band '+r.band.toFixed(1)];
+      const marks = r.correct+'/'+r.total;
+      // STUDY4 reports accuracy over attempted questions. History alone lacks skips.
+      const study = r.source==='study4';
+      if (study && r.skipped == null) return [marks];
+      const answered = study ? r.total - r.skipped : r.total;
+      if (!answered) return [marks];
+      return [marks,Number((100*r.correct/answered).toFixed(1))+'%'+(study ? ' accuracy' : '')];
+    }
+    function entry(r) {
+      const progress = r.kind==='day';
+      const title = r.test || r.skill;
+      const note = r.observed ? 'Date seen' : r.estimatedYear ? 'Year inferred' : '';
+      const when = '<time datetime="'+esc(r.day)+'">'+esc(stamp.format(date(r.day)))+'</time>';
+      const context = [r.test && r.skill, r.duration != null && elapsed(r.duration), note].filter(Boolean);
+      const subtitle = progress ? '' : '<small>'+when+esc(context.map(s=>' · '+s).join(''))+'</small>';
+      const [result, accuracy] = score(r);
+      const extra = r.streak != null ? r.streak+'-day streak' : accuracy;
+      const key = r.source+':'+r.id;
+      return '<details class="language-record" data-record="'+esc(key)+'"><summary>'+
+        '<span>'+(progress ? when : esc(title))+subtitle+'</span>'+
+        '<span class="language-score"><b>'+esc(result)+'</b>'+(extra ? '<small>'+esc(extra)+'</small>' : '')+'</span></summary>'+
+        '<div class="language-breakdown">'+
+        (r.target != null ? row('Target band',r.target.toFixed(1)) : '')+
+        (r.skipped != null ? row('Questions answered',(r.total-r.skipped)+' / '+r.total) : '')+
+        (r.wrong != null ? row('Incorrect / skipped',r.wrong+' / '+r.skipped) : '')+
+        (r.sections || []).map(s=>bar(s.name,s.correct+'/'+(s.correct+s.wrong+s.skipped),
+          100*s.correct/(s.correct+s.wrong+s.skipped || 1),'var(--focus-ring)')).join('')+
+        row(progress ? 'Daily record ID' : 'Result ID',key)+'</div></details>';
+    }
+    function group(name, source, tests, duration, hint, progress='') {
+      const count = tests.length+' attempt'+(tests.length===1 ? '' : 's');
+      const summary = [tests.length ? count : '',duration].filter(Boolean).join(' · ');
+      return '<section class="language-group"><header><h2>'+name+' <small>'+source+'</small></h2>'+
+        '<span>'+esc(summary)+'</span></header>'+
+        (tests.length ? tests.map(entry).join('') : empty(hint))+progress+'</section>';
+    }
+    const expanded = new Set(Array.from(node.querySelectorAll('details[open]'),d=>d.dataset.record));
+    const progress = daily.length ? '<h3>Daily practice</h3>'+daily.map(entry).join('') : '';
+    node.innerHTML = '<div class="language-grid">'+
+      group('HSK','STUDY4',hsk,hsk.length>1 ? elapsed(sum(hsk,'duration'))+' total' : '',
+        'No results in this period. Open an HSK result on STUDY4 to sync it.')+
+      group('IELTS','Metro IELTS',ielts,daily.length ? fmt(sum(daily,'minutes'))+' recorded' : '',
+        'No test results in this period. Open Progress → Test history on Metro IELTS to sync them.',progress)+'</div>';
+    node.querySelectorAll('details').forEach(d=>{ d.open=expanded.has(d.dataset.record); });
+  }
   function render(p,section,actions) {
     const h=p.habits_analytics;
     if (section==='sec-life') overview($(section),p,actions);
+    if (section==='sec-languages') languages($(section),p.languages || []);
     if (section==='sec-correlations') connections(p);
     if (section==='sec-year') yearReport($(section),p);
     if (section==='sec-best') $(section).innerHTML=records(p)+heading('Milestones')+

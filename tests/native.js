@@ -337,13 +337,17 @@ group('Calendar mode changes through the desklet render path',() => {
         desk[field] = actor();
     desk.calendarButtons = {year:actor(),month:actor(),week:actor()};
     desk.heatPane = actor();
-    desk.gridBox = {remove_all_children(){}};
+    desk.gridBox = {remove_all_children(){
+        for (const box of [desk.summaryCard.actor,...Object.values(desk.rows).map(r=>r.box)]) box.parent=null;
+    }};
     desk.gridLayout = {attach(child){ child.parent=desk.gridBox; },set_column_spacing(){},set_row_spacing(){}};
     desk.summaryCard = {actor:actor(),update(values,w,h,uiScale,font,view){ this.values=values; this.width=w; this.height=h; this.view=view; }};
-    desk.rows = Object.fromEntries(ui.resolveOrder(null).map(src => [src,{
+    desk.rows = Object.fromEntries([...ui.resolveOrder(null),'languages'].map(src => [src,{
         box:actor(),line:actor(),identity:actor(),dot:actor(),total:actor(),
         chart:Object.assign(Object.create(heat.Heatmap.prototype),{actor:actor(),hoverMark:actor(),pinMark:actor(),canvas:{queue_repaint(){}}})
     }]));
+    const lang=desk.rows.languages;
+    Object.assign(lang,{heading:actor(),back:actor(),compact:actor(),filters:{all:actor(),study4:actor(),metroielts:actor()}});
     desk._layoutHeader = () => {};
     desk.timers = new Map();
     desk._timer = () => {};
@@ -371,6 +375,22 @@ group('Calendar mode changes through the desklet render path',() => {
             'aligned heading and year grid for '+id);
     }
     const fullWidth=desk.heatPane.width, grid=watch.chart.grid;
+    const existing=desk._gridItems().slice(1).join();
+    desk.snap.practice={study4:{'2025-01-01':1,'2025-01-02':1},metroielts:{'2025-01-01':2,'2024-12-31':4,'2025-01-04':10}};
+    desk._chooseOverview('all');
+    assert(desk._gridItems()[0]==='languages' && desk._gridItems().slice(1).join()===existing &&
+        desk.heatPane.width===fullWidth && watch.chart.grid===grid && lang.chart.grid.height===summaryH &&
+        lang.chart.grid.width===summaryW,'switching the first cell keeps all seven plots in place');
+    assert(lang.total.text==='4 attempts' && lang.chart.view.days['2025-01-01']===3 &&
+        !lang.chart.view.days['2025-01-04'] && !lang.compact.visible,'year totals ignore future and adjacent days');
+    assert(desk._dayInfo('languages','2025-01-01')==='3 attempts · HSK 1 · IELTS 2','practice breakdown');
+    desk._chooseOverview('study4');
+    assert(lang.total.text==='2 attempts' && lang.chart.view.days['2025-01-01']===1,'filter by HSK');
+    desk._chooseOverview('metroielts');
+    assert(lang.total.text==='2 attempts' && !lang.chart.view.days['2025-01-02'],'filter by IELTS');
+    assert(lang.heading.visible && lang.back.text==='Overview','fixed heading and return control');
+    desk._chooseOverview('overview');
+    assert(desk._gridItems()[0]==='summary' && desk.heatPane.width===fullWidth,'restore summary');
     const update=watch.chart.update.bind(watch.chart);
     let updates=0;
     watch.chart.update=v=>{updates++;update(v);};
@@ -413,6 +433,10 @@ group('Calendar mode changes through the desklet render path',() => {
     assert(watch.total.text==='4h 30m' && watch.chart.view.values['2025-01-01'].text==='0m' &&
         watch.chart.view.values['2025-01-02'].text==='—' && watch.chart.view.cutsByYear['2024'][0]===60,'week includes December and its own thresholds');
     assert(desk.root.width===width && watch.chart.grid.width===plot && desk._gridItems().length===8,'same two-column layout');
+    desk._chooseOverview('all');
+    assert(lang.total.text==='8 attempts' && lang.chart.view.values['2024-12-31'].main==='4' &&
+        lang.chart.view.values['2025-01-03'].text==='—','week includes December and marks unobserved days');
+    desk._chooseOverview('overview');
     desk._moveCalendar(-1);
     assert(!desk.selected && desk.calendarRange.start==='2024-12-23' && watch.total.text==='—','previous week clears out-of-range pin');
     desk._setCalendarMode('year');
@@ -429,6 +453,26 @@ group('Calendar mode changes through the desklet render path',() => {
     desk._setCalendarMode('year');
     assert(desk.gridArrangement.endsWith(':2') && watch.chart.grid.height >= 40,
         'short desktop uses another column to keep all charts readable');
+    desk._chooseOverview('all');
+    assert(lang.compact.visible && !lang.filters.all.visible,'narrow layout uses a cycling filter');
+    for (const [w,h,theme] of [[1366,768,'seamless_dark'],[1920,1080,'light'],[800,576,'dark']]) {
+        Main.layoutManager.primaryMonitor={width:w,height:h};
+        Object.assign(options,{'grid-columns':2,'custom-width':w-40,'custom-height':h-120,theme,demo:true,scale:110});
+        desk._today=()=>'2026-12-19';
+        desk.calendarDay='2026-12-19';
+        desk._render();
+        const g=lang.chart.grid;
+        assert(g.height===watch.chart.grid.height && g.width===watch.chart.grid.width &&
+            desk._gridItems().length===8 && desk.heatPane.width<w && desk.root.height<h,'language layout fits '+w);
+        const surface=new Cairo.ImageSurface(Cairo.Format.ARGB32,g.width,g.height);
+        const cr=new Cairo.Context(surface);
+        const bg=theme==='light'?0.97:0.06;
+        cr.setSourceRGB(bg,bg,bg);cr.paint();
+        cal.paint(cr,g,lang.chart.cells,lang.chart.view);
+        cr.$dispose();
+        if (GLib.getenv('LIFEPRINT_PREVIEW_DIR'))
+            surface.writeToPNG(GLib.build_filenamev([GLib.getenv('LIFEPRINT_PREVIEW_DIR'),'practice-'+w+'.png']));
+    }
 });
 group('English month labels, Cairo rendering, and scaling',() => {
     const pic=new Cairo.ImageSurface(Cairo.Format.ARGB32,680,800);
@@ -574,6 +618,84 @@ group('Demo clears live details and discards pending day requests',() => {
     state.selected = {src:'readest',day:state.today};
     state._dayDetails();
 });
+group('Planner drafts survive refreshes but never cross a Demo switch',()=>{
+    const day='2026-12-28', grid=mod('timeGrid');
+    const page=new (mod('planner').DesktopPlanner)({hover(){}});
+    const desk=Object.create(ui.Lifeprint.prototype);
+    // Use the same date and target ID in both sources to expose accidental reuse.
+    const options=()=>({page:'plan',day,today:day,now:480,width:1300,height:600,
+        theme:themes.getTheme('dark'),ui:1,demo:desk.option_demo,
+        tasks:{items:[{id:'a',title:desk.option_demo?'Demo item':'Private fixture'}]},
+        context:{habits:[],events:[],summary:{}}});
+    Object.assign(desk,{ready:true,option_demo:false,planner:page,_render(){page.update(options());}});
+    const render=grid.render;
+    let shown;
+    try {
+        grid.render=p=>{shown={item:p.items[0].title,edit:p.edit,picked:p.picked};};
+        desk._render();
+        for (const next of [true,false]) {
+            const title=shown.item;
+            page.open('plan','task','a',{id:'b',kind:'task',target:'a',title,day,at:'12:00',minutes:25});
+            page.edit.at='12:15';
+            page.open('focus','task','a');
+            page.open('goals','','goal');
+            page.open('rules','','habit');
+            page.drafts['goal:goal']={title};
+            page.dailyLog={day,value:'42'};
+            page.expanded.add(title);
+            desk._render();
+            assert(shown.edit?.at==='12:15' && page.drafts['goal:goal'].title===title,
+                'a fresh snapshot in the same mode preserves in-progress edits');
+            desk.option_demo=next;
+            desk._changed('demo');
+            assert(shown.item!==title && !shown.edit && !shown.picked,'old block absent at first Plan render');
+            assert(!page.focusSetup && !page.goalId && !page.ruleId && !page.dailyLog &&
+                !Object.keys(page.drafts).length && !page.expanded.size,'clear source-specific forms and selections');
+        }
+        page.overview=()=>page.actor.add_actor(new St.Label({text:'Private fixture'}));
+        page.update({...options(),page:'overview'});
+        page.hide();
+        assert(page.actor.get_n_children()===1,'Today normally caches its controls while hidden');
+        desk._render=()=>{};
+        desk.option_demo=true;
+        desk._changed('demo');
+        assert(!page.actor.get_n_children() && !page.o && !page.overviewKey && !page.items.length,
+            'switching from another tab immediately drops the hidden overview');
+    } finally {
+        grid.render=render;
+        page.actor.destroy();
+    }
+});
+group('Demo switches invalidate pending replies, calendar hits and unsaved quick entries',()=>{
+    const entry=()=>({text:'Draft',set_text(v){this.text=v;}});
+    const tasksView={entry:entry(),search:entry(),expandedGroups:new Set(['Draft']),selectedProject:'work'};
+    const habitsView={entry:entry(),detail:'habit'};
+    const schedule=Object.assign(Object.create(sched.ScheduleView.prototype),{
+        state:{mode:'week'},hoverEvent:{title:'Draft'},keyboardEventKey:'work',
+        hitInfo:{hitEvents:[{ev:{title:'Draft'}}]},canvasWrap:{},inspectorList:new St.BoxLayout()
+    });
+    const desk=Object.assign(Object.create(ui.Lifeprint.prototype),{
+        ready:true,option_demo:false,tasksView,habitsView,scheduleView:schedule,
+        cli:'/usr/bin/printf',childrenProc:new Set(),cancellable:new Gio.Cancellable(),_render(){}
+    });
+    // Queue a local response, then switch twice before CJS dispatches it.
+    let delivered=false;
+    desk._ctl(['{}'],()=>{delivered=true;});
+    assert(desk.childrenProc.size===1,'response pending');
+    for (const next of [true,false]) {
+        desk.option_demo=next;
+        desk._changed('demo');
+        assert(!tasksView.entry.text && !tasksView.search.text && !habitsView.entry.text &&
+            tasksView.selectedProject==='ALL' && !tasksView.expandedGroups.size && !habitsView.detail,
+            'clear drafts, searches and source IDs on a switch');
+        assert(!schedule.hoverEvent && !schedule.keyboardEventKey && !schedule.hitInfo.hitEvents.length &&
+            !schedule._handleClick(0,0),'old events cannot be opened before repaint');
+        tasksView.entry.text=tasksView.search.text=habitsView.entry.text='Another draft';
+    }
+    while (desk.childrenProc.size) GLib.MainContext.default().iteration(true);
+    assert(!delivered,'ignore replies from before a Demo round trip');
+    schedule.inspectorList.destroy();
+});
 group('Save chess settings from Cinnamon before syncing',() => {
     const state=Object.create(ui.Lifeprint.prototype);
     const native=new Settings.DeskletSettings(state,meta.uuid,1);
@@ -596,16 +718,23 @@ group('Save chess settings from Cinnamon before syncing',() => {
         } finally { list.close(null); }
         return sources;
     }
+    // The config CLI checks for a Super Productivity token. Give only its
+    // subprocesses an empty keyring, independent of the host session bus.
+    Gio.File.new_for_path(dataDir+'/secret-tool').make_symbolic_link('/usr/bin/false',null);
+    const cli=GLib.build_filenamev([GLib.get_current_dir(),'scripts','lifeprintctl']);
+    const run=state._ctl.bind(state);
     Object.assign(state,{ready:true,dead:false,settingsWrites:Promise.resolve(),edits:new Set(),
         timers:new Map(),childrenProc:new Set(),cancellable:new Gio.Cancellable(),
-        cli:GLib.build_filenamev([GLib.get_current_dir(),'scripts','lifeprintctl']),
+        cli:'/usr/bin/env',_ctl:(args,done)=>run(['PATH='+dataDir+':/usr/bin:/bin',cli,...args],done),
         _notice:text=>state.notice=text});
     for (const key of ['enabled','chess-provider','chesscom-user','lichess-user'])
         native.bind(key,'option_'+key,() => state._changed(key));
     const loop=new GLib.MainLoop(null,false);
+    const start=GLib.get_monotonic_time(), timings={};
+    const mark=step=>timings[step]=Math.round((GLib.get_monotonic_time()-start)/1000);
     let failure=null;
     const deadline=GLib.timeout_add(GLib.PRIORITY_DEFAULT,7000,() => {
-        failure=new Error('Chess settings did not finish');
+        failure=new Error('Chess settings did not finish. Elapsed ms '+JSON.stringify(timings));
         loop.quit();
         return GLib.SOURCE_REMOVE;
     });
@@ -615,20 +744,25 @@ group('Save chess settings from Cinnamon before syncing',() => {
     (async () => {
         update('test-old');
         update(' Test-Player ');
+        mark('edited');
         assert(await state._refresh('chess'),'manual refresh');
+        mark('queued');
         assert(readJson(configPath)['chesscom-user']==='test-player','saved before refresh');
         assert(queued().join()==='chess','refresh enqueued');
         update('next-player');
         await yieldLoop(1400);
         await state.settingsWrites;
+        mark('autosaved');
         assert(readJson(configPath)['chesscom-user']==='next-player','autosaved');
         assert(queued().length===1,'autosave did not request a redundant manual sync');
         update('invalid player');
         await state._refresh('chess');
+        mark('invalid');
         assert(queued().length===1 && readJson(configPath)['chesscom-user']==='next-player','invalid edit');
         assert(state.notice.includes('Invalid username'),'invalid edit feedback');
     })().then(() => loop.quit(),err => {failure=err;loop.quit();});
     loop.run();
+    if (GLib.getenv('LIFEPRINT_BENCHMARK')==='1') print(JSON.stringify({chess_elapsed_ms:timings}));
     if (GLib.MainContext.default().find_source_by_id(deadline)) GLib.source_remove(deadline);
     state.dead=true;
     state.cancellable.cancel();
@@ -1997,11 +2131,14 @@ group('Statistics launcher passes active desklet tab', () => {
             desk._openStats();
         }
         desk._openStats('life');
+        curTab='heatmaps';
+        desk.selected={src:'languages',day:'2026-12-09'};
+        desk._openStats();
     } finally {
         GLib.spawn_async = origSpawn;
         GLib.child_watch_add = origWatch;
     }
-    assert(launched.length === 5, 'launched four scoped reports and Life Overview');
+    assert(launched.length === 6, 'launched scoped reports, Life Overview and Languages');
     const arg = (i, flag) => launched[i][launched[i].indexOf(flag)+1];
     const ctx = i => JSON.parse(arg(i,'--context'));
     assert(ctx(0).source==='readest' && arg(0,'--year')==='2025', 'source and year');
@@ -2009,6 +2146,8 @@ group('Statistics launcher passes active desklet tab', () => {
     assert(ctx(2).project==='proj_chinese' && ctx(2).end==='2026-12-09', 'project and day');
     assert(ctx(3).habit==='demo_read', 'selected habit');
     assert(arg(4,'--tab')==='life' && !ctx(4).habit && !ctx(4).project, 'independent Life Overview');
+    assert(arg(5,'--tab')==='life' && ctx(5).languages && ctx(5).start==='2026-12-09' &&
+        ctx(5).end===ctx(5).start && arg(5,'--preset')==='custom','open language results for one day');
     for (let i = 0; i < tabs.length; i++) {
         const argv = launched[i];
         const idx = argv.indexOf('--tab');
@@ -2095,6 +2234,42 @@ group('Shared day summaries respect visibility, interval overlap and missing dat
         workspace.duration(135)==='2h 15m','zero, missing and measured time stay distinct');
     assert(workspace.sidebarWidth(815,1)===260 && workspace.sidebarWidth(1500,1)===350,'consistent sidebar bounds');
 });
+group('Multi-day timed events occupy each day without becoming all-day events',()=>{
+    const grid=mod('timeGrid'), workspace=mod('workspace');
+    const first='2026-12-27', middle='2026-12-28', last='2026-12-29';
+    const event={id:'night',cal:'work',title:'Overnight',startDate:first,endDate:last,
+        startTime:'22:00',endTime:'02:00',allDay:false};
+    const holiday={...event,id:'holiday',title:'Holiday',allDay:true,startTime:'',endTime:''};
+    const days=sched.groupEventsByDay([event,holiday],first,last);
+    for (const [day,start,end,total] of [[first,'22:00','24:00',120],[middle,'00:00','24:00',1440],
+        [last,'00:00','02:00',120]]) {
+        const [allDay,timed]=days[day];
+        assert(allDay.allDay && sched.eventKey(allDay)===sched.eventKey(holiday) &&
+            sched.formatEventWhen(allDay).includes('All day'),'preserve all-day identity on '+day);
+        assert(!timed.allDay && timed.startTime===start && timed.endTime===end &&
+            sched.eventKey(timed)===sched.eventKey(event) && sched.formatEventWhen(timed)===sched.formatEventWhen(event),
+            'clip timed coordinates without changing event details on '+day);
+        assert(workspace.plannedMinutes(days[day])===total,'timed minutes on '+day);
+    }
+    const rows=sched.groupEventsByDay([event,holiday],middle,middle)[middle];
+    const panes=sched.layoutDayTimedEvents(rows);
+    assert(panes.length===1 && panes[0].startMin===0 && panes[0].endMin===1440,'full height in Week and Plan');
+    assert(!grid.gaps(rows).length && grid.conflicts(rows,{at:'12:00',minutes:30}).length===1,
+        'no false free time in a one-day query');
+    assert(JSON.stringify(grid.gaps(days[first]))==='[[420,1320]]' &&
+        JSON.stringify(grid.gaps(days[last],0,1440))==='[[120,1440]]','partial days leave real gaps');
+    assert(!grid.conflicts(days[first],{at:'21:30',minutes:30}).length &&
+        !grid.conflicts(days[last],{at:'02:00',minutes:30}).length,'touching endpoints do not overlap');
+    const nested={startTime:'12:00',endTime:'13:00',block:{id:'self'}};
+    assert(workspace.plannedMinutes([...rows,nested])===1440 &&
+        grid.conflicts([...rows,nested],{at:'12:30',minutes:15,id:'self'})[0]===rows[1],
+        'nested blocks count once and moving a block still conflicts with the provider');
+    for (const end of [{endDate:middle,endTime:'24:00'},{endDate:last,endTime:'00:00'}]) {
+        const map=sched.groupEventsByDay([{...event,...end}],first,last);
+        assert(workspace.plannedMinutes(map[middle])===1440 && !map[last],
+            'midnight ends the prior day without a phantom block');
+    }
+});
 
 group('Large task lists reuse unchanged rows and drop obsolete deferred work',()=>{
     // Use non-interactive St rows. A real St.Button needs a running shell.
@@ -2140,6 +2315,9 @@ group('Poll-only changes skip unrelated workspace redraws', () => {
     const next = JSON.parse(JSON.stringify(state.snap));
     next.sources.anki.last_success = 'after';
     assert(!state._workspaceChanged(next),'timestamps alone do not require redraw');
+    next.practice={study4:{'2026-12-11':2}};
+    assert(state._workspaceChanged(next),'new practice updates invalidate the heatmap');
+    delete next.practice;
     next.sources.anki.days[next.today] = 1;
     assert(state._workspaceChanged(next),'fresh counts redraw heatmaps');
     state._activeTab = () => 'tasks';

@@ -1,5 +1,11 @@
 #!/bin/sh
 set -eu
+# Keep Python's import root trusted, but resolve CLI files from the user's shell.
+LIFEPRINT_CALLER_DIR=$(pwd -P)
+export LIFEPRINT_CALLER_DIR
 cd "$(dirname "$(readlink -f "$0")")"
 if [ ! -d lifeprint ] && [ -d ../lifeprint ]; then cd ..; fi
+case "${1-}" in
+    chrome-extension://*) exec /usr/bin/python3 -E -s -m lifeprint.bridge_host "$@" ;;
+esac
 exec /usr/bin/python3 -E -s -m lifeprint "$@"

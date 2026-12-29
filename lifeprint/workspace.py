@@ -39,15 +39,14 @@ def retain_completions(db, removed):
 
 def task_values(db, prefs, kind, goal, today, zone):
     """A completion contributes one count. Timers use dated work records only."""
+    from .focus import task_work_rows
+
     totals = {}
     for tid, link in prefs.get("tasks", {}).items():
         if kind == "StopWatch" or (kind == "RepeatedCountdownReminder" and goal >= 60000):
-            for day, ms in db.execute("SELECT day,milliseconds FROM sp_task_work WHERE task_id=? AND day<=?",
-                                      (tid, today)):
-                if ms > 0:
+            for _, day, ms in task_work_rows(db, tid):
+                if day <= today and ms > 0:
                     totals[day] = totals.get(day, 0) + ms
-            for day, ms in db.execute("SELECT day,sum(ms) FROM focus_log WHERE kind='task' AND target=? AND remote=0 GROUP BY day", (tid,)):
-                totals[day] = totals.get(day,0) + ms
         else:
             task = db.execute("SELECT is_done,done_on FROM sp_tasks WHERE id=?", (tid,)).fetchone()
             stamp = (task[1] if task[0] else None) if task else link.get("completed")

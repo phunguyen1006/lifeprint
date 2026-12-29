@@ -52,6 +52,12 @@ function example(year, today, weekDates=[]) {
                     if (Object.hasOwn(other[src][field] || {},day)) data[field][day] = other[src][field][day];
         }
     }
+    sources.practice = {study4:{},metroielts:{}};
+    for (const day of [...Object.keys(sources.combined.days), ...adjacent]) {
+        const index = Math.floor(Date.parse(day)/dayMs);
+        if (index%3===0) sources.practice.study4[day]=1;
+        if (index%4===0) sources.practice.metroielts[day]=2;
+    }
     return sources;
 }
 

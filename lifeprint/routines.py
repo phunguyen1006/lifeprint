@@ -4,9 +4,9 @@ import json
 from collections import defaultdict
 from datetime import date, timedelta
 
-from .database import anki_days, effective, effective_event_rows
+from .database import anki_decks, deck_days, effective, effective_event_rows, productivity_days, source_revisions
 from .focus import save, state, work_days
-from .workspace import completion_day
+from .sp_activity import tag_ids, task_records, text_map
 
 METRICS = {
     "focus": ("Recorded focus", "min"),
@@ -97,8 +97,8 @@ def task_sources(db, tasks, tags=None):
     if data != state(db, "task_series", {}):
         save(db, "task_series", data, "habits")
     if isinstance(tags, dict):
-        names = {i: t["title"] for i, t in tags.items() if isinstance(t, dict) and t.get("title")}
-        if names and names != state(db, "task_tags"):
+        names = text_map({i: t.get("title") for i, t in tags.items() if isinstance(t, dict)})
+        if names != state(db, "task_tags"):
             save(db, "task_tags", names, "habits")
 
 
@@ -106,23 +106,22 @@ def task_days(db, metric, query, zone):
     days = defaultdict(int)
     series = state(db, "task_series", {})
     tags = state(db, "task_tags", {})
-    for t in db.execute("""SELECT id,done_on,title,tag_ids_json,parent_id FROM sp_tasks WHERE is_done=1
-                           AND id NOT LIKE 'pending:%' UNION ALL
-                           SELECT id,done_on,title,tags,parent_id FROM routine_history
-                           WHERE id NOT IN (SELECT id FROM sp_tasks)"""):
-        day = completion_day(t[1], zone)
-        if not day or (metric == "tasks" and t[4]):
+    for task in task_records(db, zone):
+        day = task["done_day"]
+        if not day or (metric == "tasks" and task["parent_id"]):
             continue
-        ids = json.loads(t[3])
-        match = (
-            metric == "tasks"
-            or metric == "title"
-            and query.casefold() in t[2].casefold()
-            or metric == "repeat"
-            and series.get(t[0]) == query
-            or metric == "tag"
-            and (query in ids or any(tags.get(i, "").casefold() == query.lstrip("#").casefold() for i in ids))
-        )
+        if metric == "tag":
+            try:
+                ids = tag_ids(json.loads(task["tag_ids_json"]))
+            except (ValueError, TypeError):
+                ids = []
+            match = query in ids or any(tags.get(i, "").casefold() == query.lstrip("#").casefold() for i in ids)
+        elif metric == "title":
+            match = query.casefold() in (task["title"] or "").casefold()
+        elif metric == "repeat":
+            match = series.get(task["id"]) == query
+        else:
+            match = metric == "tasks"
         days[day] += int(match)
     return dict(days)
 
@@ -137,21 +136,18 @@ def measure(db, metric, query, today, zone, habits=()):
         from .habits import scheduled
 
         return {k: int(v >= h["streak_min_value"]) for k, v in h["values"].items() if scheduled(h, k)}
+    if metric == "super_productivity":
+        return {d: v[0] for d, v in productivity_days(db).items()}
     if metric == "focus":
         return work_days(db)
     if metric == "project":
-        return dict(
-            db.execute(
-                """SELECT day,sum(ms)/60000.0 FROM (
-            SELECT day,milliseconds ms FROM sp_task_work WHERE project_id=?
-            UNION ALL SELECT day,ms FROM focus_log WHERE remote=0 AND project=?) GROUP BY day""",
-                (query, query),
-            )
-        )
+        return work_days(db, project=query)
     if metric in ("tasks", "tag", "title", "repeat"):
         return task_days(db, metric, query, zone)
-    if metric in ("deck", "book", "app", "site"):
-        source = dict(deck="anki", book="readest", app="activitywatch", site="activitywatch")[metric]
+    if metric == "deck":
+        return deck_days(db, query, today)
+    if metric in ("book", "app", "site"):
+        source = "readest" if metric == "book" else "activitywatch"
         result = defaultdict(int)
         for event in effective_event_rows(db, source, "1970-01-01", today):
             meta = json.loads(event["metadata_json"])
@@ -160,12 +156,6 @@ def measure(db, metric, query, today, zone, habits=()):
                 key = metric + ":" + query.casefold()
                 if key in meta.get("watch", {}):
                     result[day] = meta["watch"][key]
-            elif metric == "deck" and meta.get("deck"):
-                deck = meta["deck"].casefold()
-                if deck == query.casefold() or deck.startswith(query.casefold() + "::"):
-                    result[day] += event["activity_count"]
-                else:
-                    result[day] += 0
             elif metric == "book" and event["title"] and meta.get("book"):
                 result[day] += (
                     event["activity_count"]
@@ -173,18 +163,53 @@ def measure(db, metric, query, today, zone, habits=()):
                     else 0
                 )
         return dict(result)
-    if metric == "anki":
-        return {k: v[0] for k, v in anki_days(db).items()}
     return effective(db, metric)
 
 
-def evaluate(db, rule, today, zone, cache):
-    measurements = []
-    for c in rule["checks"]:
-        key = (c["metric"], c["query"])
-        if key not in cache:
-            cache[key] = measure(db, *key, today, zone)
-        measurements.append((cache[key], c["target"]))
+class Measurements:
+    """Share daily series within a read snapshot. Optionally retain them across polls."""
+
+    def __init__(self, db, today, zone, *, sources=None, reuse=None):
+        self.db = db
+        self.today = today
+        self.zone = zone
+        self.reuse = reuse
+        self.series = {(src, ""): days for src, days in (sources or {}).items()}
+        self.streams = source_revisions(db) if reuse else {}
+        if reuse:
+            self.revisions = dict(db.execute("SELECT domain,revision FROM analytics_revisions"))
+
+    def get(self, metric, query="", habits=()):
+        if metric in ("deck", "app", "site", "book", "title"):
+            query = query.casefold()
+        key = (metric, query)
+        if key in self.series:
+            return self.series[key]
+
+        def compute():
+            if metric == "deck_names":
+                return anki_decks(self.db)
+            return measure(self.db, metric, query, self.today, self.zone, habits)
+
+        # Habit goals depend on the current definitions. Logs are small and read directly.
+        if not self.reuse or metric == "habit" or metric in LOGS:
+            value = compute()
+        else:
+            source = {"deck_names": "anki", "deck": "anki", "book": "readest",
+                      "app": "activitywatch", "site": "activitywatch"}.get(metric, metric)
+            if source in self.streams:
+                revision = self.streams[source]
+            else:
+                revision = (self.revisions["tasks"],
+                            self.revisions["habits"] if metric in ("tag", "repeat") else None,
+                            self.streams.get("super_productivity") if metric == "focus" else None)
+            value = self.reuse((key, self.today, str(self.zone), revision), compute)
+        self.series[key] = value
+        return value
+
+
+def evaluate(rule, today, metrics):
+    measurements = [(metrics.get(c["metric"], c["query"]), c["target"]) for c in rule["checks"]]
     values = {}
     for day in set().union(*(series for series, _ in measurements)):
         if rule["since"] <= day <= today:
@@ -206,11 +231,12 @@ def goal_period(today, period):
     return start, stop - timedelta(days=1)
 
 
-def goals(db, today, zone, habits):
+def goals(db, today, zone, habits, metrics=None):
+    metrics = metrics or Measurements(db, today.isoformat(), zone)
     output = []
     for g in state(db, "plans:goals", []):
         start, end = goal_period(today, g["period"])
-        series = measure(db, g["metric"], g["query"], today.isoformat(), zone, habits)
+        series = metrics.get(g["metric"], g["query"], habits)
         values = [series.get((start + timedelta(days=i)).isoformat()) for i in range((today - start).days + 1)]
         observed = [v for v in values if v is not None]
         rating = g["metric"] == "rating"

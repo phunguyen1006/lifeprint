@@ -118,10 +118,23 @@ class DesktopPlanner {
         this.cb=cb;
         this.actor=box(true,10);
         this.actor.set_style_class_name('lp-planner');
+        this.resetSource();
+    }
+    // A mode change invalidates every page, including drafts and the hidden
+    // Today controls that normally survive a tab switch or snapshot refresh.
+    resetSource() {
         this.actor.hide();
+        this.actor.destroy_all_children();
+        this.o=this.data=this.overviewKey=null;
+        this.items=[];
+        this.tasks=[];
+        this.habits=[];
+        this.edit=this.picked=this.gridOffset=this.menu=null;
+        this.focusSetup=this.ruleId=this.goalId=this.dailyLog=null;
+        this.dragging=false;
+        this.positions={};
         this.drafts=Object.create(null);
         this.expanded=new Set();
-        this.edit=null;
     }
     hide() {
         if (!this.actor.visible) return;
@@ -151,6 +164,7 @@ class DesktopPlanner {
     }
     redraw() { this.update(this.o); }
     update(options) {
+        if (this.o && !!this.o.demo!==!!options.demo) this.resetSource();
         const {page,day,ui,width,height,theme,tasks,context}=options;
         const same=this.o?.page===page && this.o.day===day && this.actor.visible;
         if (!same) {
@@ -204,7 +218,6 @@ class DesktopPlanner {
         const view=UI.scroll(list);
         if (width) {view.x_expand=false; view.set_width(width);}
         add(parent,view,!width);
-        this.positions ||= {};
         const id=this.o.page+':'+slot;
         const adj=view.vscroll.adjustment;
         const restore=this.positions[id]||0;

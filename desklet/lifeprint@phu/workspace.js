@@ -170,11 +170,16 @@ function minutes(time) {
     const [h,m]=time.split(':').map(Number);
     return m<60 && (h<24 || (h===24 && !m))?60*h+m:null;
 }
+// Use the same half-open intervals for totals, open time and conflict warnings.
+// Keep the original event for warnings and exclude only the block being edited.
+function timedIntervals(events,excludeBlockId) {
+    return events.filter(e=>!e.allDay && (!excludeBlockId || e.block?.id!==excludeBlockId))
+        .map(e=>[minutes(e.startTime),minutes(e.endTime),e])
+        .filter(([a,b])=>a!==null && b!==null && a<b).sort((a,b)=>a[0]-b[0]);
+}
 function plannedMinutes(events) {
-    const blocks=events.filter(e=>!e.allDay).map(e=>[minutes(e.startTime),minutes(e.endTime)])
-        .filter(([a,b])=>a!==null && b!==null && b>a).sort((a,b)=>a[0]-b[0]);
     let end=0,total=0;
-    for (const [a,b] of blocks) {
+    for (const [a,b] of timedIntervals(events)) {
         total+=Math.max(0,b-Math.max(a,end));
         end=Math.max(b,end);
     }
@@ -252,4 +257,4 @@ function daySummary(panel,ctx,route,{title=true,activity=true,agenda=true,progre
     }
 }
 
-module.exports={minutes,plannedMinutes,duration,dot,fact,dayProgress,daySummary,shift,monday,dayLabel,add,label,control,detailAction,tooltip,inspector,sidebarWidth,scroll,feedback,checkbox,title,timer,quickAdd,monthGrid};
+module.exports={minutes,timedIntervals,plannedMinutes,duration,dot,fact,dayProgress,daySummary,shift,monday,dayLabel,add,label,control,detailAction,tooltip,inspector,sidebarWidth,scroll,feedback,checkbox,title,timer,quickAdd,monthGrid};

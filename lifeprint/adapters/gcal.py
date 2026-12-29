@@ -182,9 +182,9 @@ class _DescriptionHTMLParser(HTMLParser):
                 self.links.append((self._anchor_href, text))
             self._anchor_href = ""
             self._anchor_buf = []
-        elif t in ("p", "div", "li", "tr", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote"):
-            if self.parts and not self.parts[-1].endswith("\n"):
-                self.parts.append("\n")
+        elif (t in ("p", "div", "li", "tr", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote")
+              and self.parts and not self.parts[-1].endswith("\n")):
+            self.parts.append("\n")
 
     def handle_data(self, data):
         if self._skip_depth:
@@ -341,6 +341,8 @@ def build_event_record(
     if all_day:
         start_d = start_dt if isinstance(start_dt, date) and not isinstance(start_dt, datetime) else start_dt.date()
         raw_end_d = end_dt if isinstance(end_dt, date) and not isinstance(end_dt, datetime) else end_dt.date()
+        if raw_end_d < start_d:
+            raise ValueError("Calendar event ends before it starts.")
         # iCalendar DTEND for DATE values is exclusive; convert to inclusive local date.
         end_d = raw_end_d - timedelta(days=1) if raw_end_d > start_d else start_d
         sd, ed = start_d.isoformat(), end_d.isoformat()
@@ -360,10 +362,11 @@ def build_event_record(
             clean_desc,
             clean_meta,
         )
-    if end_dt < start_dt:
-        end_dt = start_dt
-    start_utc = start_dt.astimezone(timezone.utc).isoformat()
-    end_utc = end_dt.astimezone(timezone.utc).isoformat()
+    start = start_dt.astimezone(timezone.utc)
+    end = end_dt.astimezone(timezone.utc)
+    if end < start:
+        raise ValueError("Calendar event ends before it starts.")
+    start_utc, end_utc = start.isoformat(), end.isoformat()
     sd, ed, st, et = local_schedule_bounds(start_utc, end_utc, zone)
     return (
         str(uid)[:300],
@@ -547,7 +550,7 @@ def fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint=None):
             continue
         callback_errors = []
 
-        def read_instance(comp, istart, iend, *_):
+        def read_instance(comp, istart, iend, *_, cal_id=cal_id, cal_name=cal_name):
             if checkpoint:
                 checkpoint()
             uid = comp.get_uid() or f"{cal_name}:{istart.as_ical_string()}"
@@ -580,7 +583,7 @@ def fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint=None):
             events[(rec[1], rec[0], rec[3], rec[5])] = rec
             return True
 
-        def on_instance(*args):
+        def on_instance(*args, read_instance=read_instance, callback_errors=callback_errors):
             try:
                 return read_instance(*args)
             except Exception as exc:
@@ -602,35 +605,59 @@ def fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint=None):
     return sources, list(events.values()), "Evolution Data Server", failed
 
 
-def parse_gcalendar_cli_json(items, zone):
+def _cli_bounds(raw_start, raw_end, zone):
+    if not isinstance(raw_start, str) or not raw_start:
+        raise ValueError("Calendar event is missing a start date.")
+    if len(raw_start) == 10:
+        start = date.fromisoformat(raw_start)
+        end = date.fromisoformat(raw_end) if raw_end is not None else start
+        return True, start, end
+    if not isinstance(raw_end, str) or len(raw_end) <= 10:
+        raise ValueError("Calendar event is missing an end time.")
+    start = datetime.fromisoformat(raw_start.replace("Z", "+00:00"))
+    end = datetime.fromisoformat(raw_end.replace("Z", "+00:00"))
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=zone)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=zone)
+    return False, start, end
+
+
+def parse_gcalendar_cli_json(items, zone, *, failed=None):
     """Parse JSON objects emitted by `gcalendar --output json` into calendar_sources & calendar_events."""
     if not isinstance(items, list):
         raise ValueError("Expected a list from gcalendar.")
-    sources_map = {}
-    events = {}
+    if failed is None:
+        failed = {}
+    calendars = {}
     stamp_iso = now().isoformat()
     for item in items:
-        if not isinstance(item, dict):
-            continue
-        cal_name = str(item.get("calendar") or "Google Calendar").strip() or "Google Calendar"
+        if not isinstance(item, dict) or not isinstance(item.get("calendar") or "", str):
+            raise ValueError("Expected an event from gcalendar.")
+        cal_name = (item.get("calendar") or "Google Calendar").strip() or "Google Calendar"
         cal_id = "gcal:" + cal_name.lower()
-        if cal_id not in sources_map:
-            sources_map[cal_id] = (cal_id, cal_name, DEFAULT_COLOR, "gcalendar", "", 1, stamp_iso)
-        raw_start = str(item.get("start") or "")
-        raw_end = str(item.get("end") or raw_start)
-        if not raw_start:
-            continue
-        all_day = "T" not in raw_start and len(raw_start) == 10
-        if all_day:
-            s_val = date.fromisoformat(raw_start)
-            e_val = date.fromisoformat(raw_end) if len(raw_end) == 10 else s_val
+        _, rows = calendars.setdefault(cal_id, (cal_name, []))
+        rows.append(item)
+
+    sources = []
+    events = []
+    for cal_id, (cal_name, rows) in calendars.items():
+        source = (cal_id, cal_name, DEFAULT_COLOR, "gcalendar", "", 1, stamp_iso)
+        try:
+            events.extend(_cli_events(cal_id, rows, zone))
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            # Never replace an entire window with a partial calendar.
+            failed[cal_id] = source
         else:
-            s_val = datetime.fromisoformat(raw_start.replace("Z", "+00:00"))
-            e_val = datetime.fromisoformat(raw_end.replace("Z", "+00:00"))
-            if s_val.tzinfo is None:
-                s_val = s_val.replace(tzinfo=zone)
-            if e_val.tzinfo is None:
-                e_val = e_val.replace(tzinfo=zone)
+            sources.append(source)
+    return sources, events
+
+
+def _cli_events(cal_id, items, zone):
+    events = {}
+    for item in items:
+        raw_start = item.get("start")
+        all_day, s_val, e_val = _cli_bounds(raw_start, item.get("end"), zone)
         uid = item.get("id") or f"{cal_id}:{raw_start}:{item.get('summary', '')}"
         loc = item.get("location") or ""
         desc_clean, desc_links = parse_event_description(item.get("description") or "")
@@ -696,10 +723,10 @@ def parse_gcalendar_cli_json(items, zone):
             location=loc, url=primary_url, description=desc_clean, meta=meta,
         )
         events[(rec[1], rec[0], rec[3], rec[5])] = rec
-    return list(sources_map.values()), list(events.values())
+    return events.values()
 
 
-def fetch_cli_schedule(zone):
+def fetch_cli_schedule(zone, *, failed=None):
     """Fallback reader via `/usr/bin/gcalendar --output json` when EDS is unavailable."""
     exe = shutil.which("gcalendar")
     if not exe:
@@ -710,8 +737,8 @@ def fetch_cli_schedule(zone):
     )
     if proc.returncode != 0:
         raise SyncError("authentication_required", "Sign in to Google in Online Accounts or gcalendar.")
-    items = json.loads(proc.stdout or "[]")
-    sources, events = parse_gcalendar_cli_json(items, zone)
+    items = json.loads(proc.stdout)
+    sources, events = parse_gcalendar_cli_json(items, zone, failed=failed)
     return sources, events, "gcalendar CLI"
 
 
@@ -731,11 +758,15 @@ def sync(db, cfg, checkpoint=None, *, fetcher=None, before_commit=None):
         sources, events, backend_label = fetcher(zone, start_epoch, end_epoch)
     else:
         try:
-            sources, events, backend_label, failed = fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint)
+            from gi.repository import GLib
+            try:
+                sources, events, backend_label, failed = fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint)
+            except GLib.Error as exc:
+                raise SyncError("disconnected", "Calendar service is unavailable. Showing cached events.") from exc
         except (ImportError, ValueError):
             sources, events = [], []
         if not sources and not failed:
-            sources, events, backend_label = fetch_cli_schedule(zone)
+            sources, events, backend_label = fetch_cli_schedule(zone, failed=failed)
             first = today
             last = today + timedelta(days=SYNC_FUTURE_DAYS - 1)
     if not sources and not failed:

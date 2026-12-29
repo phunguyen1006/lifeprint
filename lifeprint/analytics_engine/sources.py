@@ -1,7 +1,8 @@
 """Source-specific deep-dive analytics, monochrome XP analytics, and Daily Detail drill-down."""
 
 from collections import Counter, defaultdict
-from datetime import date, timedelta
+from datetime import date
+from functools import lru_cache
 import json
 import math
 import statistics as py_stats
@@ -11,7 +12,7 @@ from ..database import detail as db_day_detail, effective_event_rows, iso_time
 from .aggregations import _aggregate_buckets, cumulative_series
 from .comparisons import _bucket_sparkline, fmt_minutes
 from .selectors import DateWindow, iter_dates
-from .types import MIN_YEAR, MONTH_NAMES, get_capability
+from .types import MIN_YEAR, get_capability
 
 SKILL_META = (
     {"id": "strategy", "name": "Strategy", "color": "#171717", "icon": "strategy"},
@@ -81,13 +82,6 @@ def character_level_from_xp(xp: float) -> dict:
     return _level_from_xp(xp, base=300.0, exponent=1.40)
 
 
-def load_effective_events(db, src: str, min_day: str, max_day: str) -> list[dict]:
-    """Load deduplicated effective rows for a source within [min_day, max_day], preferring live events over imports."""
-    fields = ("local_date", "occurred_at_utc", "activity_count", "kind", "title", "url", "metadata_json")
-    return [{field: row[field] for field in fields}
-            for row in effective_event_rows(db, src, min_day, max_day)]
-
-
 def extract_window_events_analytics(
     db,
     daily_matrix: dict,
@@ -132,9 +126,24 @@ def extract_window_events_analytics(
     ease_names = {1: "Again", 2: "Hard", 3: "Good", 4: "Easy"}
     type_names = {0: "Learning", 1: "Review", 2: "Relearning", 3: "Filtered", 4: "Manual"}
 
+    @lru_cache(maxsize=64)
+    def metadata(raw):
+        # Shared summaries and imported rows often have the same metadata.
+        # Scope this small decode cache to one report, never a user session.
+        if not raw or raw == "{}":
+            return {}
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return {}
+        return value if isinstance(value, dict) else {}
+
     for src in SOURCES:
+        if src in ("activitywatch", "super_productivity"):
+            # Their detail panels consume daily totals only.
+            continue
         cap = get_capability(src)
-        events = load_effective_events(db, src, start_str, end_str)
+        events = effective_event_rows(db, src, start_str, end_str, analytics=True)
         repo_stats = {}
         pub_commits = 0
         priv_commits = 0
@@ -155,16 +164,7 @@ def extract_window_events_analytics(
                 except ValueError:
                     pass
 
-            raw_meta = ev["metadata_json"]
-            if not raw_meta or raw_meta == "{}":
-                meta = {}
-            else:
-                try:
-                    meta = json.loads(raw_meta)
-                except ValueError:
-                    meta = {}
-                if not isinstance(meta, dict):
-                    meta = {}
+            meta = metadata(ev["metadata_json"])
 
             if src == "chess" and cnt > 0:
                 speed = str(meta.get("speed") or "Unknown").strip().title()

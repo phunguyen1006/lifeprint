@@ -1,11 +1,10 @@
 import contextlib
 import json
-import os
 import sqlite3
 import tempfile
 import threading
 import unittest
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 

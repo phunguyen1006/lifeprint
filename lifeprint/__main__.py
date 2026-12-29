@@ -22,6 +22,7 @@ def parser():
     cli.add_argument("--version", action="version", version=__version__)
     sub = cli.add_subparsers(dest="cmd", required=True)
     init = sub.add_parser("init")
+    init.add_argument("--prepare", action="store_true", help=argparse.SUPPRESS)
     init.add_argument("--restore-chess", action="store_true", help=argparse.SUPPRESS)
     init.add_argument("--journal-vault", help="Path to the Obsidian vault to connect")
     init.add_argument("--readest-path", help="Path to Readest statistics.db or data directory")
@@ -134,6 +135,14 @@ def main(argv=None):
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = parser().parse_args(argv)
+    caller = os.environ.pop("LIFEPRINT_CALLER_DIR", None)
+    if caller and args.cmd in ("backup", "export", "import"):
+        args.path = Path(caller) / args.path.expanduser()
+    if caller and args.cmd == "init":
+        for field in ("journal_vault", "readest_path"):
+            value = getattr(args, field)
+            if value:
+                setattr(args, field, str(Path(caller) / Path(value).expanduser()))
     paths = Paths.current()
     paths.init()
     if args.cmd == "config":
@@ -164,7 +173,8 @@ def main(argv=None):
     if args.cmd == "refresh":
         enqueue(paths, args.source)
         return {"queued": args.source}
-    if args.cmd in ("init", "serve"):
+    # A disposable installation preview must never transfer credentials to a temporary profile.
+    if args.cmd == "serve" or (args.cmd == "init" and not args.prepare):
         from .sp_credentials import migrate
         try:
             migrate(paths)

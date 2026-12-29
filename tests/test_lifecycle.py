@@ -1,7 +1,7 @@
+import contextlib
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -63,6 +63,25 @@ class DeployTests(unittest.TestCase):
         self.shell("uninstall.sh","--purge",input="PURGE lifeprint\n")
         self.assertFalse(self.cfg.exists())
         self.assertTrue(sample.is_file())
+
+    def test_relative_cli_files_survive_upgrade_and_uninstall(self):
+        import sqlite3
+        folder = self.stage / "User files"
+        folder.mkdir()
+        def call(*args):
+            return subprocess.run([self.cli, *args], env=self.env, cwd=folder, check=True,
+                                  capture_output=True, text=True, timeout=15)
+        (folder / "daily.csv").write_text("date,count\n2024-02-29,18\n")
+        call("import", "daily.csv", "--source", "anki")
+        call("export", "csv", "my export.csv", "--source", "anki")
+        saved = folder / "my backup.sqlite3"
+        self.assertEqual(json.loads(call("backup", saved.name).stdout)["backup"], str(saved))
+        self.assertFalse((self.cli.parent / saved.name).exists())
+        self.install()
+        self.shell("uninstall.sh")
+        self.assertIn("2024-02-29", (folder / "my export.csv").read_text())
+        with contextlib.closing(sqlite3.connect(saved.as_uri()+"?mode=ro", uri=True)) as db:
+            self.assertEqual(db.execute("SELECT count FROM daily_counts WHERE date='2024-02-29'").fetchone(), (18,))
 
     def test_collision_preserves_unrelated_target(self):
         marker=self.desk/".lifeprint-owned"

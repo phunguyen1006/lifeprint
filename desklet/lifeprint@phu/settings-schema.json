@@ -40,6 +40,7 @@
       "title": "Overview",
       "keys": [
         "show-summary",
+        "overview-view",
         "summary-metric-1",
         "summary-metric-2",
         "summary-metric-3",
@@ -347,8 +348,20 @@
   },
   "show-summary": {
     "type": "switch",
-    "description": "Show overview in the first grid cell",
+    "description": "Show overview or languages in the first grid cell",
     "default": true
+  },
+  "overview-view": {
+    "type": "combobox",
+    "description": "First grid cell",
+    "dependency": "show-summary",
+    "default": "overview",
+    "options": {
+      "Overview": "overview",
+      "Languages · All": "all",
+      "HSK · STUDY4": "study4",
+      "IELTS · Metro IELTS": "metroielts"
+    }
   },
   "summary-metric-1": {
     "type": "combobox",

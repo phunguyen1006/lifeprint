@@ -1,13 +1,62 @@
 """Exercise the dashboard through its real GTK and WebKit entry point."""
 
+import contextlib
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lifeprint.config import Paths
-from lifeprint.stats_ui import GLib, StatsWindow, WebKit2
+from lifeprint.config import Paths, configure
+from lifeprint.database import connect
+from lifeprint.service import initialize
+from lifeprint.stats_ui import DASHBOARD_FILTER_LIMITS, GLib, StatsWindow, WebKit2
+
+
+def check_refresh(paths):
+    cfg = configure(paths, {"auto-sync": False, "timezone": "UTC"})
+    with contextlib.closing(connect(paths.db)) as db:
+        initialize(db, cfg)
+        for table, label in (("sp_projects", "Project"), ("sp_habits", "Habit")):
+            db.executemany(f"INSERT INTO {table}(id,title,updated_at) VALUES (?,?,0)",
+                           [(str(i), f"{label} {i}") for i in range(16)])
+        db.execute("INSERT INTO sp_tasks(id,title,project_id) VALUES ('read','Read','0')")
+        db.execute("INSERT INTO calendar_sources(id,name,color,backend,updated_at) VALUES ('c','Work','','gcal','')")
+        db.execute("INSERT INTO calendar_sources(id,name,color,backend,updated_at) VALUES (?,'Study','','gcal','')",
+                   ("long" + "&" * 180,))
+        db.execute("""INSERT INTO calendar_events(calendar_id,id,summary,start_utc,end_utc,start_date,end_date)
+                      VALUES ('c','e','Study','2025-05-05T08:00Z','2025-05-05T09:00Z','2025-05-05','2025-05-05')""")
+
+    # The test drives revision notifications explicitly to control their timing.
+    with patch.object(StatsWindow, "_setup_monitors"):
+        window = StatsWindow(None, paths, tab="review", week="2025-05-05")
+    script = Path(__file__).with_name("dashboard_refresh.js").read_text()
+    loop = GLib.MainLoop()
+    problem = ["Timed out waiting for dashboard refresh checks."]
+
+    def checked(view, result, _):
+        try:
+            if view.call_async_javascript_function_finish(result).to_boolean():
+                problem.clear()
+        except GLib.Error as exc:
+            problem[0] = str(exc)
+        loop.quit()
+
+    def loaded(view, event):
+        if event == WebKit2.LoadEvent.FINISHED:
+            view.call_async_javascript_function("return (" + script + ")()", -1, None, None, None, None, checked, None)
+
+    window.webview.connect("load-changed", loaded)
+    window.show_all()
+    GLib.timeout_add_seconds(30, loop.quit)
+    try:
+        loop.run()
+    finally:
+        window.destroy()
+    if problem:
+        raise RuntimeError(problem[0])
+    print("OK  WebKit preserves drafts, filters and Heatmaps detail level")
 
 
 def main():
@@ -22,7 +71,10 @@ def main():
         ("planner", "#sec-goals .pl-heat", "document.querySelector('[data-subview=sec-goals]').click()"),
         ("planner", "#sec-insights .pl-observation", "document.querySelector('[data-subview=sec-insights]').click()"),
         ("life", "#report-day button", "document.querySelector('#scope-home').click()"),
+        ("life", "#sec-languages summary", "document.querySelector('[data-subview=sec-languages]').click()"),
         ("planner", "#sec-insights h2", "document.querySelector('#scope-home').click()"),
+        ("life", "#sec-languages summary", """LP_APP.navigate('life',null,
+            {preset:'custom',context:'{"languages":true,"start":"2025-05-05","end":"2025-05-05"}'})"""),
         ("heatmaps", ".js-src-tab[data-src=readest][aria-pressed=true]",
          """LP_APP.navigate('heatmaps',null,{year:2025,preset:'year',context:'{"source":"readest"}'})"""),
         ("schedule", "#load-results .report-strip", """LP_APP.navigate('schedule',null,
@@ -70,6 +122,10 @@ def main():
                         && document.querySelectorAll('.domain-workspace:not([hidden])').length===1
                         && !!document.querySelector('[data-domain="{tab}"][aria-current="page"]')
                         && !!document.querySelector('{selector}')?.getClientRects().length
+                        && ('{selector}' !== '#sec-languages summary' ||
+                            (document.querySelectorAll('#sec-languages .language-group').length===2
+                             && document.querySelector('{selector} .language-score b')?.textContent==='24/30'
+                             && document.querySelector('{selector} .language-score small')?.textContent==='82.8% accuracy'))
                         && ('{selector}' !== '#sec-year .year-heading' ||
                             document.querySelector('#sec-year h2').textContent.startsWith(
                                 document.querySelector('#review-year').options[1].value))
@@ -127,6 +183,9 @@ def main():
             raise RuntimeError(problem[0])
         if paths.db.exists():
             raise RuntimeError("Demo mode unexpectedly opened the activity database.")
+        # Exercise both limits without generating hundreds of extra fixture rows.
+        with patch.dict(DASHBOARD_FILTER_LIMITS, ids=15, query_bytes=512):
+            check_refresh(paths)
 
 
 if __name__ == "__main__":

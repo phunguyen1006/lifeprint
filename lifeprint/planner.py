@@ -243,11 +243,14 @@ def insights(db, today, zone, definitions, targets):
     return notes
 
 
-def dashboard(db, cfg, today, zone, prefs):
+def dashboard(db, cfg, today, zone, prefs, *, metrics=None, definitions=None):
     from .statistics import habits_snapshot, schedule_snapshot, tasks_snapshot
 
     tasks = tasks_snapshot(db, cfg, today)
-    schedule = schedule_snapshot(db, cfg, today)
+    metrics = metrics or routines.Measurements(db, today.isoformat(), zone)
+    if definitions is None:
+        definitions = habits.rows(db, today.isoformat(), zone=zone, metrics=metrics)
+    schedule = schedule_snapshot(db, cfg, today, definitions=definitions)
     hidden = {k.casefold() for k in prefs["hidden_calendars"]}
     visible = {
         c["id"]
@@ -281,10 +284,10 @@ def dashboard(db, cfg, today, zone, prefs):
         tasks["items"].extend(t for t in entries if t["doneDay"] == today.isoformat())
     return dict(
         tasks=tasks,
-        habits=habits_snapshot(db, cfg, today)["items"],
+        habits=habits_snapshot(db, cfg, today, definitions=definitions)["items"],
         events=events,
         window=schedule["window"],
-        **desktop_data(db, today, zone, tasks),
+        **desktop_data(db, today, zone, tasks, definitions, metrics),
         activity={
             k: effective(db, k).get(today.isoformat())
             for k, v in prefs["visible"].items()
@@ -293,24 +296,18 @@ def dashboard(db, cfg, today, zone, prefs):
     )
 
 
-def desktop_data(db, today, zone, tasks):
+def desktop_data(db, today, zone, tasks, definitions, metrics):
     """Extra planner fields only. The native view reuses the existing task, calendar and habit snapshots."""
-    definitions = habits.rows(db, today.isoformat(), zone=zone)
-    targets = routines.goals(db, today, zone, definitions)
+    targets = routines.goals(db, today, zone, definitions, metrics)
     series = focus.state(db, "task_series", {})
     repeats = {series[t["id"]]: t["title"] for t in tasks["items"] if t["id"] in series}
     tags = focus.state(db, "task_tags", {})
     for t in db.execute("SELECT DISTINCT tag_ids_json FROM sp_tasks"):
         for tag in json.loads(t[0]):
             tags.setdefault(tag, tag)
-    decks = [
-        r[0]
-        for r in db.execute("""SELECT DISTINCT json_extract(metadata_json,'$.deck') AS deck FROM activity_events
-             WHERE stream=(SELECT stream FROM source_config WHERE source='anki') AND deck IS NOT NULL AND deck != '' ORDER BY deck""")
-    ]
+    decks = metrics.get("deck_names")
     actuals = defaultdict(dict)
-    for tid, d, ms in db.execute("""SELECT task_id,day,milliseconds FROM sp_task_work UNION ALL
-                                  SELECT target,day,ms FROM focus_log WHERE kind='task' AND remote=0"""):
+    for tid, d, ms in focus.task_work_rows(db):
         actuals[tid][d] = actuals[tid].get(d, 0) + ms / 60000
     sessions = db.execute(
         "SELECT count(DISTINCT session) FROM focus_log WHERE day=? AND ms>0", (today.isoformat(),)

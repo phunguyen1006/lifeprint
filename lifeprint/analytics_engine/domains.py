@@ -68,7 +68,7 @@ def _parse_iso_utc(raw: str | None) -> datetime | None:
         txt = txt[:-1] + "+00:00"
     try:
         dt = datetime.fromisoformat(txt)
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
 
@@ -97,15 +97,16 @@ def _split_timed_minutes_by_day(
     if s_dt is not None and e_dt is not None and e_dt >= s_dt:
         s_loc = s_dt.astimezone(zone)
         e_loc = e_dt.astimezone(zone)
-        total_min = max(0.0, (e_loc - s_loc).total_seconds() / 60.0)
+        total_min = (e_dt - s_dt).total_seconds() / 60.0
         per_day: dict[str, float] = {}
         cur_d = max(s_loc.date(), date.fromisoformat(min_day))
         last_d = min(e_loc.date(), date.fromisoformat(max_day))
         while cur_d <= last_d:
             day_start = datetime.combine(cur_d, dt_time.min, tzinfo=zone)
-            day_end = day_start + timedelta(days=1)
-            ov_start = max(s_loc, day_start)
-            ov_end = min(e_loc, day_end)
+            # Local midnights delimit the day. Subtract instants in UTC so a
+            # repeated or skipped hour changes the actual elapsed minutes.
+            ov_start = max(s_dt, day_start.astimezone(timezone.utc))
+            ov_end = min(e_dt, (day_start + timedelta(days=1)).astimezone(timezone.utc))
             if ov_end > ov_start:
                 mins = (ov_end - ov_start).total_seconds() / 60.0
                 if mins > 0:
@@ -296,8 +297,6 @@ def _calendar_window_metrics(
     timed_durations: list[float] = []
 
     for ev in events:
-        if (ev.get("meta") or {}).get("status") == "cancelled":
-            continue
         if ev["end_date"] < min_d or ev["start_date"] > max_d:
             continue
         cid = ev["calendar_id"]
@@ -399,6 +398,7 @@ def build_schedule_analytics(
     hidden_calendars: object = None,
     selected_calendars: list[str] | None = None,
     schedule_enabled: bool = True,
+    definitions=None,
     demo: bool = False,
 ) -> dict:
     """Compute Calendar / Schedule analytics for active window and upcoming focus."""
@@ -433,12 +433,13 @@ def build_schedule_analytics(
             ev["meta"] = _safe_json(ev.pop("meta_json", "{}"), {})
             all_events.append(ev)
         from ..workspace import local_calendar
-        blocks, local_events = local_calendar(db, overall_start, overall_end, today, zone)
+        blocks, local_events = local_calendar(db, overall_start, overall_end, today, zone, definitions)
         if not schedule_enabled:
             raw_cals, all_events = [], []
         raw_cals.extend(blocks)
         all_events.extend(local_events)
 
+    all_events = [ev for ev in all_events if (ev.get("meta") or {}).get("status") != "cancelled"]
     cal_map: dict[str, dict] = {}
     for idx, c in enumerate(raw_cals):
         cid = str(c["id"])
@@ -801,19 +802,14 @@ def build_tasks_analytics(
                 "SELECT id, title, color, is_archived FROM sp_projects WHERE is_archived=0 ORDER BY lower(title)"
             )
         ]
-        raw_tasks = [
-            dict(r)
-            for r in db.execute(
-                """SELECT id, title, project_id, parent_id, due_day, is_done, done_on,
-                          time_spent, time_estimate, created, modified
-                   FROM sp_tasks"""
-            )
-        ]
+        from ..focus import task_totals, work_rows
+        from ..sp_activity import task_records
 
-        from ..focus import task_totals
+        raw_tasks = list(task_records(db, zone, include_open=True, details=True))
+        work = list(work_rows(db, start=overall_start.isoformat(), end=window.end.isoformat()))
         local = task_totals(db)
         for task in raw_tasks:
-            task["time_spent"] += local.get(task["id"], 0)
+            task["time_spent"] = (task.get("time_spent") or 0) + local.get(task["id"], 0)
 
     proj_map: dict[str, dict] = {}
     for idx, p in enumerate(raw_projects):
@@ -829,6 +825,11 @@ def build_tasks_analytics(
         pid = str(t.get("project_id") or "INBOX_PROJECT")
         if pid not in proj_map:
             proj_map[pid] = {"id": pid, "title": pid, "color": _fallback_color(len(proj_map))}
+
+    if not demo:
+        for _, pid, _ in work:
+            if pid and pid not in proj_map:
+                proj_map[pid] = {"id": pid, "title": pid, "color": _fallback_color(len(proj_map))}
 
     if selected_projects is not None:
         sel_set = {p for p in selected_projects if p in proj_map}
@@ -901,7 +902,7 @@ def build_tasks_analytics(
             prev_created_count += 1
 
         if t.get("is_done"):
-            done_day = _ts_ms_to_local_day(t.get("done_on"), zone)
+            done_day = _ts_ms_to_local_day(t.get("done_on"), zone) if demo else t["done_day"]
             if done_day in curr_set:
                 curr_done_by_day[done_day] += 1
                 ps["completed_count"] += 1
@@ -979,22 +980,8 @@ def build_tasks_analytics(
         ids = [p["id"] for p in raw_projects]
         work = [(d, pid, _demo_focus(d)) for d in [*prev_dates, *curr_dates]
                 if (pid := ids[date.fromisoformat(d).toordinal() % len(ids)]) in active_set]
-    else:
-        work = [(row["day"], row["project_id"], row["milliseconds"] / 60_000)
-                for row in db.execute(
-                    "SELECT day,project_id,sum(milliseconds) AS milliseconds FROM sp_task_work "
-                    "WHERE day BETWEEN ? AND ? GROUP BY day,project_id",
-                    (overall_start.isoformat(), window.end.isoformat()),
-                ) if selected_projects is None or row["project_id"] in active_set]
-        if selected_projects is None:
-            # Summary-only days have no reliable project allocation.
-            from ..database import productivity_days
-            detailed = {d for d, _, _ in work}
-            summaries = productivity_days(db, start=overall_start.isoformat(), end=window.end.isoformat())
-            work.extend((day, "", value[0]) for day, value in summaries.items() if day not in detailed)
-        work.extend((day, pid, ms / 60000) for day, pid, ms in db.execute(
-            "SELECT day,project,sum(ms) FROM focus_log WHERE remote=0 AND day BETWEEN ? AND ? GROUP BY day,project",
-            (overall_start.isoformat(), window.end.isoformat())) if selected_projects is None or pid in active_set)
+    elif selected_projects is not None:
+        work = [row for row in work if row[1] in active_set]
     prev_focus_days = set()
     for day, pid, minutes in work:
         if day in curr_set:
@@ -1239,6 +1226,7 @@ def build_habits_analytics(
     selected_habits: list[str] | None = None,
     zone: ZoneInfo | None = None,
     include_inactive: bool = False,
+    habit_rows=None,
     demo: bool = False,
 ) -> dict:
     """Compute Habits adherence, streaks, heatmap, and per-habit breakdown."""
@@ -1253,7 +1241,7 @@ def build_habits_analytics(
         raw_habits, raw_days = _demo_habits_rows(min(overall_start, window.end-timedelta(days=89)), today)
     else:
         from ..habits import rows, due, opportunities as scheduled_slots, streaks
-        raw_habits = rows(db, today_str, zone=zone)
+        raw_habits = habit_rows if habit_rows is not None else rows(db, today_str, zone=zone)
         raw_days = [{"habit_id": h["id"], "day": k, "value": v} for h in raw_habits for k,v in h["values"].items()]
     definitions = {h["id"]: h for h in raw_habits}
 

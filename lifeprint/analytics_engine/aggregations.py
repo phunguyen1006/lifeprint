@@ -1,6 +1,6 @@
 """Normalized daily matrix, multi-granularity time-series aggregations, and calendar builders."""
 
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date, timedelta
 import math
 
@@ -56,7 +56,8 @@ def build_daily_matrix(sources_data: dict, today: date, *, demo=False) -> dict:
             act = {d for d, v in clean_days.items() if v > 0}
 
         active_sets[src] = act
-        has_recording = bool(clean_days) if src == "activitywatch" else bool(act)
+        # Explicit zeroes count toward observation coverage, never toward activity streaks.
+        has_recording = bool(clean_days) or bool(act)
         if has_recording or s_obj.get("last_success") or s_obj.get("status") in ("connected", "demo"):
             configured_sources.add(src)
 

@@ -115,7 +115,7 @@ def daily_scope(vault):
                     settings = decode_json(read_stream(source, 1024 * 1024))
             except FileNotFoundError:
                 if not stat.S_ISREG(os.stat("manifest.json", dir_fd=fd, follow_symlinks=False).st_mode):
-                    raise FileNotFoundError
+                    raise FileNotFoundError from None
                 settings = {}
     except FileNotFoundError:
         raise SyncError("needs_configuration", "Select an Obsidian vault with Journal Insights installed.") from None

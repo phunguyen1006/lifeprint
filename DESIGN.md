@@ -47,3 +47,9 @@ Use the desklet theme, source colors and shared date controls. Reserve color for
 ## Weekly Review
 
 Keep all seven days in chronological order, wrapping to four columns on narrow windows. The selected tab uses primary text and an underline on the actual workspace background. Keep the target editor inline with visible units, native inputs and a Cancel action. Distinguish an unrecorded value from zero and show the number of matched days beside a comparison. Preserve in-progress edits during background data updates.
+
+## Languages
+
+The first heatmap cell switches between Overview and Languages without adding a row. Default to Overview and remember the chosen filter. Keep the other sources at their existing coordinates. A language cell measures completed HSK and IELTS attempts. Anchor the view switch at the right edge. Keep the chart title steady and show All, HSK and IELTS beside it. Show separate source counts on selection. Use a cycling filter in narrow columns.
+
+Languages belongs in Life Overview and follows its date range. Use parallel HSK and IELTS lists, stacked in narrow windows. Keep exam names and dates on the left and marks or bands on the right. Show accuracy on a secondary line. Keep daily progress separate from individual attempts. Label inferred years and fallback observation dates. Put breakdowns and record IDs in expandable rows. The Bridge popup shows the connection, last sync by source and pending count. Keep setup instructions and the current browser session ID under Sync details.

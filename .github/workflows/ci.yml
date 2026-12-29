@@ -1,6 +1,11 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        default: ""
   push:
     branches: [main]
   pull_request:
@@ -30,7 +35,7 @@ jobs:
 
       - name: Validate desklet and dashboard JavaScript syntax & settings schema
         run: |
-          for f in desklet/lifeprint@phu/*.js lifeprint/ui/js/*.js tests/native.js; do
+          for f in desklet/lifeprint@phu/*.js lifeprint/ui/js/*.js lifeprint/bridge/*.js tests/*.js; do
             node --check "$f"
           done
           python3 -c '
@@ -47,14 +52,37 @@ jobs:
       - name: Run Python unit & integration test suite
         run: python3 -m unittest discover -s tests -v
 
-      - name: Package release archives
-        run: python3 scripts/package-release.sh
-
-      - name: Verify release artifacts & checksums
+      - name: Build and check the selected revision
+        env:
+          TAG: ${{ inputs.release_tag }}
         run: |
-          cd releases
-          test -f SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
+          if [ -n "$TAG" ]; then
+            test "$(git rev-parse "refs/tags/${TAG}^{commit}")" = "$(git rev-parse HEAD)"
+            python3 scripts/package-release.sh --tag "$TAG"
+          else
+            python3 scripts/package-release.sh
+          fi
+          (cd releases && sha256sum --check --strict SHA256SUMS.txt)
+
+      - name: Verify the unpacked installer and Bridge with local fixtures
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/browsers
+        run: |
+          npm install --prefix "$RUNNER_TEMP/smoke" --no-save --ignore-scripts playwright@1.62.1
+          export NODE_PATH="$RUNNER_TEMP/smoke/node_modules"
+          "$NODE_PATH/.bin/playwright" install --with-deps chromium --no-shell
+          python3 scripts/verify-release.py releases/lifeprint-v*.tar.gz
+
+      - name: Save verified archives
+        if: inputs.release_tag != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-files
+          if-no-files-found: error
+          path: |
+            releases/lifeprint-${{ inputs.release_tag }}.tar.gz
+            releases/lifeprint@phu-desklet-${{ inputs.release_tag }}.zip
+            releases/SHA256SUMS.txt
 
   desktop-smoke:
     runs-on: ubuntu-24.04

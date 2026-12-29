@@ -24,13 +24,15 @@ const {SummaryCard, SLOT_KEYS, MONTH_SLOT_KEYS, WEEK_SLOT_KEYS, selectedMetrics,
 const CORE = ['chess','anki','github','journal','readest','super_productivity'];
 const TRACKED = [...CORE,'activitywatch','local_git'];
 const SOURCES = [...TRACKED,'combined'];
+const PRACTICE = {all:'Languages', study4:'HSK', metroielts:'IELTS'};
+const PRACTICE_KEYS = Object.keys(PRACTICE);
 const MIN_YEAR = 2023;
 const FIRST_DAY = MIN_YEAR + '-01-01';
 const CALENDAR_MODES = {year:'Year',month:'Month',week:'Week'};
 const OVERVIEW_SLOTS = {year:SLOT_KEYS,month:MONTH_SLOT_KEYS,week:WEEK_SLOT_KEYS};
-const LABEL = {all:'All sources',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',
+const LABEL = {all:'All sources',languages:'Languages',chess:'Chess',anki:'Anki',github:'GitHub',journal:'Journal',readest:'Readest',
     super_productivity:'Super Productivity',activitywatch:'ActivityWatch',local_git:'Local Git',combined:'Combined'};
-const UNIT = {chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',
+const UNIT = {languages:'attempt',chess:'game',anki:'review',github:'commit',journal:'word',readest:'minute',
     super_productivity:'minute',activitywatch:'minute',local_git:'commit',combined:'active source'};
 const STATUS = {disabled:'Disabled',pending:'Not synced',cached:'Cached',connected:'Synced',disconnected:'Offline',
     needs_configuration:'Setup needed',authentication_required:'Sign-in needed',rate_limited:'Rate limited',
@@ -47,7 +49,7 @@ const BACKEND = ['enabled',...SOURCE_KEYS,...TIMING,...LEVELS];
 const TOOLBAR_HEIGHT = 38;
 const PRIMARY_TABS = {today:'Lifeprint', heatmaps:'Heatmaps', schedule:'Calendar', tasks:'Tasks', habits:'Habits'};
 const VISUAL = ['grid-columns','grid-rows','heatmap-order','fit-screen','lock-position','allow-desktop-resize','custom-width','custom-height','show-headings','show-stats',
-    'show-summary',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
+    'show-summary','overview-view',...SLOT_KEYS,...MONTH_SLOT_KEYS,...WEEK_SLOT_KEYS,
     'desktop-tab','calendar-mode','show-view-year','show-view-month','show-view-week','schedule-view','schedule-show-weekends','gcal-hidden-calendars',
     'tasks-default-view','habits-default-view',
     'auto-hide-header','show-calendar-axes','display-year','theme','opacity','scale','cell-size','cell-gap','radius','section-gap','font-size',
@@ -64,6 +66,25 @@ const file = name => Gio.File.new_for_path(name);
 const dateFormat = new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
 const prettyDate = day => dateFormat.format(new Date(day + 'T00:00:00Z'));
 const quantity = (n,unit) => amount(n) + ' ' + unit + (n === 1 ? '' : 's');
+
+function practiceData(practice, filter) {
+    const days = {};
+    for (const key of PRACTICE_KEYS.slice(1)) {
+        if (filter !== 'all' && filter !== key) continue;
+        for (const [day,n] of Object.entries(practice?.[key] || {}))
+            days[day] = (days[day] || 0) + n;
+    }
+    return {days, status:'cached', practice, filter};
+}
+
+function practiceInfo(data, day) {
+    const count = data.days[day];
+    if (!count) return 'No attempts recorded';
+    const parts = PRACTICE_KEYS.slice(1).filter(k=>data.practice[k]?.[day])
+        .map(k=>PRACTICE[k]+' '+data.practice[k][day]);
+    return data.filter==='all' ? quantity(count,'attempt')+' · '+parts.join(' · ') :
+        PRACTICE[data.filter]+' · '+quantity(count,'attempt');
+}
 
 function dayQuantity(src, day, data, detail) {
     const count = detail?.count ?? data?.days?.[day] ?? 0;
@@ -98,7 +119,7 @@ function shortAmount(n) {
 
 function weekCellValue(src, data, day, today, known) {
     const count = data.days?.[day] || 0;
-    if (day > today || !known || (src === 'activitywatch' && !Object.hasOwn(data.days || {},day)))
+    if (day > today || !known || ((src === 'activitywatch' || src === 'languages') && !Object.hasOwn(data.days || {},day)))
         return {text:'—',compact:'—',short:'—',main:'—',unit:'',muted:true};
     if (UNIT[src] === 'minute') {
         const subMinute = src === 'super_productivity' && !count && data.task_counts?.[day] > 0;
@@ -998,7 +1019,35 @@ class Lifeprint extends Desklet.Desklet {
 
     _gridItems(metrics=this._summaryMetrics(this._overviewMode())) {
         const sources = this._orderedSources().filter(src => this.p('show-' + src));
-        return this.p('show-summary') && metrics.length ? ['summary',...sources] : sources;
+        if (!this.p('show-summary')) return sources;
+        const first = PRACTICE_KEYS.includes(this.p('overview-view')) ? 'languages' : 'summary';
+        if (first==='summary' && !metrics.length) return sources;
+        return [first,...sources];
+    }
+
+    _chooseOverview(view) {
+        if (view === this.p('overview-view')) return;
+        this._rememberView('overview-view',view);
+        this.hoverDay = this.hoverSource = null;
+        this.tip.hide();
+        this._render();
+    }
+
+    _practiceHeader(row, plot, ui, font, filter) {
+        // A narrow column gets a single cycling filter in the same header line.
+        const compact = plot < 37*ui*font;
+        const tiny = plot < 24*ui*font;
+        row.heading.visible = !compact;
+        row.back.get_child().set_text(tiny ? '‹' : 'Overview');
+        row.total.visible = !tiny;
+        row.compact.visible = compact;
+        row.compact.get_child().set_text(PRACTICE[filter]+' ›');
+        row.compact.accessible_name=PRACTICE[filter]+' · Next language filter';
+        for (const [key,control] of Object.entries(row.filters)) {
+            control.visible = !compact;
+            setStyleClass(control,'lp-button lp-mode-button'+(filter===key?' lp-active':''));
+        }
+        row.chart.actor.accessible_name = PRACTICE[filter]+' heatmap';
     }
 
     _viewWeek(day) {
@@ -1367,15 +1416,17 @@ class Lifeprint extends Desklet.Desklet {
         });
         this.body.add_actor(this.planner.actor);
         this.summaryCard = new SummaryCard();
+        this.languageButton=UI.control('Languages','Show language heatmap',
+            ()=>this._chooseOverview('all'),'lp-button lp-mode-button');
+        this.summaryCard.header.add_actor(this.languageButton);
 
-        for (const src of SOURCES) {
+        for (const src of [...SOURCES,'languages']) {
             const box = new St.BoxLayout({vertical:true,style_class:'lp-section',y_align:Clutter.ActorAlign.START});
             const line = new St.BoxLayout({style_class:'lp-section-head'});
             const identity = new St.BoxLayout({style_class:'lp-source'});
             const dot = new St.Widget({style_class:'lp-source-dot',y_align:Clutter.ActorAlign.CENTER});
-            const heading = label(LABEL[src],'lp-heading');
             identity.add_actor(dot);
-            identity.add_actor(heading);
+            if (src!=='languages') identity.add_actor(label(LABEL[src],'lp-heading'));
             line.add_actor(identity);
             const total = new St.Label({
                 text:'',style_class:'lp-total',
@@ -1387,6 +1438,20 @@ class Lifeprint extends Desklet.Desklet {
             const chart = new Heatmap((day,x,y,actor) => this._hover(src,day,x,y,actor),day => this._select(src,day), LABEL[src]);
             box.add_actor(chart.actor);
             this.rows[src] = {box,line,identity,dot,total,chart};
+            if (src==='languages') {
+                const row=this.rows[src];
+                row.heading=UI.add(identity,label('Languages','lp-heading'));
+                row.back=UI.add(line,UI.control('Overview','Show overview',
+                    ()=>this._chooseOverview('overview'),'lp-button lp-mode-button'));
+                row.filters={};
+                for (const key of PRACTICE_KEYS)
+                    row.filters[key]=UI.add(identity,UI.control(key==='all'?'All':PRACTICE[key],key==='all'?'All attempts':PRACTICE[key]+' attempts',
+                        ()=>this._chooseOverview(key),'lp-button lp-mode-button'));
+                row.compact=UI.add(identity,UI.control('','Next language filter',()=>{
+                    const next=(PRACTICE_KEYS.indexOf(this.p('overview-view'))+1)%PRACTICE_KEYS.length;
+                    this._chooseOverview(PRACTICE_KEYS[next]);
+                },'lp-button lp-mode-button lp-active'));
+            }
         }
 
         this._buildDayPopup();
@@ -2246,7 +2311,8 @@ class Lifeprint extends Desklet.Desklet {
         add('Sync all sources',() => this.refreshAll());
         add('Sync Google Calendar',() => this._refresh('gcal'));
         add('Sync Super Productivity tasks',() => this._refresh('sp_tasks'));
-        add('Sync selected source',() => this._refresh(this.selected?.src || 'all'));
+        add('Sync selected source',() => this.selected?.src==='languages' ?
+            this._notice('Open a results page in Chrome to sync language practice.') : this._refresh(this.selected?.src || 'all'));
         add('Open statistics',() => this._openStats());
         add('Weekly review',() => this._openStats('review', this.selected?.day || this.workspaceDay || (this.calendarRange?.mode === 'week' ? this.calendarRange.start : this.today)));
         add('Fit to screen',() => this.fitToScreen());
@@ -2431,6 +2497,7 @@ class Lifeprint extends Desklet.Desklet {
         if (tab === 'tasks' || tab === 'habits')
             return JSON.stringify(this.snap[tab]) !== JSON.stringify(next[tab]);
         if (tab !== 'heatmaps') return true;
+        if (JSON.stringify(this.snap.practice)!==JSON.stringify(next.practice)) return true;
         // Ignore poll timestamps. Keep content, source status and rollover changes visible.
         const visible = snap => SOURCES.map(s => {
             const d = snap.sources[s] || {};
@@ -2502,6 +2569,42 @@ class Lifeprint extends Desklet.Desklet {
         });
     }
 
+    _resetSourceState() {
+        // Invalidate pending replies even if Demo is toggled back before they arrive.
+        this.demoRevision=(this.demoRevision || 0)+1;
+        this.planner?.resetSource();
+        this.scheduleView?.resetSource();
+        this.lastDay=this.dayContext=null;
+        this.inspectHabit=this.inspectTaskId=null;
+        this.tasksInputFocused=false;
+        this.miniSession=this.focusFace=this.faceKey=null;
+        this.focusStage?.set_child(null);
+        this.undoAction=null;
+        this.undoMessage?.set_text('');
+        this.undoBar?.hide();
+        const tasks=this.tasksView;
+        if (tasks) {
+            // Clearing the search entry triggers a refresh. Detach the old snapshot first.
+            tasks.lastOpts=null;
+            tasks.inspectedTaskId=tasks.linking=null;
+            tasks.selectedProject='ALL';
+            tasks.composeProjectId='INBOX_PROJECT';
+            tasks.expandedGroups.clear();
+            tasks.entry.set_text('');
+            tasks.search.set_text('');
+        }
+        if (this.habitsView) {
+            this.habitsView.detail=null;
+            this.habitsView.entry.set_text('');
+        }
+        this._endDrillDown();
+        this._closeCommands(false);
+        this._closeDetails();
+        this._closeCalendarPanels(true);
+        this._notice('');
+        this._stopSyncSpin();
+    }
+
     _changed(key) {
         if (!this.ready || this.dead || this.mirroring) return;
         this.pendingViews?.delete(key);
@@ -2558,15 +2661,9 @@ class Lifeprint extends Desklet.Desklet {
         if (key === 'desktop-tab' && this.p('desktop-tab') !== 'heatmaps') this._closeDetails();
         if (key === 'tasks-default-view') this.tasksModeOverride = null;
         if (key === 'habits-default-view') this.habitsModeOverride = null;
-        if (key === 'display-year' || key === 'demo' || key === 'click-behavior') this._closeDetails();
+        if (key === 'display-year' || key === 'click-behavior') this._closeDetails();
         if (key === 'demo') {
-            this.lastDay=null;
-            this.inspectHabit=this.inspectTaskId=null;
-            this.undoBar?.hide();
-            this._endDrillDown();
-            this._closeCalendarPanels?.(true);
-            this._notice('');
-            this._stopSyncSpin();
+            this._resetSourceState();
             this._render();
             return;
         }
@@ -2579,7 +2676,7 @@ class Lifeprint extends Desklet.Desklet {
     }
 
     _ctl(args, callback) {
-        const demo = this.p('demo');
+        const demo = this.p('demo'), revision = this.demoRevision;
         return new Promise(resolve => {
             let proc;
             try {
@@ -2595,7 +2692,7 @@ class Lifeprint extends Desklet.Desklet {
                 let ok = false;
                 try {
                     const [,out,err] = p.communicate_utf8_finish(res);
-                    if (this.dead || this.p('demo') !== demo) return;
+                    if (this.dead || this.demoRevision !== revision || this.p('demo') !== demo) return;
                     if (!p.get_successful()) {
                         this._notice((err || 'Command failed.').trim().slice(0,250));
                         return;
@@ -2831,13 +2928,16 @@ class Lifeprint extends Desklet.Desklet {
         const currentYear = Math.max(MIN_YEAR, Number((this.today || this._today()).slice(0,4)));
         const y = this._clampYear(this.year || this.p('display-year'), currentYear);
         const origin = (typeof tabOverride === 'string' && tabOverride) ? tabOverride : this._activeTab();
-        const tab = origin==='today'?'life':origin;
+        const languages=origin==='heatmaps' && this.selected?.src==='languages';
+        const tab = origin==='today' || languages ? 'life' : origin;
         const today=this.today || this._today();
         const day=origin==='today'?today:this._workDay();
         const anchor=day>today && tab!=='schedule'?today:day;
         const context={day:anchor};
         let preset='30d', year=y;
-        if (tab==='heatmaps') {
+        if (languages) {
+            Object.assign(context,{languages:true,start:this.selected.day,end:this.selected.day});
+        } else if (tab==='heatmaps') {
             const range=this.calendarRange || Calendar.rangeFor('year',anchor);
             if (range.mode==='year') preset='year';
             else Object.assign(context,{start:range.start,end:range.end});
@@ -3216,7 +3316,7 @@ class Lifeprint extends Desklet.Desklet {
         const sectionGap = this.p('section-gap');
         const rowGapPx = Math.ceil(Math.round(sectionGap*density)*ui);
         const fontCss = Math.max(9,Math.round(this.p('font-size')*density));
-        const headPx = (this.p('show-headings') || this.p('show-stats') || items[0] === 'summary')
+        const headPx = (this.p('show-headings') || this.p('show-stats') || ['summary','languages'].includes(items[0]))
             ? Math.ceil((fontCss*1.55 + 4)*ui)
             : 0;
         const headerPx = Math.ceil(TOOLBAR_HEIGHT*ui);
@@ -3344,6 +3444,12 @@ class Lifeprint extends Desklet.Desklet {
 
         const metrics = this._summaryMetrics(mode);
         const items = enabled ? this._gridItems(metrics) : [];
+        const practiceView = items[0]==='languages' ? this.p('overview-view') : null;
+        if (practiceView) {
+            const practice = demo ? this.demoSources.practice : this.snap?.practice;
+            if (this.practiceCache?.practice!==practice || this.practiceCache?.filter!==practiceView)
+                this.practiceCache=practiceData(practice,practiceView);
+        }
         if (this.selected && (!items.includes(this.selected.src) || this.selected.day < range.start || this.selected.day > range.end))
             this._closeDetails();
         const grid = resolveGrid(items.length,this.p('grid-columns'),this.p('grid-rows'));
@@ -3587,7 +3693,7 @@ class Lifeprint extends Desklet.Desklet {
             ? Math.ceil(this.noticeLabel.get_preferred_height(content)[1] + 10*ui) : 0;
         // All sources and the summary share a header baseline, even when only
         // one source has a total or a connection warning to display.
-        const headings = showHeadLine || items.some(id=>id!=='summary' && id!=='combined' &&
+        const headings = showHeadLine || Boolean(practiceView) || items.some(id=>id!=='summary' && id!=='combined' &&
             this._sourceNeedsAttention(this.dataSources[id]));
         const lineHeight = headings ? Math.ceil(Math.max(18,fontCss*1.45)*ui) : 0;
         const headingReserve = lineHeight ? lineHeight+Math.ceil(2*ui) : 0;
@@ -3600,11 +3706,12 @@ class Lifeprint extends Desklet.Desklet {
             this.heatPane.set_width(plot*cols+(cols-1)*colGapPx);
             setStyle(this.heatPane,'spacing:'+Math.round(sectionGap*density)+'px;');
         }
-        const heatKey = JSON.stringify([arrangement,range,plot,scale,stretch,showAxes,maxChartHeight,font,
+        const heatKey = JSON.stringify([arrangement,practiceView,range,plot,scale,stretch,showAxes,maxChartHeight,font,
             theme.id,metrics,this.today,this.snap?.today,this.p('show-headings'),this.p('show-stats'),
             this.p('cell-size'),this.p('cell-gap'),this.p('radius'),this.p('tooltips'),
-            items.map(src=>src==='summary'?null:this.p('color-'+src))]);
-        if (this.heatKey===heatKey && this.heatSources===this.dataSources) {
+            items.map(src=>src==='summary'||src==='languages'?null:this.p('color-'+src))]);
+        if (this.heatKey===heatKey && this.heatSources===this.dataSources &&
+            (!practiceView || this.heatPractice===this.practiceCache)) {
             this._syncDayMarks();
             if (this.selected && this.p('click-behavior')==='detail') this._renderDayPopup();
             return;
@@ -3614,7 +3721,8 @@ class Lifeprint extends Desklet.Desklet {
             if (src === 'summary') continue;
             const row = this.rows[src];
             row.box.set_width(plot);
-            const data = this.dataSources[src] || {};
+            const language = src==='languages';
+            const data = language ? this.practiceCache : this.dataSources[src] || {};
             const allDays = data.days || {};
             const stats = data.years?.[this.year] || FLAT_STATS;
             const today = sourceToday(src,data,this.today,this.snap?.today);
@@ -3627,19 +3735,20 @@ class Lifeprint extends Desklet.Desklet {
                     days[day] = n === 0 && (data.task_counts?.[day] > 0 || data.study_minutes?.[day] > 0) ? 1 : n;
                 }
             }
-            const accent = Themes.effectiveAccent(theme, color(this.p('color-' + src)));
+            const accent = Themes.effectiveAccent(theme, color(language ? '#58bfc4' : this.p('color-' + src)));
             const colorCSS = theme.binaryOnly ? theme.inkHex : ('rgb(' + accent.map(v => Math.round(v*255)).join(',') + ')');
             const dotSharp = ['bw_pattern', 'brutalist', 'pixel', 'chamfer'].includes(theme.cellShape);
             setStyle(row.dot, `background-color:${colorCSS}; border-radius:${dotSharp ? 0 : 6}px;`);
-            row.identity.visible = this.p('show-headings');
+            row.identity.visible = language || this.p('show-headings');
+            if (language) this._practiceHeader(row,plot,ui,fontCss,practiceView);
             const known = hasHistory(src,data) || Boolean(stats.active);
             const counts = this.p('show-stats') && known;
             const state = STATUS[data.status] || STATUS.pending;
             const needsAttention = src !== 'combined' && this._sourceNeedsAttention(data);
-            const totals = preview ? stats : rangeTotals(data,elapsed);
+            const totals = preview && !language ? stats : rangeTotals(data,elapsed);
             const total = src === 'activitywatch' ? (!preview && !totals.recorded ? '—' : computerTime(totals.total)) :
                 src === 'combined' ? quantity(totals.active,'active day') : quantity(totals.total,UNIT[src]);
-            row.total.set_text(counts ? total : needsAttention ? state : '');
+            row.total.set_text(counts ? total : language && !known && this.p('show-stats') ? 'No attempts yet' : needsAttention ? state : '');
             row.line.visible = headings;
             row.line.set_height(lineHeight);
             const values = range.mode !== 'year' ? Object.fromEntries(dates.map(day => [day,weekCellValue(src,data,day,today,known)])) : null;
@@ -3665,6 +3774,7 @@ class Lifeprint extends Desklet.Desklet {
         }
 
         this.heatKey=heatKey;
+        this.heatPractice=this.practiceCache;
         this.heatSources=this.dataSources;
         if (this.selected && this.p('click-behavior') === 'detail') this._renderDayPopup();
     }
@@ -3764,6 +3874,7 @@ class Lifeprint extends Desklet.Desklet {
         const data = this.dataSources[src] || {};
         const today = sourceToday(src,data,this.today,this.snap?.today);
         if (day > today) return 'Future date';
+        if (src==='languages') return practiceInfo(this.practiceCache,day);
         if (src !== 'activitywatch' && !hasHistory(src,data) && !detail?.count) return 'No data yet';
         return dayQuantity(src,day,data,detail);
     }
@@ -3880,7 +3991,7 @@ class Lifeprint extends Desklet.Desklet {
                 this.detailBox.ease({opacity:255,duration:100,mode:Clutter.AnimationMode.EASE_OUT_QUAD});
             }
         }
-        if (opening && this.detailResponse) return;
+        if (src==='languages' || (opening && this.detailResponse)) return;
         const snapshot=this.snap;
         if (!this.p('demo') && day <= this.today) this._ctl(['day',src,day,'--journal-note'],response => {
             if (this.dead || this.p('demo') || this.detailTicket !== ticket) return;
@@ -3935,7 +4046,7 @@ class Lifeprint extends Desklet.Desklet {
         const summary=context?.summary;
         this.detailProgress.visible=!!summary;
         if (summary) UI.dayProgress(this.detailProgress,summary,(...args)=>this._openWorkspace(...args));
-        const shown=sources.filter(s=>!context || s!=='super_productivity' || s===src ||
+        const shown=src==='languages' ? [] : sources.filter(s=>!context || s!=='super_productivity' || s===src ||
             details[s]?.entries || this.dataSources[s]?.last_error);
         const totalsKey=JSON.stringify(shown.map(s=>[s,context?.colors[s]]));
         if (this.detailTotals.contentKey!==totalsKey) {
@@ -3947,11 +4058,19 @@ class Lifeprint extends Desklet.Desklet {
         }
         shown.forEach((s,i)=>this.detailTotalRows[i].updateValue(this._dayInfo(s,day,details[s])));
 
-        const recordsKey=JSON.stringify([src,this.snap?.timezone,details]);
+        const practice = src==='languages' ? this.practiceCache.practice : null;
+        const recordsKey=JSON.stringify([src,this.snap?.timezone,details,src==='languages' && day,
+            practice && PRACTICE_KEYS.slice(1).map(k=>practice[k]?.[day])]);
         if (this.detailRecords.contentKey!==recordsKey) {
             this.detailRecords.hide();
             this.detailRecords.destroy_all_children();
-            this._fillDayRecords(src,details);
+            if (src==='languages') {
+                this.detailRecords.add_actor(label('Language practice','lp-heading lp-records-title'));
+                for (const key of PRACTICE_KEYS.slice(1))
+                    UI.fact(this.detailRecords,PRACTICE[key],practice?.[key]?.[day] ? quantity(practice[key][day],'attempt') : '—');
+                if (day<=this.today)
+                    UI.add(this.detailRecords,UI.detailAction('View results ›','Open language results for this date',()=>this._openStats()));
+            } else this._fillDayRecords(src,details);
             this.detailRecords.visible=this.detailRecords.get_n_children()>0;
             this.detailRecords.contentKey=recordsKey;
         }

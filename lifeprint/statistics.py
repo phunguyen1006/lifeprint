@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from .config import CORE, SOURCES, file_lock, get_zone, now, thresholds, write_json
 from .focus import state, task_totals, work_days
 from .workspace import completion_day, local_calendar
-from .database import anki_days, effective, local_day, productivity_days
+from .database import anki_days, effective, local_day, productivity_days, source_revisions
 
 COMPUTER_TIME_CUTS = [120, 240, 360]
 
@@ -53,7 +53,7 @@ def summarize(days, year, today, active_days=None):
             "month": sum(n for d, n in selected.items() if d[:7] == end.isoformat()[:7])}
 
 
-def schedule_snapshot(db, cfg, today):
+def schedule_snapshot(db, cfg, today, *, definitions=None):
     win_start = (today - timedelta(days=90)).isoformat()
     win_end = (today + timedelta(days=120)).isoformat()
     gcal_state = db.execute("SELECT status,last_sync_completed,last_error,note FROM sync_state WHERE source='gcal'").fetchone()
@@ -67,13 +67,13 @@ def schedule_snapshot(db, cfg, today):
         (win_start, win_end),
     ).fetchall()
     blocks, local_events = local_calendar(db, date.fromisoformat(win_start), date.fromisoformat(win_end),
-                                          today, get_zone(cfg["timezone"]))
+                                          today, get_zone(cfg["timezone"]), definitions)
     counts = {}
     events = []
     for r in rows:
         counts[r["calendar_id"]] = counts.get(r["calendar_id"], 0) + 1
         meta = {}
-        raw_meta = r["meta_json"] if "meta_json" in r.keys() else "{}"
+        raw_meta = r["meta_json"]
         if raw_meta:
             try:
                 parsed = json.loads(raw_meta)
@@ -92,7 +92,7 @@ def schedule_snapshot(db, cfg, today):
             "allDay": bool(r["all_day"]),
             "loc": r["location"],
             "url": r["url"],
-            "desc": r["description"] if "description" in r.keys() else "",
+            "desc": r["description"],
         }
         if r["linked_task"]:
             ev_obj["taskId"] = r["linked_task"]
@@ -151,15 +151,20 @@ def tasks_snapshot(db, cfg, today):
                 api_state.update(parsed)
         except ValueError:
             pass
-    pending_rows = db.execute("SELECT seq, task_id, op, state, error, target_url FROM sp_pending_ops ORDER BY seq").fetchall()
+    from .sp_scope import PENDING, provider_scope
+    scope = provider_scope(cfg)
+    changes = db.execute(PENDING + " ORDER BY o.seq").fetchall()
+    pending_rows = [r for r in changes if r["scope"] == scope and r["target_url"] == cfg["sp-api-url"]]
     pending_ids = {r["task_id"] for r in pending_rows}
     pending_count = len(pending_rows)
     attention = []
-    for row in pending_rows:
-        mismatched = row["target_url"] not in ("", cfg["sp-api-url"])
+    for row in changes:
+        if row["scope"] and row["scope"] != scope:
+            continue
+        mismatched = not row["scope"] or row["target_url"] != cfg["sp-api-url"]
         if row["state"] == "attention" or mismatched:
             attention.append({"seq": row["seq"], "task_id": row["task_id"], "op": row["op"],
-                              "error": "This change belongs to another Super Productivity URL."
+                              "error": "Review this change before reconnecting its original Super Productivity source."
                               if mismatched else row["error"]})
 
     proj_rows = db.execute(
@@ -232,11 +237,13 @@ def tasks_snapshot(db, cfg, today):
     }
 
 
-def habits_snapshot(db, cfg, today, source_days=None):
+def habits_snapshot(db, cfg, today, source_days=None, *, definitions=None):
     from .habits import due, rows, streaks
     items, archived = [], []
     key = today.isoformat()
-    for h in rows(db, key, source_days, get_zone(cfg["timezone"])):
+    if definitions is None:
+        definitions = rows(db, key, source_days, get_zone(cfg["timezone"]))
+    for h in definitions:
         p = h["prefs"]
         if not h["is_enabled"]:
             if h["source"] == "local" or p.get("archived"):
@@ -266,7 +273,7 @@ def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
     cached = None
     if cache is not None:
         revision = db.execute("SELECT revision FROM analytics_revisions WHERE domain='heatmaps'").fetchone()[0]
-        key = (revision, today, local_day(instant, zone, cfg["anki-rollover"]), str(zone),
+        key = (db, revision, today, local_day(instant, zone, cfg["anki-rollover"]), str(zone),
                tuple(cfg["thresholds-" + s] for s in SOURCES))
         if cache.get("key") == key:
             cached = cache["derived"]
@@ -330,14 +337,42 @@ def heatmaps_snapshot(db, cfg, moment=None, *, cache=None):
 
 def snapshot(db, cfg, moment=None, *, cache=None):
     data = heatmaps_snapshot(db, cfg, moment, cache=cache)
+    from .languages import daily_practice
+    if cache is None:
+        practice = daily_practice(db, data["today"])
+    else:
+        if cache.get("practice_key") != cache["key"]:
+            cache["practice"] = daily_practice(db, data["today"])
+            cache["practice_key"] = cache["key"]
+        practice = cache["practice"]
     today = date.fromisoformat(data["today"])
+    from . import habits, routines
     from .planner import desktop_data
+    zone = get_zone(cfg["timezone"])
     tasks = tasks_snapshot(db, cfg, today)
+    sources = {k: v["days"] for k, v in data["sources"].items()}
+    sources["focus"] = tasks["workMinutes"]
+    previous = cache.get("metrics", {}) if cache is not None else {}
+    current = {}
+
+    def reuse(key, compute):
+        # Keep only filters still in use, for this connection and the latest poll.
+        key = (db, key)
+        current[key] = previous[key] if key in previous else compute()
+        return current[key]
+
+    metrics = routines.Measurements(db, data["today"], zone, sources=sources,
+                                    reuse=reuse if cache is not None else None)
+    definitions = habits.rows(db, data["today"], zone=zone, metrics=metrics)
+    planner = desktop_data(db, today, zone, tasks, definitions, metrics)
+    if cache is not None:
+        cache["metrics"] = current
     return {**data,
-            "planner": desktop_data(db, today, get_zone(cfg["timezone"]), tasks),
-            "schedule": schedule_snapshot(db, cfg, today),
+            "practice": practice,
+            "planner": planner,
+            "schedule": schedule_snapshot(db, cfg, today, definitions=definitions),
             "tasks": tasks,
-            "habits": habits_snapshot(db, cfg, today, {k: v["days"] for k, v in data["sources"].items()}),
+            "habits": habits_snapshot(db, cfg, today, definitions=definitions),
             "auto_sync": cfg["auto-sync"], "enabled": cfg["enabled"]}
 
 
@@ -355,7 +390,8 @@ def publish(db, paths, cfg, *, data_changed=True, cache=None):
             if any(h.get("block") for h in habits) or state(db, "time_blocks", []):
                 revisions["schedule"] = [revisions["schedule"], revisions["habits"], revisions["tasks"]]
             # Include connection transitions without invalidating on every successful poll.
-            revisions["tasks"] = [revisions["tasks"], obj["tasks"]["apiConnected"], obj["tasks"]["currentTaskId"]]
+            revisions["tasks"] = [revisions["tasks"], obj["tasks"]["apiConnected"], obj["tasks"]["currentTaskId"],
+                                  list(source_revisions(db, "super_productivity").get("super_productivity", ()))]
             revisions["heatmaps"] = [revisions["heatmaps"], [obj["sources"][s]["status"] for s in SOURCES]]
         finally:
             db.rollback()

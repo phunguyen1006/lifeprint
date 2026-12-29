@@ -4,12 +4,13 @@ import os
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from itertools import groupby
 from pathlib import Path
 
 from .config import file_lock, get_zone, now
 from .english_migration import migrate_text
 
-VERSION = 10
+VERSION = 11
 BASE = """
 CREATE TABLE activity_events (
   id INTEGER PRIMARY KEY, stream TEXT NOT NULL, external_id TEXT NOT NULL,
@@ -150,6 +151,93 @@ UPSERT = """ ON CONFLICT(stream,external_id) DO UPDATE SET
           excluded.title,excluded.url,excluded.metadata_json)"""
 
 
+def _install_measurements(db):
+    """Mark both sides of edits, including re-dating and retired Anki reviews."""
+    db.execute("""CREATE TABLE stream_revisions (
+        stream TEXT PRIMARY KEY, revision INTEGER NOT NULL) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE anki_dirty (
+        stream TEXT, day TEXT, PRIMARY KEY(stream,day)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE anki_daily (
+        stream TEXT, day TEXT, kind TEXT, deck TEXT, reviews INTEGER,
+        elapsed_ms INTEGER, study_minutes INTEGER, PRIMARY KEY(stream,day,kind,deck)
+    ) WITHOUT ROWID""")
+    for event, sides in (("INSERT", ("NEW",)), ("DELETE", ("OLD",)), ("UPDATE", ("OLD", "NEW"))):
+        body = ""
+        for side in sides:
+            body += f"""
+                INSERT INTO stream_revisions VALUES ({side}.stream,1)
+                    ON CONFLICT(stream) DO UPDATE SET revision=revision+1;
+                INSERT INTO anki_dirty SELECT {side}.stream,{side}.local_date
+                    WHERE {side}.stream GLOB 'anki:*' OR {side}.stream='import:anki'
+                    ON CONFLICT DO NOTHING;
+            """
+        db.execute(f"CREATE TRIGGER metrics_{event} AFTER {event} ON activity_events BEGIN {body} END")
+        db.execute(f"""CREATE TRIGGER revision_history_{event} AFTER {event} ON routine_history
+                    BEGIN UPDATE analytics_revisions SET revision=revision+1 WHERE domain='tasks'; END""")
+    db.execute("""INSERT INTO anki_dirty SELECT DISTINCT stream,date FROM daily_counts
+                  WHERE stream GLOB 'anki:*' OR stream='import:anki'""")
+
+
+def _refresh_anki(db):
+    # Keep JSON functions out of triggers for older SQLite with trusted_schema=OFF.
+    if not db.execute("SELECT 1 FROM anki_dirty LIMIT 1").fetchone():
+        return
+    db.execute("DELETE FROM anki_daily WHERE (stream,day) IN (SELECT stream,day FROM anki_dirty)")
+    db.execute("""INSERT INTO anki_daily
+        SELECT e.stream,e.local_date,e.kind,coalesce(json_extract(e.metadata_json,'$.deck'),''),
+               sum(e.activity_count),sum(json_extract(e.metadata_json,'$.elapsed_ms')),
+               max(json_extract(e.metadata_json,'$.study_minutes'))
+        FROM anki_dirty d CROSS JOIN activity_events e
+        WHERE e.stream=d.stream AND e.local_date=d.day
+        GROUP BY 1,2,3,4""")
+    db.execute("DELETE FROM anki_dirty")
+
+
+def anki_rows(db, stream, day=None):
+    """Read daily deck totals. Direct SQL edits outside transaction() can leave dirty days."""
+    where = "stream=?" + (" AND day=?" if day is not None else "")
+    params = (stream, day) if day is not None else (stream,)
+    if ((stream.startswith("anki:") or stream == "import:anki")
+            and not db.execute(f"SELECT 1 FROM anki_dirty WHERE {where} LIMIT 1", params).fetchone()):
+        return db.execute(f"""SELECT day,kind,deck,reviews,elapsed_ms,study_minutes
+                              FROM anki_daily WHERE {where} ORDER BY day,kind DESC""", params)
+    where = "stream=?" + (" AND local_date=?" if day is not None else "")
+    return db.execute(f"""SELECT local_date AS day,kind,coalesce(json_extract(metadata_json,'$.deck'),''),
+                          sum(activity_count),sum(json_extract(metadata_json,'$.elapsed_ms')),
+                          max(json_extract(metadata_json,'$.study_minutes'))
+                          FROM activity_events WHERE {where} GROUP BY 1,2,3 ORDER BY 1,2 DESC""", params)
+
+
+def anki_decks(db):
+    """Catalog uses the selected live stream, including names hidden by event precedence."""
+    row = db.execute("SELECT stream FROM source_config WHERE source='anki'").fetchone()
+    if not row or not row[0]:
+        return []
+    return sorted({r[2] for r in anki_rows(db, row[0]) if r[2]})
+
+
+def deck_days(db, query, today):
+    """Keep unknown days absent, including when live data masks an imported deck."""
+    active = db.execute("SELECT stream FROM source_config WHERE source='anki'").fetchone()
+    totals = {}
+    query = query.casefold()
+    for stream in ("import:anki", active[0] if active else ""):
+        if not stream:
+            continue
+        previous = None
+        for day, kind, deck, count, _, _ in anki_rows(db, stream):
+            if not "1970-01-01" <= day <= today:
+                continue
+            if previous != (day, kind):
+                totals.pop(day, None)
+                previous = (day, kind)
+            if deck:
+                name = deck.casefold()
+                match = name == query or name.startswith(query + "::")
+                totals[day] = totals.get(day, 0) + (count if match else 0)
+    return totals
+
+
 def connect(path):
     db = sqlite3.connect(path, timeout=15, isolation_level=None)
     db.row_factory = sqlite3.Row
@@ -253,6 +341,10 @@ def connect(path):
                     db.execute("""CREATE TABLE routine_history (
                         id TEXT PRIMARY KEY, done_on INTEGER, title TEXT, tags TEXT, parent_id TEXT)""")
                     db.execute("PRAGMA user_version=10")
+            if version < 11:
+                with transaction(db):
+                    _install_measurements(db)
+                    db.execute("PRAGMA user_version=11")
         return db
     except BaseException:
         db.close()
@@ -275,6 +367,8 @@ def transaction(db):
     db.execute("BEGIN IMMEDIATE")
     try:
         yield
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 11:
+            _refresh_anki(db)
         db.commit()
     except BaseException:
         db.rollback()
@@ -412,19 +506,37 @@ class Stage:
                         "(SELECT external_id FROM incoming)", (stream,))
 
 
-def effective_event_rows(db, source, start, end):
+def source_revisions(db, source=None):
+    """Provider and import revisions for the same two streams used in effective()."""
+    query = """SELECT c.source,c.stream,l.revision,i.revision FROM source_config c
+               LEFT JOIN stream_revisions l ON l.stream=c.stream
+               LEFT JOIN stream_revisions i ON i.stream='import:'||c.source"""
+    rows = db.execute(query) if source is None else db.execute(query+" WHERE c.source=?", (source,))
+    return {name: (stream, live, imported) for name, stream, live, imported in rows}
+
+
+def effective_event_rows(db, source, start, end, *, analytics=False):
     """Select the same stream and record kind that supply each displayed daily count."""
     scope = db.execute("SELECT stream FROM source_config WHERE source=?", (source,)).fetchone()
     active = scope[0] if scope else ""
+    # Most reports have just one source. Let events_by_day supply the order
+    # directly in that case instead of sorting a merged stream on disk.
+    imported = "import:" + source
+    has_imports = db.execute("SELECT 1 FROM daily_counts WHERE stream=? AND date BETWEEN ? AND ? LIMIT 1",
+                             (imported, start, end)).fetchone()
+    selection = "e.stream=?" if not has_imports else "e.stream IN (?, ?)"
+    streams = (active,) if not has_imports else (active, imported)
+    columns = ("e.activity_count,e.occurred_at_utc,e.kind,e.metadata_json,e.title,e.local_date"
+               if analytics else "e.*")
     return db.execute(
-        """SELECT e.* FROM activity_events e
-           WHERE e.stream IN (?, ?) AND e.local_date BETWEEN ? AND ?
+        f"""SELECT {columns} FROM activity_events e
+           WHERE {selection} AND e.local_date BETWEEN ? AND ?
              AND (e.stream=? OR NOT EXISTS (
                  SELECT 1 FROM daily_counts WHERE stream=? AND date=e.local_date))
              AND (e.kind='event' OR NOT EXISTS (
                  SELECT 1 FROM daily_counts WHERE stream=e.stream AND date=e.local_date AND kind='event'))
            ORDER BY e.local_date,e.occurred_at_utc,e.id""",
-        (active, "import:" + source, start, end, active, active),
+        (*streams, start, end, active, active),
     )
 
 
@@ -447,24 +559,17 @@ def anki_days(db, day=None):
     for stream in ("import:anki", active):
         if not stream:
             continue
-        sql = """SELECT local_date, kind, sum(activity_count),
-                        sum(coalesce(json_extract(metadata_json, '$.elapsed_ms'), 0)),
-                        count(json_extract(metadata_json, '$.elapsed_ms')),
-                        max(json_extract(metadata_json, '$.study_minutes'))
-                 FROM activity_events WHERE stream=?"""
-        params = [stream]
-        if day is not None:
-            sql += " AND local_date=?"
-            params.append(day)
-        sql += " GROUP BY local_date, kind ORDER BY local_date, kind DESC"
-        for d, kind, count, ms, ms_count, summary_minutes in db.execute(sql, params):
-            if kind == "event":
-                minutes = ms // 60_000 if ms_count else None
-            else:
-                minutes = summary_minutes if (
-                    type(summary_minutes) is int and summary_minutes >= 0
-                ) else None
-            totals[d] = (count, minutes)
+        for (d, kind), group in groupby(anki_rows(db, stream, day), key=lambda r: (r[0], r[1])):
+            count = 0
+            ms = summary = None
+            for _, _, _, reviews, elapsed, minutes in group:
+                count += reviews
+                if elapsed is not None:
+                    ms = (ms or 0) + elapsed
+                if type(minutes) is int and minutes >= 0:
+                    summary = max(summary or 0, minutes)
+            study = ms // 60_000 if ms is not None else None
+            totals[d] = (count, study if kind == "event" else summary)
     return totals
 
 

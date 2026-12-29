@@ -23,6 +23,7 @@ DOCS = {"LICENSE", "README.md"}
 TOP_FILES = DOCS | {"DESIGN.md", "AGENTS.md", "CONTRIBUTING.md", ".gitignore", "scripts/lifeprintctl", "systemd/lifeprint.service"}
 SHIPPED_TYPES = {
     "lifeprint": {".py"}, "lifeprint/adapters": {".py"}, "lifeprint/analytics_engine": {".py"},
+    "lifeprint/bridge": {".js", ".html", ".css", ".png", ".json"},
     "lifeprint/ui": {".html"}, "lifeprint/ui/js": {".js"}, "lifeprint/ui/styles": {".css"},
     "lifeprint/ui/fonts": {".txt", ".woff2"}, "lifeprint/ui/vendor": {".js", ".txt"},
     DESK: {".js", ".json", ".css", ".svg", ".png", ".py"}, f"{DESK}/previews": {".png"},
@@ -53,8 +54,24 @@ def release_files(commit):
         files[name] = (int(mode, 8) & 0o777, oid)
     required = DOCS | {META, f"{DESK}/desklet.js", f"{DESK}/settings-schema.json",
                        "scripts/install.sh", "scripts/lifeprintctl", "lifeprint/__main__.py"}
-    if not required <= files.keys():
-        raise ValueError("The selected revision lacks required Lifeprint files.")
+    # Inspect the requested revision, even when packaging a tag from an older checkout.
+    manifest = "lifeprint/bridge/manifest.json"
+    def content(path):
+        return git("cat-file", "blob", files[path][1]) if path in files else b""
+    if (manifest in files or "lifeprint/bridge_host.py" in files or
+            b"lifeprint.bridge_host" in content("scripts/lifeprintctl") or
+            b"from .languages import" in content("lifeprint/statistics.py")):
+        from bridge_files import required_files
+        if manifest not in files:
+            raise ValueError("Missing Lifeprint Bridge manifest in the selected revision.")
+        required.update(required_files(content(manifest)))
+    if b"from install_profile import" in content("scripts/deploy.py"):
+        required.update({"scripts/install_profile.py", "scripts/bridge_files.py"})
+    if b"from .sp_scope import" in content("lifeprint/service.py"):
+        required.update({"lifeprint/sp_activity.py", "lifeprint/sp_scope.py"})
+    missing = required - files.keys()
+    if missing:
+        raise ValueError("Missing release files: " + ", ".join(sorted(missing)))
     return files
 
 
@@ -125,5 +142,5 @@ if __name__ == "__main__":
         if requested and args.tag and args.tag != "v" + requested:
             raise ValueError("LIFEPRINT_VERSION and --tag disagree.")
         package(args.tag or ("v" + requested if requested else None), args.output)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, ImportError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Lifeprint: {error}\n")

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ..database import Event, integer, valid_day
 from ..inputs import decode_json, read_input
-from .common import SyncError, name, signature
+from .common import SyncError, signature
 
 
 BACKUP_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}\.json")
@@ -39,35 +39,79 @@ def latest_backup(configured, paths):
     raise SyncError("needs_configuration", "Select a Super Productivity backups folder or a full JSON export.")
 
 
-def daily_totals(backup, checkpoint):
-    state = backup.get("data", backup)
-    # A full backup contains both archive tiers. A partial export must not erase cached days.
-    collections = (state["task"], state["archiveYoung"]["task"], state["archiveOld"]["task"])
+def valid_task_id(value):
+    return (isinstance(value, str) and 0 < len(value) <= 128 and value.strip() == value
+            and value.isprintable() and not value.casefold().startswith("pending:"))
+
+
+def task_work(task):
+    """None means no timeline was supplied. An explicit empty map clears the timeline."""
+    if task.get("subTaskIds") or task.get("subTasks"):
+        return []
+    if "timeSpentOnDay" not in task:
+        return None
+    durations = task["timeSpentOnDay"]
+    if not isinstance(durations, dict):
+        raise ValueError("Invalid Super Productivity timeline.")
+    project = str(task.get("projectId") or "INBOX_PROJECT")
+    rows = []
+    for day, duration in durations.items():
+        if integer(duration) > 86_400_000:
+            raise ValueError("Invalid Super Productivity duration.")
+        rows.append((task["id"], valid_day(day), duration, project))
+    return rows
+
+
+def backup_tasks(backup, checkpoint=lambda: None):
+    """Validate all supplied tiers before reconciliation. Prefer active, normalized copies."""
+    state = backup.get("data", backup) if isinstance(backup, dict) else None
+    if not isinstance(state, dict):
+        raise ValueError("Invalid Super Productivity backup.")
     tasks = {}
-    for collection in collections:
-        entities = collection["entities"]
-        ids = collection.get("ids")
-        if not isinstance(entities, dict) or (ids is not None and
-                (not isinstance(ids, list) or set(ids) != entities.keys())):
+    complete = True
+    for tier in (None, "archiveYoung", "archiveOld"):
+        if tier and tier not in state:
+            complete = False
+            continue
+        group = state[tier] if tier else state
+        collection = group.get("task") if isinstance(group, dict) else None
+        entities = collection.get("entities") if isinstance(collection, dict) else None
+        ids = collection.get("ids") if isinstance(collection, dict) else None
+        if (not isinstance(entities, dict) or (ids is not None and (
+                not isinstance(ids, list) or len(ids) != len(entities) or set(ids) != entities.keys()))):
             raise ValueError("Invalid Super Productivity task collection.")
-        pending = deque(entities.values())
+        pending = deque((tid, task, None) for tid, task in entities.items())
         while pending:
             checkpoint()
-            task = pending.popleft()
-            # Active tasks take precedence over archived copies. Within each tier,
-            # normalized entities precede subtask copies embedded in archived parents.
-            tasks.setdefault(name(task["id"]), task)
-            pending.extend(task.get("subTasks") or [])
+            tid, task, parent = pending.popleft()
+            if (not isinstance(task, dict) or not valid_task_id(task.get("id"))
+                    or (parent is None and task["id"] != tid)):
+                raise ValueError("Invalid Super Productivity task ID.")
+            if parent:
+                task = {**task, "parentId": task.get("parentId") or parent["id"],
+                        "projectId": task.get("projectId") or parent.get("projectId")}
+            tasks.setdefault(task["id"], task)
+            children = task.get("subTasks", [])
+            if not isinstance(children, list) or not isinstance(task.get("subTaskIds", []), list):
+                raise ValueError("Invalid Super Productivity subtasks.")
+            pending.extend((None, child, task) for child in children)
 
+    for task in tasks.values():
+        if not task.get("projectId") and task.get("parentId"):
+            task["projectId"] = tasks.get(task["parentId"], {}).get("projectId")
+    return list(tasks.values()), complete
+
+
+def daily_totals(backup, checkpoint):
+    tasks, complete = backup_tasks(backup, checkpoint)
+    if not complete:
+        raise ValueError("A full Super Productivity backup is required.")
     milliseconds = Counter()
     task_counts = Counter()
-    for task in tasks.values():
+    for task in tasks:
         checkpoint()
-        if task.get("subTaskIds") or task.get("subTasks"):
-            continue
-        for day, duration in (task.get("timeSpentOnDay") or {}).items():
-            if integer(duration) > 0:
-                day = valid_day(day)
+        for _, day, duration, _ in task_work(task) or ():
+            if duration > 0:
                 milliseconds[day] += duration
                 task_counts[day] += 1
     return {day: (total // 60_000, task_counts[day]) for day, total in milliseconds.items()}

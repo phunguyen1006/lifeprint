@@ -76,13 +76,11 @@ def earliest_recorded_date(sources_data: dict, selected_sources: list[str], toda
     floor = date(MIN_YEAR, 1, 1)
     for src in selected_sources:
         days_map = (sources_data.get(src) or {}).get("days") or {}
-        for d_str, val in days_map.items():
-            if int(val or 0) <= 0 and src != "activitywatch":
-                continue
+        for d_str in days_map:
+            # A zero-only import still establishes the first observed date.
             d = _parse_iso_date(d_str)
-            if d and d <= today:
-                if earliest is None or d < earliest:
-                    earliest = d
+            if d and d <= today and (earliest is None or d < earliest):
+                earliest = d
         if src == "anki":
             for d_str, val in ((sources_data.get("anki") or {}).get("study_minutes") or {}).items():
                 if (val or 0) > 0:

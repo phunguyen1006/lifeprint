@@ -24,7 +24,9 @@ If installing from a release archive, extract `lifeprint-vX.Y.Z.tar.gz`, enter t
 | User service | `~/.config/systemd/user/lifeprint.service` |
 | Fallback autostart entry | `~/.config/autostart/lifeprint.desktop` |
 
-Absolute `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` overrides are respected. Re-running `./scripts/install.sh` upgrades an existing installation in place: it verifies ownership markers, backs up previous program files under `~/.local/share/lifeprint/backups/`, migrates the SQLite schema cleanly, restarts the background service, and reloads the Cinnamon desklet.
+Absolute `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` overrides are respected. Re-running `./scripts/install.sh` upgrades an existing installation in place. The installer verifies ownership markers, saves previous program files under `~/.local/share/lifeprint/backups/`, and tests the migration and snapshot on a private SQLite copy before activating the update. Allow free space for a database copy and a pre-migration backup. A busy database can delay or cancel installation. After a successful switch the installer restarts the background service and reloads the Cinnamon desklet.
+
+When Google Chrome has already run, installation registers the optional [Bridge](BRIDGE.md) native host. If Chrome is installed later, run the installer again to enable that integration.
 
 ## Adding the Desklet to the Desktop
 
@@ -73,7 +75,9 @@ PY
 systemctl --user start lifeprint.service
 ```
 
-To uninstall while keeping your database, backups, and settings:
+Relative paths for backup, import and export use the directory where you invoke the command. Choose a folder outside the managed app tree. Older launchers could put relative files beside the executable. Normal removal saves unknown regular files in that directory under `~/.local/share/lifeprint/backups/`.
+
+To uninstall while keeping your database, backups, and settings, run the following command.
 
 ```bash
 cd lifeprint

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -14,14 +15,23 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+if __package__:
+    from .bridge_files import verify_bridge
+    from .install_profile import prepare_profile
+else:
+    from bridge_files import verify_bridge
+    from install_profile import prepare_profile
+
 ROOT = Path(__file__).resolve().parents[1]
 UUID = "lifeprint@phu"
 UNIT = "lifeprint.service"
 MARK = "X-Lifeprint-Managed"
+BRIDGE_NAME = "com.lifeprint.bridge"
+BRIDGE_ORIGIN = "chrome-extension://fepogmdejphajjmikppglabjgioiolki/"
 
 
-def run(args, **kw):
-    return subprocess.run(args, capture_output=True, text=True, timeout=35, **kw)
+def run(args, *, timeout=35, **kw):
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout, **kw)
 
 
 def require_run(args, **kw):
@@ -76,12 +86,17 @@ class Install:
         self.desk = self.share / "cinnamon/desklets" / UUID
         self.unit = self.conf / "systemd/user" / UNIT
         self.auto = self.conf / "autostart/lifeprint.desktop"
+        self.host = self.conf / "google-chrome/NativeMessagingHosts" / (BRIDGE_NAME + ".json")
         self.env = {**os.environ, "XDG_CONFIG_HOME": str(self.conf), "XDG_DATA_HOME": str(self.share),
                     "XDG_CACHE_HOME": str(self.cache)}
         self.backup_dir = self.data / "backups" / datetime.now().strftime("install-%Y%m%d-%H%M%S-%f")
 
     def control(self, *args):
         return require_run([self.cli, *args], env=self.env)
+
+    def host_manifest(self):
+        return {"name": BRIDGE_NAME, "description": "Lifeprint Bridge", "type": "stdio",
+                "path": str(self.cli), "allowed_origins": [BRIDGE_ORIGIN]}
 
     def preflight(self):
         for lib in ("sqlite3", "zoneinfo"):
@@ -104,6 +119,11 @@ class Install:
     def owned(self, target):
         if target.is_symlink() or not target.exists() or target.stat().st_uid != os.getuid():
             return False
+        if target == self.host:
+            try:
+                return target.is_file() and json.loads(target.read_text()) == self.host_manifest()
+            except (OSError, ValueError):
+                return False
         if target.is_dir():
             marker = target / ".lifeprint-owned"
             return (not marker.is_symlink() and marker.is_file() and marker.stat().st_size == len(UUID) + 1 and
@@ -135,13 +155,15 @@ class Install:
                      self.data / "lifeprint.sqlite3-shm", self.data / "lifeprint.migration.lock",
                      config / "config.json", config / "last-valid.json", config / "config.lock",
                      cache / "snapshot.json", cache / "service.json", cache / "diagnostics.json", cache / "daemon.lock"):
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 private_mode(path)
-            except FileNotFoundError:
-                pass
 
     def install_files(self, journal_vault, readest_path=None):
-        for dest in (self.app,self.desk,self.unit,self.auto):
+        verify_bridge(ROOT)
+        targets = [self.app, self.desk, self.unit]
+        if self.stage or self.host.parent.parent.is_dir():
+            targets.append(self.host)
+        for dest in (*targets, self.auto):
             self.guard(dest)
         self.prepare_storage()
         init_args = ["init"]
@@ -155,11 +177,11 @@ class Install:
             init_args += ["--journal-vault", str(journal_vault)]
         if readest_path is not None:
             init_args += ["--readest-path", str(readest_path)]
-        for dest in (self.app,self.desk,self.unit):
+        for dest in targets:
             dest.parent.mkdir(parents=True,exist_ok=True)
         with contextlib.ExitStack() as stack:
             files = []
-            for dest in (self.app,self.desk,self.unit):
+            for dest in targets:
                 tmpdir = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=dest.parent)))
                 fresh = tmpdir / dest.name
                 if dest == self.app:
@@ -167,9 +189,15 @@ class Install:
                     shutil.copytree(ROOT / "lifeprint", fresh / "lifeprint", symlinks=True,
                                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
                     shutil.copy2(ROOT / "scripts/lifeprintctl", fresh / "lifeprintctl", follow_symlinks=False)
+                    prepared_cli = fresh / "lifeprintctl"
+                    verify_bridge(fresh)
+                    if self.host in targets:
+                        (fresh / ".bridge-registered").touch()
                 elif dest == self.desk:
                     shutil.copytree(ROOT / "desklet" / UUID, fresh, symlinks=True,
                                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+                elif dest == self.host:
+                    fresh.write_text(json.dumps(self.host_manifest(), indent=2) + "\n")
                 else:
                     unit = (ROOT / "systemd" / UNIT).read_text()
                     unit = "# " + MARK + "\n" + unit
@@ -194,29 +222,17 @@ class Install:
                     self.copy_backup(dest)
                 files.append((dest, fresh, tmpdir / "previous"))
             previous_service = False
-            if not self.stage and self.cli.exists():
-                if self.bus() and run(["systemctl","--user","is-active","--quiet",UNIT]).returncode == 0:
-                    require_run(["systemctl","--user","stop",UNIT])
-                    previous_service = True
-                else:
-                    previous_service = self.stop_fallback()
-            applied = []
             try:
-                for dest, fresh, old in files:
-                    if dest.exists():
-                        dest.rename(old)
-                    applied.append((dest,old))
-                    fresh.rename(dest)
-                print(self.control(*init_args))
-                if journal_vault is not None:
-                    print(self.control("sync", "journal"))
-                if readest_path is not None:
-                    print(self.control("sync", "readest"))
+                if not self.stage and self.cli.exists():
+                    if self.bus() and run(["systemctl","--user","is-active","--quiet",UNIT]).returncode == 0:
+                        previous_service = True
+                        # The unit allows 95 seconds for a sync to stop cleanly.
+                        require_run(["systemctl","--user","stop",UNIT], timeout=110)
+                    else:
+                        previous_service = self.stop_fallback()
+                with prepare_profile(self, prepared_cli, init_args, require_run) as (settings, commit):
+                    activate_files([*files, *settings], commit)
             except BaseException:
-                for dest,old in reversed(applied):
-                    if dest.is_dir(): shutil.rmtree(dest)
-                    else: dest.unlink(missing_ok=True)
-                    if old.exists(): old.rename(dest)
                 if previous_service:
                     self.start()
                 raise
@@ -249,7 +265,7 @@ class Install:
             was_active = run(["systemctl","--user","is-active","--quiet",UNIT]).returncode == 0
             require_run(["systemctl","--user","enable","--now",UNIT])
             if was_active:
-                require_run(["systemctl","--user","restart",UNIT])
+                require_run(["systemctl","--user","restart",UNIT], timeout=110)
             require_run(["systemctl","--user","is-active",UNIT])
             if self.owned(self.auto): self.auto.unlink()
             print("systemd: active,",require_run(["systemctl","--user","is-enabled",UNIT]))
@@ -372,8 +388,18 @@ class Install:
         if not self.stage:
             self.activation(False)
             if self.bus() and self.unit.exists():
-                require_run(["systemctl","--user","disable","--now",UNIT])
+                require_run(["systemctl","--user","disable","--now",UNIT], timeout=110)
             self.stop_fallback()
+        # Older launchers put relative exports and backups beside lifeprintctl.
+        # Rescue unrecognized top-level files before normal removal, regardless of suffix.
+        if not purge and self.app.is_dir():
+            for file in self.app.iterdir():
+                if file.name not in (".lifeprint-owned", ".bridge-registered", "lifeprintctl", "lifeprint") and (
+                        file.is_file() and not file.is_symlink()):
+                    self.copy_backup(file)
+                    print("Preserved file in", self.backup_dir)
+        if self.owned(self.host):
+            self.host.unlink()
         for dst in (self.unit,self.auto): dst.unlink(missing_ok=True)
         for dst in (self.app,self.desk):
             if dst.exists(): shutil.rmtree(dst)
@@ -392,6 +418,13 @@ class Install:
             if not p.is_file() or p.is_symlink():
                 raise RuntimeError("Missing installation file: " + str(p))
             print("OK   ", p)
+        verify_bridge(self.app)
+        if self.stage or (self.app / ".bridge-registered").exists() or self.host.exists():
+            if not self.owned(self.host):
+                raise RuntimeError("Invalid Lifeprint Bridge registration.")
+            print("Chrome native host:", self.host)
+        elif self.host.parent.parent.is_dir():
+            print("Chrome was detected after installation. Reinstall to enable the optional Bridge.")
         for mod in ("analytics.py", "charts.py", "stats_ui.py", "inputs.py", "adapters/anki_auth.py",
                     "ui/index.html", "ui/vendor/echarts.bundle.min.js"):
             if not (self.app / "lifeprint" / mod).is_file():
@@ -429,6 +462,25 @@ class Install:
         if not self.stage and self.bus():
             for query in ("is-active","is-enabled"):
                 print(query, require_run(["systemctl", "--user", query, UNIT]))
+
+
+def activate_files(files, commit):
+    """The app, desklet and settings roll back together if any rename or the database commit fails."""
+    applied = []
+    try:
+        for dest, fresh, old in files:
+            if dest.exists():
+                dest.rename(old)
+            applied.append((dest, fresh, old))
+            fresh.rename(dest)
+        commit()
+    except BaseException:
+        for dest, fresh, old in reversed(applied):
+            if dest.exists():
+                dest.rename(fresh)
+            if old.exists():
+                old.rename(dest)
+        raise
 
 
 def main():
@@ -471,5 +523,5 @@ def main():
 if __name__=="__main__":
     try:
         main()
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, ImportError, EOFError) as err:
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError, ImportError, EOFError) as err:
         sys.exit("Lifeprint: "+str(err))

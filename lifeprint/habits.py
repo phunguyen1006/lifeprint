@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from .config import get_zone, now
 from .workspace import task_values
-from .database import anki_days, effective, productivity_days, transaction, valid_day
+from .database import transaction, valid_day
 
 SOURCES = {"": ("Manual", ""), "readest": ("Readest", "min"), "anki": ("Anki", "reviews"),
            "github": ("GitHub", "commits"), "journal": ("Journal", "words"),
@@ -156,13 +156,14 @@ def action(db, cfg, op, hid, arg=""):
         store(db, hid, p)
 
 
-def rows(db, today, source_days=None, zone=None):
+def rows(db, today, source_days=None, zone=None, *, metrics=None):
     """Return a shared projection for the desklet, Statistics and Weekly Review."""
     result = []
     values = {}
     for hid, day, val in db.execute("SELECT habit_id,day,value FROM sp_habit_days"):
         values.setdefault(hid, {})[day] = val
-    sources = {} if source_days is None else dict(source_days)
+    from .routines import Measurements, evaluate
+    metrics = metrics or Measurements(db, today, zone or get_zone(), sources=source_days)
     for row in db.execute("SELECT * FROM sp_habits ORDER BY sort_order,lower(title)"):
         h = dict(row)
         hid = h["id"]
@@ -175,22 +176,15 @@ def rows(db, today, source_days=None, zone=None):
         days = values.get(hid, {})
         src = p.get("auto")
         if src:
-            if src not in sources:
-                if src in ("anki", "super_productivity"):
-                    totals = anki_days(db) if src == "anki" else productivity_days(db)
-                    sources[src] = {day: value for day, (value, _) in totals.items()}
-                else:
-                    sources[src] = effective(db, src)
             days = {k: v for k, v in days.items() if k < p["since"]}
-            days.update({k: v for k, v in sources[src].items() if p["since"] <= k <= today})
+            days.update({k: v for k, v in metrics.get(src).items() if p["since"] <= k <= today})
         if p.get("rules"):
-            from .routines import evaluate
             rule = p["rules"]
             p.update(auto="rules", since=rule["since"], unit="goal", goal=1)
             # Preserve pre-rule success and misses for counters with a higher threshold.
             days = {k: int(v >= h["streak_min_value"]) for k, v in days.items() if k < rule["since"]}
             h["streak_min_value"] = 1
-            days.update(evaluate(db, rule, today, zone or get_zone(), sources))
+            days.update(evaluate(rule, today, metrics))
         linked = task_values(db, p, h["type"], h["streak_min_value"], today, zone)
         if linked:
             h["linked"] = linked

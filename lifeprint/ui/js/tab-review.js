@@ -11,6 +11,19 @@
     return day.toISOString().slice(0, 10);
   }
 
+  function beginEdit(actions) {
+    // Changing the day or starting another edit would replace the inline form.
+    const controls = document.querySelectorAll(
+      '#review-prev:enabled, #review-next:enabled, #review-week button, #edit-goals, #review-day [data-link]'
+    );
+    controls.forEach(button => { button.disabled = true; });
+    actions.setEditing(true);
+    return () => {
+      controls.forEach(button => { button.disabled = false; });
+      actions.setEditing(false);
+    };
+  }
+
   function renderGoals(payload, day, actions) {
     const { metrics, insights } = payload.weekly_review.goals;
     const root = document.getElementById('review-goals');
@@ -48,16 +61,20 @@
             (m.goal?.target ?? '') + '"></div>';
         }).join('') + '<button class="ctrl-btn" type="submit">Save targets</button> ' +
         '<button class="ctrl-btn" type="button">Cancel</button><p role="status"></p>';
+      const finish = beginEdit(actions);
       root.replaceChildren(form);
       form.querySelector('select').focus();
       const close = () => {
+        finish();
         renderGoals(payload, day, actions);
         document.getElementById('edit-goals').focus();
       };
-      form.querySelector('[type=button]').onclick = close;
-      form.onkeydown = e => { if (e.key === 'Escape') close(); };
+      const cancel = form.querySelector('[type=button]');
+      cancel.onclick = close;
+      form.onkeydown = e => { if (e.key === 'Escape') cancel.click(); };
       form.onsubmit = async e => {
         e.preventDefault();
+        if (cancel.disabled) return;
         const next = {};
         metrics.forEach(m => {
           const input = form.querySelector('#goal-' + m.source);
@@ -65,16 +82,16 @@
             direction: input.previousElementSibling.value, target: input.valueAsNumber
           };
         });
-        const submit = form.querySelector('[type=submit]');
-        submit.disabled = true;
+        for (const control of form.elements) control.disabled = true;
         try {
           await actions.saveGoals(next);
-          metrics.forEach(m => { m.goal = next[m.source] || null; });
-          if (form.isConnected) close();
         } catch (_) {
           form.querySelector('[role=status]').textContent = 'Could not save targets. Check the values and try again.';
-          submit.disabled = false;
+          for (const control of form.elements) control.disabled = false;
+          return;
         }
+        metrics.forEach(m => { m.goal = next[m.source] || null; });
+        if (form.isConnected) close();
       };
     };
   }
@@ -82,6 +99,7 @@
   function render(payload, actions) {
     const review = payload.weekly_review;
     if (!review) return;
+    const focused = document.activeElement;
     const { esc, fmtMinutes } = global.LP_UI;
     const minutes = (value) => value == null ? '—' : fmtMinutes(value);
     if (anchor !== review.selected) {
@@ -149,8 +167,10 @@
     const open = document.getElementById('review-open-day');
     if (open) open.onclick = () => actions.openDay(day.date);
     detail.querySelectorAll('[data-link]').forEach(button => {
+      const event = day.events[Number(button.dataset.link)];
+      button.dataset.eventKey = JSON.stringify(event.key);
       button.onclick = () => {
-        const event = day.events[Number(button.dataset.link)];
+        const finish = beginEdit(actions);
         const picker = document.createElement('select');
         picker.setAttribute('aria-label', 'Task for ' + event.title);
         picker.append(new Option('No linked task', ''));
@@ -164,33 +184,42 @@
         cancel.className = 'ctrl-btn';
         cancel.type = 'button';
         cancel.textContent = 'Cancel';
+        const error = document.createElement('span');
+        error.setAttribute('role', 'status');
         cancel.onclick = () => {
+          finish();
           picker.replaceWith(button);
           save.remove();
           cancel.remove();
+          error.remove();
           button.focus();
         };
         picker.onkeydown = e => { if (e.key === 'Escape') cancel.click(); };
         picker.className = 'ctrl-input';
-        button.replaceWith(picker, save, cancel);
+        button.replaceWith(picker, save, cancel, error);
         picker.focus();
         save.onclick = async () => {
           save.disabled = cancel.disabled = picker.disabled = true;
           try {
             await actions.saveLink({ event: event.key, task_id: picker.value });
-            event.task_id = picker.value;
-            event.task_title = picker.value ? picker.selectedOptions[0].textContent : '';
-            if (save.isConnected) {
-              render(payload, actions);
-              detail.querySelectorAll('[data-link]')[Number(button.dataset.link)].focus();
-            }
-          } catch (error) {
-            status.textContent = 'Could not save the task link. Sync your sources and try again.';
+          } catch (_) {
+            error.textContent = 'Could not save the task link. Sync your sources and try again.';
             save.disabled = cancel.disabled = picker.disabled = false;
+            return;
+          }
+          event.task_id = picker.value;
+          event.task_title = picker.value ? picker.selectedOptions[0].textContent : '';
+          if (save.isConnected) {
+            finish();
+            render(payload, actions);
+            detail.querySelector('[data-link="' + button.dataset.link + '"]')?.focus();
           }
         };
       };
+      // Calendar order can change during the deferred refresh.
+      if (focused?.dataset.eventKey === button.dataset.eventKey) button.focus({preventScroll: true});
     });
+    if (focused?.id === 'edit-goals') document.getElementById('edit-goals')?.focus({preventScroll: true});
   }
 
   global.LP_TAB_REVIEW = { render };

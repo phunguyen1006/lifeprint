@@ -1,20 +1,15 @@
 """Deep analytics, RPG character attributes, and chart series computed from SQLite."""
 
-import json
 import math
 import statistics as py_stats
-from collections import Counter, defaultdict
-from datetime import date, datetime, timedelta, timezone
+from collections import Counter
+from datetime import date, timedelta
 
-from .analytics_engine.sources import load_effective_events
+from .analytics_engine.selectors import DateWindow
 from .config import CORE, SOURCES, VALID_THEMES, get_zone, is_light_theme, now
-from .database import anki_days, effective, iso_time, productivity_days
 from .inputs import decode_json, read_input
 from .statistics import COMPUTER_TIME_CUTS, auto_cuts, heatmaps_snapshot, intensity, snapshot
 from .analytics_engine import (
-    DAILY_METRIC_DEFS,
-    PRESET_KEYS,
-    SOURCE_CAPABILITIES,
     SOURCE_LABELS,
     SOURCE_UNITS,
     DEFAULT_COLORS,
@@ -45,7 +40,6 @@ from .analytics_engine import (
     iter_dates,
     resolve_date_window,
     resolve_selected_sources,
-    safe_comparison,
 )
 
 MIN_YEAR = 2023
@@ -481,8 +475,6 @@ def _demo_sources_and_details(selected_year, today_date, zone):
     gh_total = sum(v for d, v in sources["github"]["days"].items() if d.startswith(yp))
     lg_total = sum(v for d, v in sources["local_git"]["days"].items() if d.startswith(yp))
     read_total = sum(v for d, v in sources["readest"]["days"].items() if d.startswith(yp))
-    sp_mins = sum(v for d, v in sources["super_productivity"]["days"].items() if d.startswith(yp))
-    sp_tasks = sum(v for d, v in sources["super_productivity"]["task_counts"].items() if d.startswith(yp))
 
     details = {
         "chess": {
@@ -618,172 +610,35 @@ def _super_prod_details(mins_map, tasks_map, year):
 
 
 def _extract_real_events_analytics(db, sources_data, selected_year, zone):
-    """Read activity_events once per source for selected_year to power hourly, punchcard, and source deep-dives."""
-    min_day = f"{selected_year:04d}-01-01"
-    max_day = f"{selected_year:04d}-12-31"
-    hourly_by_src = {s: [0] * 24 for s in (*SOURCES, "all")}
-    punch_by_src = {s: [[0] * 24 for _ in range(7)] for s in (*SOURCES, "all")}
+    """Adapt the shared event scan to the annual CLI/Cairo response shape."""
+    start, end = date(selected_year, 1, 1), date(selected_year, 12, 31)
+    window = DateWindow("year", str(selected_year), start, end, (end-start).days+1,
+                        None, None, None, selected_year)
+    hours, by_source = extract_window_events_analytics(
+        db, build_daily_matrix(sources_data, end), window, zone
+    )
 
-    chess_speeds = Counter()
-    chess_providers = Counter()
-    chess_day_counts = Counter()
-
-    anki_ratings = Counter()
-    anki_types = Counter()
-    anki_decks = Counter()
-    anki_cards = set()
-    anki_ms = 0
-    anki_timed = 0
-    anki_reviews = 0
-
-    git_details = {}
-    readest_books = {}
-
-    ease_names = {1: "Again", 2: "Hard", 3: "Good", 4: "Easy"}
-    type_names = {0: "Learning", 1: "Review", 2: "Relearning", 3: "Filtered", 4: "Manual"}
-
-    for src in SOURCES:
-        events = load_effective_events(db, src, min_day, max_day)
-        repo_stats = {}
-        pub_commits = 0
-        priv_commits = 0
-        for ev in events:
-            cnt = int(ev["activity_count"] or 0)
-            at = ev["occurred_at_utc"]
-            if get_capability(src).has_intraday_timestamps and ev["kind"] == "event" and at and cnt > 0:
-                try:
-                    dt_local = iso_time(at).astimezone(zone)
-                    h = dt_local.hour
-                    wd = dt_local.weekday()
-                    hourly_by_src[src][h] += cnt
-                    hourly_by_src["all"][h] += cnt
-                    punch_by_src[src][wd][h] += cnt
-                    punch_by_src["all"][wd][h] += cnt
-                except ValueError:
-                    pass
-            try:
-                meta = json.loads(ev["metadata_json"]) if ev["metadata_json"] else {}
-            except ValueError:
-                meta = {}
-            if not isinstance(meta, dict):
-                meta = {}
-
-            if src == "chess" and cnt > 0:
-                speed = str(meta.get("speed") or "unknown").strip().title()
-                provider = str(meta.get("provider") or "Chess").strip()
-                chess_speeds[speed] += cnt
-                chess_providers[provider] += cnt
-                chess_day_counts[ev["local_date"]] += cnt
-
-            elif src == "anki" and ev["kind"] == "event" and cnt > 0:
-                anki_reviews += cnt
-                card_id = meta.get("card_id")
-                if card_id is not None:
-                    anki_cards.add(card_id)
-                elapsed = meta.get("elapsed_ms")
-                if isinstance(elapsed, int) and elapsed > 0:
-                    anki_ms += elapsed
-                    anki_timed += 1
-                rating = meta.get("rating")
-                if isinstance(rating, str) and rating.strip():
-                    anki_ratings[rating.strip().title()] += cnt
-                elif isinstance(meta.get("ease"), int) and meta["ease"] in ease_names:
-                    anki_ratings[ease_names[meta["ease"]]] += cnt
-                rtype = meta.get("review_type")
-                if isinstance(rtype, str) and rtype.strip():
-                    anki_types[rtype.strip().title()] += cnt
-                elif isinstance(rtype, int) and rtype in type_names:
-                    anki_types[type_names[rtype]] += cnt
-                deck = str(meta.get("deck") or "").strip()
-                if deck:
-                    anki_decks[deck] += cnt
-
-            elif src in ("github", "local_git") and cnt > 0:
-                repo = str(meta.get("repository") or meta.get("repo") or ev["title"] or "Repository").strip()
-                is_priv = bool(meta.get("private", src == "local_git"))
-                if is_priv:
-                    priv_commits += cnt
-                else:
-                    pub_commits += cnt
-                entry = repo_stats.setdefault(repo, {"name": repo, "commits": 0, "days": set(), "private": is_priv})
-                entry["commits"] += cnt
-                entry["days"].add(ev["local_date"])
-
-            elif src == "readest" and cnt > 0:
-                book_key = str(meta.get("book") or ev["title"] or "Untitled book")
-                human_title = str(ev["title"] or "Untitled book").strip()
-                entry = readest_books.setdefault(book_key, {"title": human_title, "minutes": 0, "days": set()})
-                entry["minutes"] += cnt
-                entry["days"].add(ev["local_date"])
-                if len(human_title) > len(entry["title"]):
-                    entry["title"] = human_title
-
-        if src in ("github", "local_git"):
-            top = sorted(
-                ({"name": v["name"], "commits": v["commits"], "days": len(v["days"]), "private": v["private"]}
-                 for v in repo_stats.values()),
-                key=lambda x: (-x["commits"], x["name"]),
-            )[:8]
-            git_details[src] = {
-                "top_repos": top,
-                "public_commits": pub_commits,
-                "private_commits": priv_commits,
-            }
-
-    anki_data = sources_data.get("anki", {})
-    yp = f"{selected_year:04d}-"
-    anki_day_reviews = sum(int(v or 0) for d, v in (anki_data.get("days") or {}).items() if d.startswith(yp))
-    anki_day_mins = sum(int(v or 0) for d, v in (anki_data.get("study_minutes") or {}).items() if d.startswith(yp) and v is not None)
-    rated_total = sum(anki_ratings.values())
-    passed = anki_ratings["Good"] + anki_ratings["Easy"] + anki_ratings["Hard"]
-    retention_pct = round(passed / rated_total * 100.0, 1) if rated_total > 0 else 0.0
-
-    chess_hrs = hourly_by_src["chess"]
-    chess_peak = max(range(24), key=lambda h: chess_hrs[h]) if any(chess_hrs) else None
-    chess_days_active = len(chess_day_counts)
-
-    read_days = {d: int(v) for d, v in (sources_data.get("readest", {}).get("days") or {}).items() if d.startswith(yp) and int(v) > 0}
-    read_best_day = max(read_days, key=read_days.get, default=None)
-    top_books = sorted(
-        ({"title": v["title"], "minutes": v["minutes"], "days": len(v["days"])} for v in readest_books.values()),
-        key=lambda x: (-x["minutes"], x["title"]),
-    )[:8]
+    def project(source, *fields):
+        return {key: by_source[source][key] for key in fields}
 
     details = {
-        "chess": {
-            "speeds": [{"name": k, "count": v} for k, v in chess_speeds.most_common()],
-            "providers": [{"name": k, "count": v} for k, v in chess_providers.most_common()],
-            "avg_games_per_day": round(sum(chess_day_counts.values()) / chess_days_active, 1) if chess_days_active else 0.0,
-            "max_day_games": max(chess_day_counts.values(), default=0),
-            "peak_hour": chess_peak,
-        },
-        "anki": {
-            "reviews_total": anki_reviews or anki_day_reviews,
-            "study_minutes_total": anki_day_mins,
-            "avg_seconds_per_card": round(anki_ms / 1000.0 / anki_timed, 2) if anki_timed else 0.0,
-            "unique_cards": len(anki_cards),
-            "retention_pct": retention_pct,
-            "ratings": [{"name": k, "count": anki_ratings[k]} for k in ("Good", "Easy", "Hard", "Again") if anki_ratings[k] > 0],
-            "review_types": [{"name": k, "count": v} for k, v in anki_types.most_common()],
-            "top_decks": [{"name": k, "count": v} for k, v in anki_decks.most_common(8)],
-        },
-        "github": git_details["github"],
-        "local_git": git_details["local_git"],
-        "readest": {
-            "top_books": top_books,
-            "books_count": len(readest_books),
-            "total_minutes": sum(read_days.values()),
-            "avg_minutes_per_day": round(sum(read_days.values()) / len(read_days), 1) if read_days else 0.0,
-            "best_day": read_best_day,
-        },
-        "journal": _journal_details(sources_data.get("journal", {}).get("days") or {}, selected_year),
+        "chess": project("chess", "speeds", "providers", "avg_games_per_day", "max_day_games", "peak_hour"),
+        "anki": project("anki", "reviews_total", "study_minutes_total", "avg_seconds_per_card", "unique_cards",
+                        "retention_pct", "ratings", "review_types", "top_decks"),
+        "readest": project("readest", "top_books", "books_count", "total_minutes", "avg_minutes_per_day"),
+        "journal": _journal_details(sources_data["journal"]["days"], selected_year),
         "super_productivity": _super_prod_details(
-            sources_data.get("super_productivity", {}).get("days") or {},
-            sources_data.get("super_productivity", {}).get("task_counts") or {},
-            selected_year,
+            sources_data["super_productivity"]["days"], sources_data["super_productivity"]["task_counts"], selected_year
         ),
     }
-    return hourly_by_src, punch_by_src, details
+    for source in ("github", "local_git"):
+        details[source] = project(source, "top_repos", "public_commits", "private_commits")
+    for source, key in (("anki", "top_decks"), ("readest", "top_books"), ("github", "top_repos"), ("local_git", "top_repos")):
+        details[source][key] = details[source][key][:8]
+    # The annual report historically uses the first tied maximum in the daily map.
+    days = {d: v for d, v in sources_data["readest"]["days"].items() if d.startswith(f"{selected_year:04d}-") and v}
+    details["readest"]["best_day"] = max(days, key=days.get, default=None)
+    return hours["hourly"], hours["punchcard"], details
 
 
 def compute_analytics(db, paths, cfg, year=0, *, demo=False, moment=None):
@@ -1179,6 +1034,7 @@ def compute_dashboard_analytics(
     moment=None,
     compact=False,
     week=None,
+    details=False,
 ):
     """
     Compute the complete Personal Analytics Dashboard payload for any date preset,
@@ -1187,6 +1043,9 @@ def compute_dashboard_analytics(
     active_tab = tab if tab in ("heatmaps", "schedule", "tasks", "habits", "review", "life", "planner") else "heatmaps"
     full = not compact or active_tab == "life"
     calculate_heatmaps = full or active_tab == "heatmaps"
+    # Life Overview, XP, comparisons and Languages only use daily measurements.
+    # An explicit detail request enables timestamp and per-record scans in Heatmaps.
+    event_details = not compact or (active_tab == "heatmaps" and details)
     instant = moment or now()
     zone = get_zone(cfg["timezone"])
     today_date = instant.astimezone(zone).date()
@@ -1199,6 +1058,24 @@ def compute_dashboard_analytics(
         )
     else:
         sources_data = {}
+    # Reuse the same measurements across reports, even when WebKit opens a new
+    # SQLite connection. Demo requests never access a live database or its cache.
+    metrics = definitions = None
+    if not demo and (full or active_tab in ("planner", "habits", "schedule", "review")):
+        from .routines import Measurements
+        identity = db_fingerprint(db, paths, cfg, False, domains=())
+        metrics = Measurements(
+            db, today_iso, zone, sources={k: v["days"] for k, v in sources_data.items()},
+            reuse=lambda key, compute: cached_call(("measurement", identity, key), compute),
+        )
+
+    def habit_rows():
+        nonlocal definitions
+        if definitions is None and not demo:
+            from .habits import rows
+            definitions = rows(db, today_iso, zone=zone, metrics=metrics)
+        return definitions
+
     window = resolve_date_window(
         today_date, preset=preset, year=year, start_str=start_date, end_str=end_date,
         latest_plan=date(today_date.year+1, 12, 31) if active_tab == "schedule" else None,
@@ -1210,20 +1087,27 @@ def compute_dashboard_analytics(
                 SELECT min(start_date) AS day FROM calendar_events UNION ALL
                 SELECT min(day) FROM focus_log UNION ALL SELECT min(day) FROM sp_task_work UNION ALL SELECT min(day) FROM sp_habit_days UNION ALL
                 SELECT date(min(created)/1000, 'unixepoch') FROM sp_tasks WHERE created>0 UNION ALL
+                SELECT date(min(done_on)/1000, 'unixepoch') FROM routine_history
+                    WHERE done_on>0 AND id NOT LIKE 'pending:%' UNION ALL
                 SELECT date(min(done_on)/1000, 'unixepoch') FROM sp_tasks WHERE done_on>0)""",
             "schedule": "SELECT min(start_date) FROM calendar_events",
             "tasks": """SELECT min(day) FROM (
                 SELECT min(day) AS day FROM sp_task_work UNION ALL SELECT min(day) FROM focus_log UNION ALL
+                SELECT date(min(done_on)/1000, 'unixepoch') FROM routine_history
+                    WHERE done_on>0 AND id NOT LIKE 'pending:%' UNION ALL
                 SELECT date(min(done_on)/1000, 'unixepoch') FROM sp_tasks WHERE done_on>0 UNION ALL
                 SELECT date(min(created)/1000, 'unixepoch') FROM sp_tasks WHERE created>0)""",
             "habits": "SELECT min(day) FROM sp_habit_days",
         }[active_tab]
         earliest = db.execute(query).fetchone()[0]
         if active_tab == "life":
+            from .languages import STREAM_FILTER, STREAMS
+            first_practice = db.execute("SELECT min(date) FROM daily_counts WHERE " + STREAM_FILTER, STREAMS).fetchone()[0]
+            if first_practice:
+                earliest = min(earliest or first_practice, first_practice)
             earliest = min(earliest or window.start.isoformat(), window.start.isoformat())
         if active_tab in ("habits", "schedule", "life"):
-            from .habits import rows
-            for habit in rows(db, today_iso, zone=zone):
+            for habit in habit_rows():
                 key = (min([*habit["values"], habit["prefs"].get("created") or today_iso]) if active_tab == "habits" else
                        habit["prefs"].get("block", {}).get("since"))
                 if active_tab == "life":
@@ -1248,9 +1132,12 @@ def compute_dashboard_analytics(
 
     def _compute():
         curr_dates = iter_dates(window.start, window.end)
-        hourly_bundle, source_details = extract_window_events_analytics(
-            db, daily_matrix, window, zone, demo=bool(demo)
-        )
+        if event_details:
+            hourly_bundle, source_details = extract_window_events_analytics(
+                db, daily_matrix, window, zone, demo=bool(demo)
+            )
+        else:
+            hourly_bundle, source_details = {"hourly": {}, "punchcard": {}}, {}
         xp_analytics = build_xp_analytics(sources_data, daily_matrix, window, today_date)
         time_dist = build_time_distribution(daily_matrix, selected_sources, curr_dates, source_details)
         kpis = build_kpis(daily_matrix, time_dist, xp_analytics, selected_sources, window)
@@ -1290,8 +1177,9 @@ def compute_dashboard_analytics(
             detail["best_streak"] = compute_streaks(active, curr_dates[0], curr_dates[-1], today_iso)["longest"]
             hours = hourly_bundle["hourly"].get(src, [])
             detail["peak_hour"] = hours.index(max(hours)) if any(hours) else None
-        return {
+        report = {
             "selected_sources": selected_sources,
+            "event_details": event_details,
             "sources_catalog": all_source_meta,
             "has_any_data": len(daily_matrix["configured_sources"]) > 0 or any(
                 len(daily_matrix["active_sets"][s]) > 0 for s in SOURCES
@@ -1324,6 +1212,11 @@ def compute_dashboard_analytics(
             "source_analytics": source_details,
             "xp": xp_analytics,
         }
+        if not event_details:
+            # Omit unavailable detail fields instead of returning false zero measurements.
+            del report["source_analytics"]
+            del report["patterns"]["hourly_sources"]
+        return report
 
     payload = {
         "schema_version": 2,
@@ -1338,7 +1231,7 @@ def compute_dashboard_analytics(
         "active_tab": active_tab,
     }
     if calculate_heatmaps:
-        payload.update(cached_call(("dashboard_heatmaps", heat_fp, today_iso, window, tuple(selected_sources)), _compute))
+        payload.update(cached_call(("dashboard_heatmaps", heat_fp, today_iso, window, tuple(selected_sources), event_details), _compute))
     if full or active_tab == "schedule":
         hidden = tuple(sorted(prefs.get("hidden_calendars") or ()))
         ids = _parse_filter_ids(calendars)
@@ -1346,7 +1239,8 @@ def compute_dashboard_analytics(
         schedule = domain_cache("schedule", (enabled, hidden, tuple(ids) if ids is not None else None),
                                 lambda: build_schedule_analytics(db, window, today_iso, zone,
                                                                  hidden_calendars=hidden, selected_calendars=ids,
-                                                                 schedule_enabled=enabled, demo=demo))
+                                                                 schedule_enabled=enabled, demo=demo,
+                                                                 definitions=habit_rows() if full else definitions))
         if not demo:
             latest = dict(db.execute("SELECT id,updated_at FROM calendar_sources"))
             schedule = {**schedule, "calendars_catalog": [
@@ -1364,26 +1258,30 @@ def compute_dashboard_analytics(
         payload["habits_analytics"] = domain_cache(
             "habits", (tuple(ids) if ids is not None else None, bool(include_inactive_habits)),
             lambda: build_habits_analytics(db, window, today_iso, selected_habits=ids, zone=zone,
-                                           include_inactive=include_inactive_habits, demo=demo),
+                                           include_inactive=include_inactive_habits, demo=demo,
+                                           habit_rows=habit_rows()),
         )
     if active_tab == "planner":
         from .planner import dashboard, preview
-        payload["planner"] = preview(today_date,zone) if demo else dashboard(db,cfg,today_date,zone,prefs)
+        payload["planner"] = preview(today_date, zone) if demo else dashboard(
+            db, cfg, today_date, zone, prefs, metrics=metrics, definitions=habit_rows()
+        )
     if active_tab == "life":
         from .analytics_engine.overview import build_life
+        from .languages import report
         payload["life"] = build_life(payload, daily_matrix)
+        payload["languages"] = report(db, window, demo)
         if not demo:
             from .planner import insights
             from .routines import goals
-            from .habits import rows
-            definitions = rows(db,today_iso,zone=zone)
-            targets = goals(db,today_date,zone,definitions)
+            definitions = habit_rows()
+            targets = goals(db, today_date, zone, definitions, metrics)
             payload["life"]["recommendations"] = insights(db,today_date,zone,definitions,targets)
     if active_tab == "review":
         from .analytics_engine.weekly import build_weekly_review
         payload["weekly_review"] = build_weekly_review(
             db, today_date, zone, week, prefs.get("hidden_calendars") or (), demo=demo,
-            schedule_enabled=cfg.get("gcal-enabled", True),
+            schedule_enabled=cfg.get("gcal-enabled", True), definitions=habit_rows(),
         )
     sync_states = {} if demo else {r["source"]: dict(r) for r in db.execute(
         """SELECT s.source,s.status,h.last_success FROM sync_state s

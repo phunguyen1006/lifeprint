@@ -74,3 +74,28 @@ select.ctrl-date:focus-visible {outline:2px solid var(--focus-ring)}
 
 #review-brief {margin-block:12px}
 #review-brief ul {max-height:9em;overflow:auto}
+
+.language-grid {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:32px; font-variant-numeric:tabular-nums}
+.language-group {min-width:0; line-height:1.5; font-size:14px; color:var(--text-primary)}
+.language-group header {display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; align-items:baseline; padding-bottom:12px; border-bottom:1px solid var(--border-primary)}
+.language-group h2,.language-group h3 {font-size:16px; margin:0; font-weight:600}
+.language-group h3 {font-size:13px; margin:24px 0 0; padding-bottom:8px; border-bottom:1px solid var(--border-primary)}
+.language-group small,.language-group header span {font-size:12px; color:var(--text-secondary); font-weight:400}
+.language-group h2 small {margin-left:6px}
+.language-group .report-note {margin:12px 0; text-wrap:pretty}
+.language-record {border-bottom:1px solid var(--border-subtle); overflow-wrap:anywhere}
+.language-record summary {display:grid; grid-template-columns:minmax(0,1fr) auto 12px; align-items:center; gap:12px; padding:12px 0; cursor:pointer; list-style:none}
+.language-record summary::-webkit-details-marker {display:none}
+.language-record summary:focus-visible {outline:2px solid var(--focus-ring); outline-offset:2px}
+.language-record summary::after {content:""; width:6px; height:6px; border:solid var(--text-secondary); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg)}
+.language-record[open] summary::after {transform:rotate(45deg)}
+.language-record small {display:block; margin-top:2px}
+.language-score {text-align:right}
+.language-score b {font-weight:600}
+.language-breakdown {padding:0 24px 12px 0}
+.language-breakdown .report-row:last-child {align-items:start; font-size:12px}
+.language-breakdown .report-row:last-child span {flex:none}
+.language-breakdown .report-row:last-child b {min-width:0; user-select:text; font-weight:400; color:var(--text-secondary)}
+.language-record .report-bar span {width:52%}
+@media(max-width:960px) {.language-grid {grid-template-columns:1fr; gap:24px}}
+@media(max-width:520px) {.language-record summary {grid-template-columns:minmax(0,1fr) minmax(0,40%) 12px; gap:8px}}

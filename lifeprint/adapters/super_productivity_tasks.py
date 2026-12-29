@@ -6,12 +6,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from collections import deque
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .common import NoRedirect, SyncError, signature
-from .super_productivity import MAX_BACKUP_BYTES, file_stamp, latest_backup
+from .common import NoRedirect, SyncError
+from .super_productivity import MAX_BACKUP_BYTES, backup_tasks, file_stamp, latest_backup, task_work, valid_task_id
+from ..sp_activity import forget_completion, remember_completion, tag_ids
+from ..sp_scope import (PENDING, TIMER_EXPIRED, activate_provider, active_scope, provider_scope,
+                        queue_change, remove_change, retire)
 from ..config import file_lock, now
 from ..sp_credentials import lookup
 from ..database import transaction, valid_day
@@ -121,8 +125,8 @@ def _normalize_project_row(proj, stamp_iso):
 
 
 def _normalize_task_row(task, order_index):
-    tid = str(task.get("id") or "")
-    if not tid:
+    tid = task.get("id")
+    if not valid_task_id(tid):
         return None
     raw_due = task.get("dueDay") or ""
     due_day = ""
@@ -132,7 +136,7 @@ def _normalize_task_row(task, order_index):
         except ValueError:
             due_day = ""
     return (
-        tid[:128],
+        tid,
         (str(task.get("title") or "Untitled task")[:400]).strip() or "Untitled task",
         str(task.get("projectId") or "")[:128],
         str(task.get("parentId") or "")[:128],
@@ -142,7 +146,7 @@ def _normalize_task_row(task, order_index):
         int(task["doneOn"]) if isinstance(task.get("doneOn"), int) else None,
         max(0, int(task.get("timeSpent") or 0)),
         max(0, int(task.get("timeEstimate") or 0)),
-        json.dumps([str(x) for x in (task.get("tagIds") or []) if isinstance(x, str)], ensure_ascii=False),
+        json.dumps(tag_ids(task.get("tagIds")), ensure_ascii=False),
         int(order_index),
         int(task.get("created") or 0),
         int(task.get("modified") or 0),
@@ -189,13 +193,14 @@ def extract_tasks_from_backup(backup_obj):
     return projects, tasks
 
 
-def extract_tasks_from_rest(client, *, db=None):
+def extract_tasks_from_rest(client):
     """Fetch live active projects, active tasks (including done), and current tracking ID."""
     status_data = client.request("GET", "/status")
     proj_list = client.request("GET", "/projects")
     task_list = client.request("GET", "/tasks?source=active&includeDone=true")
     if (not isinstance(proj_list, list) or not isinstance(task_list, list)
-            or any(not isinstance(item, dict) or not item.get("id") for item in (*proj_list, *task_list))):
+            or any(not isinstance(item, dict) or not valid_task_id(item.get("id")) for item in (*proj_list, *task_list))
+            or len({t["id"] for t in task_list}) != len(task_list)):
         raise SyncError("error", "Super Productivity returned an incomplete task snapshot.")
     stamp_iso = now().isoformat()
 
@@ -218,12 +223,8 @@ def extract_tasks_from_rest(client, *, db=None):
         if row:
             tasks.append(row)
 
-    if db is not None:
-        from ..routines import task_sources
-        task_sources(db, task_list)
-        record_task_work(db, task_list)
     current_id = (status_data or {}).get("currentTaskId") if isinstance(status_data, dict) else None
-    return projects, tasks, (str(current_id) if current_id else "")
+    return projects, tasks, (str(current_id) if current_id else ""), task_list
 
 
 def _set_api_state(db, *, connected, configured=False, error="", current_task_id="", source_mode="backup"):
@@ -253,19 +254,20 @@ def _get_api_state(db):
     return {"connected": False, "error": "", "current_task_id": "", "mode": "backup"}
 
 
-def _replace_tasks_cache(db, projects, tasks):
+def _replace_tasks_cache(db, projects, tasks, *, partial=False):
     old_projects = {tuple(r)[:-1] for r in db.execute("SELECT * FROM sp_projects")}
     if old_projects != {p[:-1] for p in projects}:
-        db.execute("DELETE FROM sp_projects")
-        db.executemany("INSERT INTO sp_projects VALUES (?,?,?,?,?,?)", projects)
+        if not partial:
+            db.execute("DELETE FROM sp_projects")
+        db.executemany("INSERT OR REPLACE INTO sp_projects VALUES (?,?,?,?,?,?)", projects)
     old_tasks = {r[0]: tuple(r) for r in db.execute("SELECT * FROM sp_tasks")}
     incoming = {task[0]: task for task in tasks}
-    removed = old_tasks.keys() - incoming.keys()
-    if incoming.keys() - old_tasks.keys():
-        db.executemany("DELETE FROM routine_history WHERE id=?", [(i,) for i in incoming.keys() - old_tasks.keys()])
+    removed = set() if partial else old_tasks.keys() - incoming.keys()
+    for tid in incoming.keys() - old_tasks.keys():
+        forget_completion(db, tid)
     if removed:
-        db.executemany("INSERT OR REPLACE INTO routine_history VALUES (?,?,?,?,?)",
-                       [(tid, t[7], t[1], t[10], t[3]) for tid in removed if (t := old_tasks[tid])[6] and t[7]])
+        for tid in removed:
+            remember_completion(db, old_tasks[tid])
         from ..workspace import retain_completions
         retain_completions(db, {tid: {"is_done": old_tasks[tid][6], "done_on": old_tasks[tid][7]} for tid in removed})
         db.executemany("DELETE FROM sp_tasks WHERE id=?", [(tid,) for tid in removed])
@@ -277,9 +279,10 @@ def _replace_tasks_cache(db, projects, tasks):
     )
 
 
-def _apply_pending_overlay(db):
+def _apply_pending_overlay(db, target_url):
     """Re-apply offline queued operations over a fresh backup snapshot so pending local edits stay visible."""
-    ops = db.execute("SELECT seq,op,task_id,payload_json,created_at FROM sp_pending_ops ORDER BY seq").fetchall()
+    ops = db.execute(PENDING + " WHERE s.value=? AND o.target_url=? ORDER BY o.seq",
+                     (active_scope(db), target_url)).fetchall()
     for row in ops:
         op, tid = row["op"], row["task_id"]
         payload = json.loads(row["payload_json"])
@@ -314,85 +317,97 @@ def _apply_pending_overlay(db):
                 db.execute("UPDATE sp_tasks SET due_day=? WHERE id=?", (payload["dueDay"] or "", tid))
 
 
+def _write_work(db, timelines, *, complete=False):
+    """Replace only observed timelines, or reconcile all IDs on a verified full backup."""
+    if complete:
+        old = defaultdict(list)
+        for row in db.execute("SELECT * FROM sp_task_work ORDER BY task_id,day"):
+            old[row[0]].append(tuple(row))
+        for tid in old.keys() - timelines.keys():
+            timelines[tid] = []
+    for tid, rows in timelines.items():
+        if rows is None:
+            continue
+        prior = old[tid] if complete else [tuple(r) for r in db.execute(
+            "SELECT * FROM sp_task_work WHERE task_id=? ORDER BY day", (tid,))]
+        if prior == sorted(rows):
+            continue
+        kept_days = {r[1] for r in rows}
+        retire(db, "work", (r for r in prior if r[1] not in kept_days))
+        db.execute("DELETE FROM sp_task_work WHERE task_id=?", (tid,))
+        db.executemany("INSERT INTO sp_task_work VALUES (?,?,?,?)", rows)
+
+
+def _timelines(tasks, *, strict=False):
+    result = {}
+    for task in tasks:
+        if not isinstance(task, dict) or not valid_task_id(task.get("id")):
+            continue
+        try:
+            result[task["id"]] = task_work(task)
+        except (ValueError, TypeError):
+            if strict:
+                raise
+            # An incomplete live task must leave its last valid timeline intact.
+    return result
+
+
 def record_task_work(db, tasks):
-    """Keep actual per-day telemetry for active and archived tasks."""
+    """Apply a partial observation, such as an active-only REST response."""
     with transaction(db):
-        for task in tasks:
-            if not isinstance(task, dict) or not task.get("id"):
-                continue
-            if task.get("subTaskIds") or task.get("subTasks"):
-                db.execute("DELETE FROM sp_task_work WHERE task_id=?", (str(task["id"])[:128],))
-                continue
-            durations = task.get("timeSpentOnDay")
-            if not isinstance(durations, dict):
-                continue
-            tid = str(task["id"])[:128]
-            rows = []
-            try:
-                for day, value in durations.items():
-                    if type(value) is not int or not 0 <= value <= 86_400_000:
-                        raise ValueError("Invalid duration")
-                    rows.append((tid, valid_day(day), value, str(task.get("projectId") or "INBOX_PROJECT")))
-            except (ValueError, TypeError):
-                continue  # Keep the last complete timeline for this task.
-            old = [tuple(r) for r in db.execute("SELECT * FROM sp_task_work WHERE task_id=? ORDER BY day", (tid,))]
-            if old != sorted(rows):
-                db.execute("DELETE FROM sp_task_work WHERE task_id=?", (tid,))
-                db.executemany("INSERT INTO sp_task_work VALUES (?,?,?,?)", rows)
+        _write_work(db, _timelines(tasks))
 
 
 def _validate_backup(backup_data):
-    if not isinstance(backup_data, dict):
-        raise ValueError("Invalid Super Productivity backup.")
-    state = backup_data.get("data", backup_data)
-    collection = state.get("task") if isinstance(state, dict) else None
-    entities = collection.get("entities") if isinstance(collection, dict) else None
-    ids = collection.get("ids") if isinstance(collection, dict) else None
-    if (not isinstance(entities, dict)
-            or (ids is not None and (not isinstance(ids, list) or set(ids) != entities.keys()))
-            or any(not isinstance(task, dict) or task.get("id") != tid for tid, task in entities.items())):
-        raise ValueError("Super Productivity backup has no complete task collection.")
-
-
-def _backup_work(backup_data):
-    state = backup_data.get("data", backup_data)
-    active = (state.get("task") or {}).get("entities") or {}
-    tasks = list(active.values())
-    seen = set(active)
-    for archive in ("archiveYoung", "archiveOld"):
-        entries = ((state.get(archive) or {}).get("task") or {}).get("entities") or {}
-        pending = deque(entries.values())
-        while pending:
-            task = pending.popleft()
-            if not isinstance(task, dict) or not task.get("id"):
-                continue
-            tid = task["id"]
-            if tid not in seen:
-                seen.add(tid)
-                tasks.append(task)
-            pending.extend(task.get("subTasks") or [])
-    return tasks
+    records, complete = backup_tasks(backup_data)
+    return records, complete, _timelines(records, strict=True)
 
 
 def _matching_tasks(client, body):
     tasks = client.request("GET", "/tasks?source=active&includeDone=true")
-    if not isinstance(tasks, list):
+    if not isinstance(tasks, list) or any(not isinstance(t, dict) or not valid_task_id(t.get("id")) for t in tasks):
         raise SyncError("error", "Could not verify the current remote task list.")
-    return {str(t["id"]) for t in tasks if isinstance(t, dict) and t.get("id")
-            and str(t.get("title") or "").strip() == body["title"]
-            and (t.get("projectId") or "INBOX_PROJECT") == body.get("projectId", "INBOX_PROJECT")
-            and (t.get("dueDay") or "") == body.get("dueDay", "")}
+    matches = {t["id"] for t in tasks if str(t.get("title") or "").strip() == body["title"]
+               and (t.get("projectId") or "INBOX_PROJECT") == body.get("projectId", "INBOX_PROJECT")
+               and (t.get("dueDay") or "") == body.get("dueDay", "")}
+    return {t["id"] for t in tasks}, matches
+
+
+def _confirm_task(db, row, real_id):
+    """Resolve a provisional identity and dependent edits in the caller's transaction."""
+    local_id = row["task_id"]
+    if not valid_task_id(real_id) or not local_id.startswith("pending:") or row["scope"] != active_scope(db):
+        raise ValueError("Cannot confirm this task in the selected Super Productivity source.")
+    db.execute("INSERT INTO sp_task_id_map VALUES (?,?,?)", (local_id, real_id, row["target_url"]))
+    # Explicit linking can choose an existing provider task. Its current fields win.
+    db.execute("UPDATE OR IGNORE sp_tasks SET id=? WHERE id=?", (real_id, local_id))
+    db.execute("DELETE FROM sp_tasks WHERE id=?", (local_id,))
+    db.execute("UPDATE sp_tasks SET parent_id=? WHERE parent_id=?", (real_id, local_id))
+    db.execute("UPDATE routine_history SET parent_id=? WHERE parent_id=?", (real_id, local_id))
+    # A past release accidentally archived optimistic completions. Never turn one
+    # into a real completion, especially after the provider has reopened the task.
+    forget_completion(db, local_id)
+    db.execute("UPDATE OR IGNORE sp_task_work SET task_id=? WHERE task_id=?", (real_id, local_id))
+    retire(db, "work", db.execute("SELECT * FROM sp_task_work WHERE task_id=?", (local_id,)).fetchall())
+    db.execute("DELETE FROM sp_task_work WHERE task_id=?", (local_id,))
+    db.execute("UPDATE calendar_task_links SET task_id=? WHERE task_id=?", (real_id, local_id))
+    db.execute("UPDATE focus_log SET target=? WHERE kind='task' AND target=?", (real_id, local_id))
+    dependents = db.execute(PENDING + """
+        WHERE s.value=? AND o.target_url=? AND seq>? AND task_id=?""",
+        (row["scope"], row["target_url"], row["seq"], local_id)).fetchall()
+    for change in dependents:
+        payload = json.loads(change["payload_json"])
+        for key in ("taskId", "focus", "parentId"):
+            if payload.get(key) == local_id:
+                payload[key] = real_id
+        db.execute("UPDATE sp_pending_ops SET task_id=?,payload_json=? WHERE seq=?",
+                   (real_id, json.dumps(payload), change["seq"]))
 
 
 def _finish_operation(db, row, real_id=""):
     if real_id and row["op"] == "add":
-        db.execute("INSERT OR REPLACE INTO sp_task_id_map VALUES (?,?,?)",
-                   (row["task_id"], real_id, row["target_url"]))
-        db.execute("UPDATE OR IGNORE sp_tasks SET id=? WHERE id=?", (real_id, row["task_id"]))
-        db.execute("DELETE FROM sp_tasks WHERE id=?", (row["task_id"],))
-        db.execute("UPDATE sp_pending_ops SET task_id=? WHERE task_id=? AND seq>?",
-                   (real_id, row["task_id"], row["seq"]))
-    db.execute("DELETE FROM sp_pending_ops WHERE seq=?", (row["seq"],))
+        _confirm_task(db, row, real_id)
+    remove_change(db, row["seq"])
 
 
 def _mark(db, seq, state, message="", baseline=None):
@@ -403,23 +418,26 @@ def _mark(db, seq, state, message="", baseline=None):
                    (state, message, json.dumps(sorted(baseline)), seq))
 
 
-def _flush_pending_ops(db, client, target_url):
-    rows = db.execute("SELECT seq FROM sp_pending_ops ORDER BY seq").fetchall()
+def _flush_pending_ops(db, client, target_url, scope):
+    rows = db.execute(PENDING + " WHERE s.value=? AND o.target_url=? ORDER BY o.seq",
+                      (scope, target_url)).fetchall()
     processed = 0
-    for (seq,) in rows:
-        row = db.execute("SELECT * FROM sp_pending_ops WHERE seq=?", (seq,)).fetchone()
+    for original in rows:
+        seq = original["seq"]
+        if active_scope(db) != scope:
+            break
+        # A preceding add may just have remapped this dependent change.
+        row = db.execute(PENDING + " WHERE o.seq=?", (seq,)).fetchone()
         if row is None:
             continue
         op, target = row["op"], row["task_id"]
-        if row["target_url"] and target_url != row["target_url"]:
-            continue
         payload = json.loads(row["payload_json"])
         if row["state"] == "sending":
             _mark(db, seq, "attention", "An earlier request may have reached Super Productivity.")
             row = db.execute("SELECT * FROM sp_pending_ops WHERE seq=?", (seq,)).fetchone()
         if row["state"] == "attention":
             if op == "add" and row["error"].startswith(("An earlier", "Creation unconfirmed")):
-                matches = _matching_tasks(client, payload) - set(json.loads(row["baseline_json"]))
+                matches = _matching_tasks(client, payload)[1] - set(json.loads(row["baseline_json"]))
                 if matches:
                     db.execute("UPDATE sp_pending_ops SET error=? WHERE seq=? AND state='attention'",
                                ("Creation unconfirmed. Check matching remote tasks: "
@@ -427,23 +445,27 @@ def _flush_pending_ops(db, client, target_url):
             continue
         if target.startswith("pending:") and op != "add":
             continue
-        if db.execute("SELECT 1 FROM sp_pending_ops WHERE task_id=? AND seq<? AND state='attention'",
-                      (target, seq)).fetchone():
+        if db.execute(PENDING + """ WHERE s.value=? AND o.target_url=? AND task_id=? AND seq<?
+                  AND state='attention' AND NOT (op IN ('track','stop') AND error=?)""",
+                      (scope, target_url, target, seq, TIMER_EXPIRED)).fetchone():
             continue
         if op in ("track", "stop") and (now() - datetime.fromisoformat(row["created_at"])).total_seconds() > 60:
-            _mark(db, seq, "attention", "The focus timer request expired. Start or stop the timer again.")
+            _mark(db, seq, "attention", TIMER_EXPIRED)
             continue
         real_id = ""
         try:
             if op == "add":
-                before = _matching_tasks(client, payload)
+                existing, before = _matching_tasks(client, payload)
                 if row["state"] == "recheck" and before - set(json.loads(row["baseline_json"])):
                     _mark(db, seq, "attention", "Creation unconfirmed. Check matching remote tasks before retrying.")
                     continue
                 _mark(db, seq, "sending", baseline=before)
                 created = client.request("POST", "/tasks", body=payload)
-                real_id = str(created.get("id") or "") if isinstance(created, dict) else ""
-                if not real_id or real_id in before:
+                real_id = created.get("id") if isinstance(created, dict) else None
+                if (not valid_task_id(real_id) or real_id in existing
+                        or db.execute("""SELECT 1 FROM sp_tasks WHERE id=? UNION ALL
+                                         SELECT 1 FROM routine_history WHERE id=? UNION ALL
+                                         SELECT 1 FROM sp_task_id_map WHERE remote_id=?""", (real_id,) * 3).fetchone()):
                     raise RequestError("error", "Unconfirmed task creation.", uncertain=True)
             elif op == "patch":
                 client.request("PATCH", f"/tasks/{urllib.parse.quote(target, safe='')}", body=payload)
@@ -454,13 +476,15 @@ def _flush_pending_ops(db, client, target_url):
                         raise SyncError("error", "Could not verify the active task.")
                     active = status.get("currentTaskId")
                     if (op == "stop" and not active) or (op == "track" and active == target):
-                        _finish_operation(db, row, "")
+                        with transaction(db):
+                            _finish_operation(db, row)
                         processed += 1
                         continue
                     if (op == "stop" and active != target) or (op == "track" and active and active != target):
                         _mark(db, seq, "attention", "Focus changed in Super Productivity. Check the active timer.")
                         continue
                 endpoint = "/task-control/stop" if op == "stop" else "/task-control/current"
+                _mark(db, seq, "sending")
                 client.request("POST", endpoint, body={"taskId": target} if op == "track" else {})
         except SyncError as exc:
             permanent = getattr(exc, "permanent", exc.status == "error")
@@ -480,28 +504,36 @@ def _flush_pending_ops(db, client, target_url):
                 raise
             continue
         with transaction(db):
+            if active_scope(db) != scope and op == "add":
+                _mark(db, seq, "attention", "Creation unconfirmed. Check the original Super Productivity source.")
+                break
             _finish_operation(db, row, real_id)
         processed += 1
     return processed
 
 
-def flush_pending_ops(db, client, target_url="http://127.0.0.1:3876"):
+def flush_pending_ops(db, client, target_url="http://127.0.0.1:3876", *, scope=None):
     """Serialize replay across processes, including direct sync invocations."""
+    scope = scope or active_scope(db)
     path = next(row[2] for row in db.execute("PRAGMA database_list") if row[1] == "main")
     if not path:
-        return _flush_pending_ops(db, client, target_url)
+        return _flush_pending_ops(db, client, target_url, scope)
     with file_lock(Path(path).with_suffix(".task-replay.lock")):
-        return _flush_pending_ops(db, client, target_url)
+        return _flush_pending_ops(db, client, target_url, scope)
 
 
 def resolve_operation(db, seq, remote_id, retry, *, target_url="http://127.0.0.1:3876"):
     with transaction(db):
-        row = db.execute("SELECT * FROM sp_pending_ops WHERE seq=?", (seq,)).fetchone()
-        if row is None or (row["state"] != "attention" and row["target_url"] in ("", target_url)):
+        row = db.execute(PENDING + " WHERE o.seq=?", (seq,)).fetchone()
+        if row is None:
             raise ValueError("This change does not need attention.")
-        if row["target_url"] not in ("", target_url) and (remote_id or retry):
-            raise ValueError("Reconnect the original Super Productivity URL to resolve this change.")
-        if remote_id and (row["op"] != "add" or remote_id.startswith("pending:") or not db.execute(
+        if row["scope"] and (row["target_url"] != target_url or row["scope"] != active_scope(db)):
+            raise ValueError("Reconnect the original Super Productivity source to resolve this change.")
+        if not row["scope"] and (remote_id or retry):
+            raise ValueError("The original source is unknown. Review this change before discarding it.")
+        if row["scope"] and row["state"] != "attention":
+            raise ValueError("This change does not need attention.")
+        if remote_id and (row["op"] != "add" or not valid_task_id(remote_id) or not db.execute(
                 "SELECT 1 FROM sp_tasks WHERE id=?", (remote_id,)).fetchone()):
             raise ValueError("Choose a synced task to link.")
         if retry:
@@ -511,75 +543,124 @@ def resolve_operation(db, seq, remote_id, retry, *, target_url="http://127.0.0.1
             _mark(db, seq, "recheck" if ambiguous else "pending")
         else:
             if row["op"] == "add" and not remote_id:
-                db.execute("DELETE FROM sp_pending_ops WHERE task_id=?", (row["task_id"],))
-                db.execute("DELETE FROM sp_tasks WHERE id=?", (row["task_id"],))
+                for dependent in db.execute(PENDING + " WHERE task_id=? AND s.value IS ? AND target_url=?",
+                                            (row["task_id"], row["scope"], row["target_url"])).fetchall():
+                    remove_change(db, dependent["seq"])
+                if row["scope"]:
+                    db.execute("DELETE FROM sp_tasks WHERE id=?", (row["task_id"],))
+                    forget_completion(db, row["task_id"])
             _finish_operation(db, row, remote_id or "")
             if remote_id:
-                _apply_pending_overlay(db)
+                _apply_pending_overlay(db, target_url)
     return {"ok": True, "seq": seq}
 
 
+@dataclass
+class _Backup:
+    records: list
+    complete: bool
+    timelines: dict
+    projects: list
+    tasks: list
+    tags: dict | None
+    stamp: str | None
+
+
+def _read_backup(db, paths, cfg, backup_data):
+    stamp = None
+    if backup_data is None:
+        path = latest_backup(cfg.get("super-productivity-path", ""), paths)
+        before = file_stamp(path)
+        stamp = json.dumps([2, before])
+        previous = db.execute("SELECT value FROM app_state WHERE key='sp_tasks_backup'").fetchone()
+        if previous and previous[0] == stamp:
+            return None
+        backup_data = decode_json(read_input(path, MAX_BACKUP_BYTES))
+        if file_stamp(path) != before:
+            return None
+    records, complete, timelines = _validate_backup(backup_data)
+    projects, tasks = extract_tasks_from_backup(backup_data)
+    tags = backup_data.get("data", backup_data).get("tag")
+    names = tags.get("entities", {}) if isinstance(tags, dict) else None
+    return _Backup(records, complete, timelines, projects, tasks, names, stamp)
+
+
+def _reconcile_backup(db, backup, active):
+    from ..routines import task_sources
+
+    task_sources(db, backup.records, backup.tags)
+    _write_work(db, backup.timelines, complete=backup.complete)
+    # Full exports include both archive tiers. Active-only responses cannot
+    # establish that work or a previously archived completion was removed.
+    archived = {}
+    for raw in backup.records:
+        if raw["id"] not in active and raw.get("isDone") and raw.get("doneOn"):
+            task = _normalize_task_row(raw, 0)
+            if task and task[7]:
+                archived[task[0]] = task
+    if backup.complete:
+        previous = {r[0]: tuple(r) for r in db.execute("SELECT * FROM routine_history")}
+        removed = previous.keys() - archived.keys() - active
+        if removed:
+            retire(db, "history", (previous[tid] for tid in removed))
+            for tid in removed:
+                extra = db.execute("SELECT value FROM app_state WHERE key=?", ("sp_history:" + tid,)).fetchone()
+                if extra:
+                    retire(db, "details", [(tid, extra[0])])
+                forget_completion(db, tid)
+    for task in archived.values():
+        remember_completion(db, task)
+    if backup.stamp:
+        db.execute("INSERT OR REPLACE INTO app_state VALUES ('sp_tasks_backup',?)", (backup.stamp,))
+
+
 def sync_tasks_state(db, paths, cfg, *, backup_data=None, rest_client=None):
-    """Refresh the cache and drain offline operations from the service."""
+    """Fetch outside the write lock, then publish the validated projection as one unit."""
+    from ..routines import task_sources
+
+    scope = activate_provider(db, cfg)
     token = lookup(paths) if rest_client is None else ""
     client = rest_client or (SpRestClient(cfg["sp-api-url"], token) if token else None)
-    api_err = ""
-    scope = signature(cfg["sp-api-url"], cfg["super-productivity-path"])
-    previous_scope = db.execute("SELECT value FROM app_state WHERE key='sp_tasks_scope'").fetchone()
-    changed_scope = bool(previous_scope and previous_scope[0] != scope)
-    if backup_data is None:
-        try:
-            backup_path = latest_backup(cfg.get("super-productivity-path", ""), paths)
-            stamp = json.dumps(file_stamp(backup_path))
-            previous = db.execute("SELECT value FROM app_state WHERE key='sp_tasks_backup'").fetchone()
-            if not previous or previous[0] != stamp:
-                backup_data = decode_json(read_input(backup_path, MAX_BACKUP_BYTES))
-                if json.dumps(file_stamp(backup_path)) != stamp:
-                    backup_data = None
-                if backup_data is not None:
-                    _validate_backup(backup_data)
-                    record_task_work(db, _backup_work(backup_data))
-                    db.execute("INSERT OR REPLACE INTO app_state VALUES ('sp_tasks_backup',?)", (stamp,))
-        except (SyncError, OSError, ValueError, AttributeError, TypeError):
-            backup_data = None
-    else:
-        _validate_backup(backup_data)
-        record_task_work(db, _backup_work(backup_data))
+    try:
+        backup = _read_backup(db, paths, cfg, backup_data)
+    except (SyncError, OSError, ValueError, AttributeError, TypeError, OverflowError):
+        if backup_data is not None:
+            raise
+        backup = None
 
-    if backup_data is not None:
-        from ..routines import task_sources
-        tags = (backup_data.get("data", backup_data).get("tag") or {}).get("entities", {})
-        records = _backup_work(backup_data)
-        task_sources(db, records, tags)
-        # Backup archives include occurrences which predate the first live sync.
-        db.executemany("INSERT OR IGNORE INTO routine_history VALUES (?,?,?,?,?)",
-                       [(t[0], t[7], t[1], t[10], t[3]) for raw in records
-                        if isinstance(raw, dict) and raw.get("isDone") and raw.get("doneOn")
-                        and (t := _normalize_task_row(raw, 0)) and t[7]])
+    api_err = ""
+    live = None
     if client is not None:
         try:
-            flush_pending_ops(db, client, cfg["sp-api-url"])
-            projects, tasks, current_id = extract_tasks_from_rest(client, db=db)
-            with transaction(db):
-                _replace_tasks_cache(db, projects, tasks)
-                _apply_pending_overlay(db)
-                _set_api_state(db, connected=True, error="", current_task_id=current_id, source_mode="live")
-                db.execute("INSERT OR REPLACE INTO app_state VALUES ('sp_tasks_scope',?)", (scope,))
-            return {"connected": True, "mode": "live", "projects": len(projects), "tasks": len(tasks)}
+            flush_pending_ops(db, client, cfg["sp-api-url"], scope=scope)
+            live = extract_tasks_from_rest(client)
         except SyncError as exc:
             api_err = str(exc)
 
     with transaction(db):
-        prior = _get_api_state(db)
-        if backup_data is not None and (changed_scope or prior.get("mode") != "live"):
-            projects, tasks = extract_tasks_from_backup(backup_data)
+        if active_scope(db) != scope:
+            raise SyncError("disconnected", "The Super Productivity source changed during sync.")
+        prior_live = _get_api_state(db).get("mode") == "live"
+        mode = "live" if prior_live else "cached"
+        current_id = ""
+        if live:
+            projects, tasks, current_id, records = live
             _replace_tasks_cache(db, projects, tasks)
-            _apply_pending_overlay(db)
+            mode = "live"
+        elif backup and not prior_live:
+            _replace_tasks_cache(db, backup.projects, backup.tasks, partial=not backup.complete)
             mode = "backup"
-            db.execute("INSERT OR REPLACE INTO app_state VALUES ('sp_tasks_scope',?)", (scope,))
-        else:
-            mode = "live" if prior.get("mode") == "live" else "cached"
-        _set_api_state(db, connected=False, configured=bool(token), error=api_err, source_mode=mode)
+        if backup:
+            active = {r[0] for r in db.execute("SELECT id FROM sp_tasks")}
+            _reconcile_backup(db, backup, active)
+        if live:
+            task_sources(db, records)
+            _write_work(db, _timelines(records))
+        _apply_pending_overlay(db, cfg["sp-api-url"])
+        _set_api_state(db, connected=bool(live), configured=bool(token), error=api_err,
+                       current_task_id=current_id, source_mode=mode)
+    if live:
+        return {"connected": True, "mode": "live", "projects": len(projects), "tasks": len(tasks)}
     return {"connected": False, "mode": mode, "error": api_err}
 
 
@@ -618,16 +699,17 @@ def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, pro
 
     with transaction(db):
         if op != "add" and target_id.startswith("pending:"):
-            mapping = db.execute("SELECT remote_id FROM sp_task_id_map WHERE local_id=? AND target_url IN ('',?)",
+            mapping = db.execute("SELECT remote_id FROM sp_task_id_map WHERE local_id=? AND target_url=?",
                                  (target_id, cfg["sp-api-url"])).fetchone()
             if mapping:
                 target_id = mapping[0]
-            elif not db.execute("SELECT 1 FROM sp_pending_ops WHERE task_id=? AND op='add'", (target_id,)).fetchone():
+            elif not db.execute(PENDING + " WHERE task_id=? AND op='add' AND s.value=? AND target_url=?",
+                                (target_id, provider_scope(cfg), cfg["sp-api-url"])).fetchone():
                 raise ValueError("This queued task is no longer available. Refresh Tasks and try again.")
-        db.execute("INSERT INTO sp_pending_ops(op,task_id,payload_json,created_at,target_url) VALUES (?,?,?,?,?)",
-                   (op, target_id, json.dumps(payload, ensure_ascii=False), now().isoformat(), cfg["sp-api-url"]))
-        _apply_pending_overlay(db)
-        pending_count = db.execute("SELECT count(*) FROM sp_pending_ops").fetchone()[0]
+        queue_change(db, cfg, op, target_id, payload, now().isoformat())
+        _apply_pending_overlay(db, cfg["sp-api-url"])
+        pending_count = db.execute("SELECT count(*) FROM (" + PENDING + ") WHERE scope=? AND target_url=?",
+                                   (provider_scope(cfg), cfg["sp-api-url"])).fetchone()[0]
     from ..service import enqueue
     enqueue(paths, "sp_tasks")
     return {"ok": True, "mode": "queued", "queued": True, "pending": pending_count}

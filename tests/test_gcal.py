@@ -8,7 +8,6 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from lifeprint.adapters import gcal
-from lifeprint.adapters.common import SyncError
 from lifeprint.config import DEFAULTS, Paths, validate
 from lifeprint.database import connect, redate
 from lifeprint.service import initialize, run_source

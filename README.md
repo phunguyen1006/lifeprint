@@ -169,6 +169,12 @@ Click the gear icon (`⚙`) on the Lifeprint toolbar and open **Sources**. Chess
 
 Detailed adapter behavior and data semantics are documented in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
 
+### Lifeprint Bridge for Chrome
+
+Open Chrome at least once before installing Lifeprint on Linux. In `chrome://extensions`, enable **Developer mode**, choose **Load unpacked** and select `~/.local/share/lifeprint/app/lifeprint/bridge` (press Ctrl+L to enter the path). Keep that folder in place. The extension icon should show **Connected to Lifeprint**. Reload open study tabs after installation.
+
+Open an HSK test or result on STUDY4 or open Today and the test history under Progress on Metro IELTS. View captured results in **Life Overview → Languages**. Choose **All Time** for older results. See [Bridge setup, coverage and troubleshooting](docs/BRIDGE.md).
+
 ## Privacy and storage
 
 - **100% local-first.** All activity history, sync cursors, and aggregates live on your machine under `~/.local/share/lifeprint/lifeprint.sqlite3`, `~/.config/lifeprint/config.json`, and `~/.cache/lifeprint/`. There is zero telemetry and no external intermediary server.

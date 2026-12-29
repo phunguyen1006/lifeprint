@@ -47,26 +47,32 @@
     'light', 'seamless_light', 'bw_minimal', 'cartoon', 'sketch', 'brutalist', 'riso', 'clay'
   ]);
 
-  const appState = {
-    activeTab: 'heatmaps',
-    subviewByTab: Object.assign({}, DEFAULT_SUBVIEWS),
+  const DEFAULT_FILTERS = {
     preset: '30d',
     year: 0,
     customStart: '',
     customEnd: '',
-    week: '',
     selectedSources: null,     // null = follow desklet visible defaults
     selectedCalendars: null,   // null = follow desklet hidden-calendars defaults
     selectedProjects: null,    // null = all active projects
     selectedHabits: null,      // null = enabled habits
-    includeInactiveHabits: false,
+    includeInactiveHabits: false
+  };
+  const appState = {
+    ...DEFAULT_FILTERS,
+    activeTab: 'heatmaps',
+    subviewByTab: Object.assign({}, DEFAULT_SUBVIEWS),
+    week: '',
     compareEnabled: true,
     themeOverride: null,       // null = follow desklet raw_theme
     payload: null,
     expandChartInstance: null
   };
+  let appliedFilters = DEFAULT_FILTERS;
   let dashboardRequest = 0;
   let dashboardController;
+  let reviewDraft = null;
+  let reviewReloadPending = false;
   let dayRequest = 0;
   let dayTrigger = null;
   let expandTrigger = null;
@@ -82,6 +88,7 @@
       selectedSources:one(c.source), selectedProjects:one(c.project), selectedCalendars:one(c.calendar),
       selectedHabits:one(c.habit), includeInactiveHabits:false});
     appState.subviewByTab[tab] = c.source && tab==='heatmaps' ? 'sec-sources' : DEFAULT_SUBVIEWS[tab];
+    if (tab==='life' && c.languages) appState.subviewByTab.life='sec-languages';
     if (tab==='planner') {
       appState.subviewByTab.planner=global.LP_PLANNER.launch(c);
     }
@@ -467,7 +474,7 @@
       bar.querySelectorAll(selector).forEach(btn => {
         btn.addEventListener('click', event => {
           const id = btn.getAttribute(attribute);
-          const current = new Set(selected || []);
+          const current = new Set(appState[key] || selected || []);
           if (!event.shiftKey && !event.ctrlKey) {
             appState[key] = current.size === 1 && current.has(id) ? null : [id];
           } else {
@@ -610,8 +617,33 @@
     }
   }
 
+  function compactHeatmaps() {
+    return appState.activeTab === 'heatmaps' && ['sec-overview', 'sec-records'].includes(appState.subviewByTab.heatmaps);
+  }
+
+  function missingDetails(payload) {
+    return appState.activeTab === 'heatmaps' && payload?.event_details === false && !compactHeatmaps();
+  }
+
+  function cancelDashboardRequest() {
+    ++dashboardRequest;
+    dashboardController?.abort();
+    dashboardController = null;
+  }
+
+  function setReviewEditing(editing) {
+    reviewDraft = editing ? appState.payload : null;
+    if (editing && dashboardController) {
+      // A refresh may already be in flight when an editor opens.
+      cancelDashboardRequest();
+      reviewReloadPending = true;
+    }
+    if (!editing && reviewReloadPending && appState.activeTab === 'review') loadDashboard();
+  }
+
   function renderActiveDomain(payload) {
     if (!payload || payload.active_tab !== appState.activeTab) return;
+    if (missingDetails(payload)) return;
     const prefs = payload.preferences || {};
     applyTheme(prefs.theme || 'dark', prefs.raw_theme || prefs.theme || 'dark');
     updateHeaderState(payload);
@@ -660,8 +692,9 @@
       global.LP_TAB_TASKS.render(payload, appActions);
     } else if (tab === 'habits' && global.LP_TAB_HABITS) {
       global.LP_TAB_HABITS.render(payload, appActions);
-    } else if (tab === 'review') {
+    } else if (tab === 'review' && !reviewDraft) {
       global.LP_TAB_REVIEW.render(payload, {
+        setEditing: setReviewEditing,
         loadWeek: day => { appState.week = day; return loadDashboard(); },
         openDay: appActions.openDayDetail,
         saveGoals: body => fetchJson('/api/goals', {
@@ -677,12 +710,11 @@
     setTimeout(() => global.LP_CHARTS.registry.refreshVisible(), 20);
   }
 
-  async function loadDashboard() {
-    const request = ++dashboardRequest;
+  function dashboardQuery(tab, summary) {
     const params = new URLSearchParams();
     params.set('preset', appState.preset);
-    const tab = appState.activeTab;
     params.set('tab', tab);
+    if (summary) params.set('details', '0');
     if (tab === 'review' && appState.week) params.set('week', appState.week);
     if (appState.preset === 'year' && appState.year > 0) {
       params.set('year', String(appState.year));
@@ -694,29 +726,56 @@
     if (tab === 'heatmaps' && Array.isArray(appState.selectedSources) && appState.selectedSources.length) {
       params.set('sources', appState.selectedSources.join(','));
     }
-    if (tab === 'schedule' && Array.isArray(appState.selectedCalendars) && appState.selectedCalendars.length) {
-      appState.selectedCalendars.forEach(id => params.append('calendar_id', id));
-    }
-    if (tab === 'tasks' && Array.isArray(appState.selectedProjects) && appState.selectedProjects.length) {
-      appState.selectedProjects.forEach(id => params.append('project_id', id));
-    }
-    if (tab === 'habits' && Array.isArray(appState.selectedHabits) && appState.selectedHabits.length) {
-      appState.selectedHabits.forEach(id => params.append('habit_id', id));
-    }
+    const [field, ids] = {
+      schedule: ['calendar_id', appState.selectedCalendars],
+      tasks: ['project_id', appState.selectedProjects],
+      habits: ['habit_id', appState.selectedHabits]
+    }[tab] || [];
+    const limits = appState.payload?.filter_limits;
+    if (limits && ids?.length > limits.ids) return null;
+    if (ids) ids.forEach(id => params.append(field, id));
     if (tab === 'habits' && appState.includeInactiveHabits) {
       params.set('include_inactive_habits', '1');
     }
+    // URLSearchParams serializes to ASCII, including percent-encoded IDs.
+    const query = params.toString();
+    return limits && query.length > limits.query_bytes ? null : query;
+  }
 
-    if (dashboardController) dashboardController.abort();
-    dashboardController = new AbortController();
+  async function loadDashboard() {
+    const tab = appState.activeTab;
+    cancelDashboardRequest();
+    if (tab === 'review' && reviewDraft) {
+      reviewReloadPending = true;
+      return;
+    }
+    reviewReloadPending = false;
+    const request = dashboardRequest;
+    const summary = compactHeatmaps();
+    const query = dashboardQuery(tab, summary);
     const errorNode = document.getElementById('dashboard-load-error');
     errorNode.hidden = true;
+    function failed(message) {
+      Object.assign(appState, appliedFilters);
+      if (appState.payload?.active_tab === tab) updateHeaderState(appState.payload);
+      errorNode.textContent = message;
+      errorNode.hidden = false;
+    }
+    if (query === null) {
+      failed('Too many filters. Select one item, then Shift-click to add others.');
+      return;
+    }
+    dashboardController = new AbortController();
     let payload;
     try {
-      payload = await fetchJson('/api/dashboard?' + params.toString(), { signal: dashboardController.signal });
+      payload = await fetchJson('/api/dashboard?' + query, { signal: dashboardController.signal });
     } catch (error) {
-      if (request === dashboardRequest && error.name !== 'AbortError') errorNode.hidden = false;
+      if (request === dashboardRequest && error.name !== 'AbortError') {
+        failed('Could not load Lifeprint Statistics. Try again or choose a different date range.');
+      }
       return;
+    } finally {
+      if (request === dashboardRequest) dashboardController = null;
     }
     if (request !== dashboardRequest) return;
     if (appState.payload && appState.payload.demo !== payload.demo) {
@@ -726,6 +785,13 @@
       window.location.reload();
       return;
     }
+    // The selected section may have changed while its summary was loading.
+    if (missingDetails(payload)) {
+      if (summary) return loadDashboard();
+      failed('Could not load activity details. Try again or choose a different date range.');
+      return;
+    }
+    appliedFilters = Object.fromEntries(Object.keys(DEFAULT_FILTERS).map(key => [key, appState[key]]));
     appState.payload = payload;
     renderActiveDomain(payload);
   }
@@ -737,12 +803,19 @@
     window.scrollTo(0,0);
     closeDayDrawer();
     closeExpandModal();
-    document.getElementById('period-caption').textContent = 'Loading…';
-    applyTabLayout();
+    if (nextTab === 'review' && reviewDraft) {
+      // On return from another report, reuse the editor and its original week.
+      appState.payload = reviewDraft;
+      renderActiveDomain(reviewDraft);
+    } else {
+      document.getElementById('period-caption').textContent = 'Loading…';
+      applyTabLayout();
+    }
     loadDashboard();
   }
 
   function bindGlobalChrome() {
+    document.querySelector('.dashboard-main').prepend(document.getElementById('dashboard-load-error'));
     /* Inject static SVG icons into toolbar & expand buttons */
     const syncBtn = document.getElementById('btn-sync-now');
     if (syncBtn) syncBtn.innerHTML = global.LP_ICONS.icon('refresh', 14) + '<span>Sync</span>';
@@ -813,7 +886,7 @@
         if (domain!==appState.activeTab) switchTab(domain);
         else {
           applyTabLayout();
-          if (reload) loadDashboard();
+          if (reload || missingDetails(appState.payload)) loadDashboard();
           else renderActiveDomain(appState.payload);
         }
       };
@@ -889,15 +962,7 @@
     /* Reset Filters */
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
-        appState.preset = '30d';
-        appState.year = 0;
-        appState.customStart = '';
-        appState.customEnd = '';
-        appState.selectedSources = null;
-        appState.selectedCalendars = null;
-        appState.selectedProjects = null;
-        appState.selectedHabits = null;
-        appState.includeInactiveHabits = false;
+        Object.assign(appState, DEFAULT_FILTERS);
         appState.compareEnabled = true;
         if (compBtn) compBtn.setAttribute('aria-pressed', 'true');
         loadDashboard();
@@ -945,7 +1010,7 @@
     });
 
     /* Bind Section & Domain Interactive Controls */
-    const getter = () => appState.payload;
+    const getter = () => missingDetails(appState.payload) ? null : appState.payload;
     global.LP_SECTION_OVERVIEW.bindControls(getter, appActions);
     global.LP_SECTION_TRENDS.bindControls(getter, appActions);
     global.LP_SECTION_BREAKDOWN.bindControls(getter, appActions);
@@ -962,7 +1027,6 @@
     reloadFromBackend: function (domains) {
       const tab = appState.activeTab;
       if(tab==='planner' && global.LP_PLANNER.editing()) return;
-      if (tab === 'review' && domains && document.querySelector('.target-editor, #review-day select')) return;
       if (!domains || domains.includes(tab) || (['review','life','habits','schedule','planner'].includes(tab) && domains.length)) loadDashboard();
     },
     setWindowPaused: function (paused) {

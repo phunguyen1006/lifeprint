@@ -5,7 +5,8 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 
 from ..workspace import CALENDAR_ID, local_calendar
-from ..database import productivity_days, transaction, valid_day
+from ..database import transaction, valid_day
+from ..sp_activity import task_records
 from .goals import goal_summary
 from .domains import _demo_focus, _demo_habits_rows, _demo_schedule_rows, _demo_tasks_rows, _ts_ms_to_local_day
 
@@ -22,7 +23,8 @@ def _union_minutes(intervals):
     return round(total / 60, 1)
 
 
-def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False, schedule_enabled=True):
+def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False, schedule_enabled=True,
+                        definitions=None):
     selected = min(today, max(date(1970, 1, 1), date.fromisoformat(valid_day(anchor)))) if anchor else today
     monday = selected - timedelta(days=selected.weekday())
     sunday = monday + timedelta(days=6)
@@ -40,16 +42,12 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
             "SELECT * FROM calendar_events WHERE end_date>=? AND start_date<=? ORDER BY start_date,start_time",
             (lo, hi),
         )]
-        low_ms = int(datetime.combine(monday, time.min, zone).timestamp() * 1000)
-        high_ms = int(datetime.combine(sunday + timedelta(days=1), time.min, zone).timestamp() * 1000)
-        tasks = [dict(t) for t in db.execute(
-            """SELECT id,title,is_done,done_on,due_day,parent_id FROM sp_tasks
-               WHERE id NOT LIKE 'pending:%' AND (is_done=0 OR
-                    (parent_id='' AND done_on>=? AND done_on<?))
-               ORDER BY is_done DESC,(due_day=''),due_day,title""", (low_ms, high_ms),
-        )]
+        tasks = list(task_records(db, zone, include_open=True, week=monday))
+        tasks.sort(key=lambda t: (not t["is_done"], not t.get("due_day"), t.get("due_day") or "", t["title"]))
         from ..habits import rows, due
-        habits = [h for h in rows(db, today.isoformat(), zone=zone) if h["is_enabled"]]
+        if definitions is None:
+            definitions = rows(db, today.isoformat(), zone=zone)
+        habits = [h for h in definitions if h["is_enabled"]]
         blocks, local_events = local_calendar(db, monday, sunday, today, zone, habits)
         calendars.extend(blocks)
         events.extend(local_events)
@@ -67,7 +65,7 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
     hidden = {str(value).casefold() for value in hidden_calendars}
     visible = {c["id"]: c for c in calendars if (schedule_enabled or c["id"] == CALENDAR_ID) and c.get("enabled", 1)
                and c["id"].casefold() not in hidden and c["name"].casefold() not in hidden}
-    candidates = {t["id"]: t["title"] for t in tasks if t.get("id")}
+    candidates = {t["id"]: t["title"] for t in tasks if t.get("id") and not t.get("archived")}
     if not demo:
         for tid in set(links.values()) - candidates.keys():
             row = db.execute("SELECT title FROM sp_tasks WHERE id=?", (tid,)).fetchone()
@@ -75,7 +73,7 @@ def build_weekly_review(db, today, zone, anchor, hidden_calendars, *, demo=False
                 candidates[tid] = row["title"]
     completed = defaultdict(list)
     for task in tasks:
-        day = _ts_ms_to_local_day(task.get("done_on"), zone)
+        day = _ts_ms_to_local_day(task.get("done_on"), zone) if demo else task["done_day"]
         if task.get("is_done") and not task.get("parent_id") and day:
             completed[day].append(task["title"])
     logged = {(r["habit_id"], r["day"]): r["value"] for r in checkins}
