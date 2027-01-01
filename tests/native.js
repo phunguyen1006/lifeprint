@@ -74,23 +74,23 @@ group('Settings schema, callbacks, and actual Cinnamon bindings',() => {
 group('Rapid navigation applies immediately and saves one set of preferences',()=>{
     const desk=Object.create(ui.Lifeprint.prototype);
     const settings=desk.settings=new Settings.DeskletSettings(desk,meta.uuid,1);
-    for (const k of ['desktop-tab','calendar-mode']) settings.bind(k,'option_'+k);
+    for (const k of ['desktop-tab','schedule-view']) settings.bind(k,'option_'+k);
     let flush,writes=0;
     desk._timer=(name,ms,run)=>{ assert(name==='save-views' && ms>0,'defer disk access');flush=run; };
     const save=settings._saveToFile.bind(settings);
     settings._saveToFile=()=>{writes++;save();};
     desk._rememberView('desktop-tab','today');
-    desk._rememberView('calendar-mode','week');
+    desk._rememberView('schedule-view','week');
     desk._rememberView('desktop-tab','habits');
-    assert(desk._activeTab()==='habits' && desk.p('calendar-mode')==='week' && !writes,'use latest pending choice');
+    assert(desk._activeTab()==='habits' && desk.p('schedule-view')==='week' && !writes,'use latest pending choice');
     flush();
     assert(writes===1 && desk['option_desktop-tab']==='habits' &&
-        desk['option_calendar-mode']==='week','one write updates both Cinnamon bindings');
+        desk['option_schedule-view']==='week','one write updates both Cinnamon bindings');
     desk._rememberView('desktop-tab','schedule');
     desk._rememberView('desktop-tab','habits');
     flush();
     assert(writes===1,'returning to the persisted tab needs no write');
-    desk._setSettings([['desktop-tab',schema['desktop-tab'].default],['calendar-mode',schema['calendar-mode'].default]]);
+    desk._setSettings([['desktop-tab',schema['desktop-tab'].default],['schedule-view',schema['schedule-view'].default]]);
     settings.finalize();
 });
 group('Calendar coordinates across 400 Gregorian years',() => {
@@ -174,11 +174,7 @@ group('Pinned year overview, statistic choices, and recording coverage',() => {
     for (const key of summary.SLOT_KEYS) options[key] = 'none';
     assert(!desk._gridItems().length,'no empty overview when all year slots are off');
     options['calendar-mode'] = 'month';
-    assert(desk._gridItems().join() === 'summary' && desk._summaryMetrics(desk._overviewMode()).join() ===
-        'active_days,journal_words,computer_time','month has its own overview settings');
-    options['calendar-mode'] = 'week';
-    assert(desk._gridItems().join() === 'summary' && desk._summaryMetrics(desk._overviewMode()).join() ===
-        'anki_days,reading_time,task_time','week has its own overview settings');
+    assert(!desk._gridItems().length && desk._calendarMode()==="year","legacy mode ignored");
     assert(!('summary-mode' in schema),'summary-mode preview toggle removed from schema');
     assert(!summary.selectedMetrics(['unknown',null]).length,'unknown saved choices are ignored');
 
@@ -306,10 +302,6 @@ group('Linked day outlines, pin actions, and popover placement',() => {
     assert(state.selected && responses.length === 2,'select-only mode pins without loading details');
     assert(state._onDayKey({get_key_symbol:()=>Clutter.KEY_Escape})===Clutter.EVENT_STOP && !state.selected,'Escape unpins');
     state._select('readest','2024-02-29');
-    let switchedTo = null;
-    state._setCalendarMode = (mode,day) => { switchedTo = [mode,day]; };
-    state._viewWeek('2024-02-29');
-    assert(switchedTo && switchedTo[0]==='week' && switchedTo[1]==='2024-02-29','View this week switches to week calendar for the pinned day');
     state._closeDetails();
     opts['click-behavior']='none';
     state._select('readest','2024-02-29');
@@ -419,38 +411,11 @@ group('Calendar mode changes through the desklet render path',() => {
     desk._toggleInspector();
     options['click-behavior']='select';
     desk.selected = {src:'activitywatch',day:'2025-01-01'};
-    desk._setCalendarMode('month');
-    assert(desk.periodButton.text==='Jan 2025' && desk.summaryCard.view.mode==='month',
-        'month title drives its overview');
-    assert(desk.summaryCard.width===summaryW && desk.summaryCard.height===summaryH,'summary frame stays locked in month mode');
-    assert(watch.total.text==='2h' && watch.chart.view.values['2025-01-03'].text==='2h' &&
-        desk.summaryCard.values.map(v=>v.value).join()==='1,600,2h','January excludes December and passes cell values');
-    assert(watch.chart.pinMark.visible && desk.selected.day==='2025-01-01','month keeps the pin');
-    const monthCell = watch.chart.pinMark.height;
-    desk._setCalendarMode('week');
-    assert(desk.summaryCard.width===summaryW && desk.summaryCard.height===summaryH,'summary frame stays locked in week mode');
-    assert(watch.chart.grid.rows===1 && watch.chart.pinMark.height>monthCell && desk.selected?.day==='2025-01-01','week redraws the same pin');
-    assert(watch.total.text==='4h 30m' && watch.chart.view.values['2025-01-01'].text==='0m' &&
-        watch.chart.view.values['2025-01-02'].text==='—' && watch.chart.view.cutsByYear['2024'][0]===60,'week includes December and its own thresholds');
-    assert(desk.root.width===width && watch.chart.grid.width===plot && desk._gridItems().length===8,'same two-column layout');
-    desk._chooseOverview('all');
-    assert(lang.total.text==='8 attempts' && lang.chart.view.values['2024-12-31'].main==='4' &&
-        lang.chart.view.values['2025-01-03'].text==='—','week includes December and marks unobserved days');
-    desk._chooseOverview('overview');
-    desk._moveCalendar(-1);
-    assert(!desk.selected && desk.calendarRange.start==='2024-12-23' && watch.total.text==='—','previous week clears out-of-range pin');
-    desk._setCalendarMode('year');
-    assert(desk.periodButton.text==='2024' && desk.p('display-year')===2024,'year follows the browsed date');
-    desk._setCalendarMode('month');
-    desk._setYear(0);
-    assert(desk.periodButton.text==='Jan 2025' && desk.p('calendar-mode')==='month','return to present in the selected mode');
-    desk.calendarDay = '2023-01-01';
-    desk._setCalendarMode('week');
-    assert(desk.calendarRange.start==='2022-12-26' && !desk.previousButton.reactive,'first supported week displays all seven dates');
+    assert(desk.calendarRange.mode==="year" && !desk.weekButton,"annual heatmaps only");
 
     Main.layoutManager.primaryMonitor = {width:800,height:576};
     Object.assign(options,{'grid-columns':1,'custom-width':776,'custom-height':484});
-    desk._setCalendarMode('year');
+    desk._render();
     assert(desk.gridArrangement.endsWith(':2') && watch.chart.grid.height >= 40,
         'short desktop uses another column to keep all charts readable');
     desk._chooseOverview('all');
@@ -817,27 +782,7 @@ group('Header, multi-column grid layout, year floor 2023, and spinning sync',() 
         typeof ui.Lifeprint.prototype._renderStats === 'undefined','standalone stats launcher without footer or inline stats');
 
     // View mode button switches and fallback mode resolution
-    const viewOpts = {'calendar-mode':'year', 'show-view-year':true, 'show-view-month':false, 'show-view-week':true};
-    const vDesk = Object.create(ui.Lifeprint.prototype);
-    const vBtn = () => ({visible:true, _lpClass:'', set_style_class_name(c){this._lpClass=c;}});
-    vDesk.modeBar = {visible:true};
-    vDesk.calendarButtons = {year:vBtn(), month:vBtn(), week:vBtn()};
-    vDesk.periodButton = {accessible_name:'', get_child:()=>({set_text(){}})};
-    vDesk.previousButton = {accessible_name:'', reactive:true, can_focus:true, set_opacity(){}, remove_style_class_name(){}, add_style_class_name(){}};
-    vDesk.nextButton = {accessible_name:'', reactive:true, can_focus:true, set_opacity(){}, remove_style_class_name(){}, add_style_class_name(){}};
-    vDesk.today = '2026-12-02';
-    vDesk.p = k => viewOpts[k];
-    vDesk._setSetting = (k,v) => { viewOpts[k] = v; };
-    vDesk._updateCalendarControls({mode:'year', year:2026, start:'2026-01-01', end:'2026-12-31'}, '2026-12-02');
-    assert(vDesk.modeBar.visible && vDesk.calendarButtons.year.visible && !vDesk.calendarButtons.month.visible && vDesk.calendarButtons.week.visible,
-        'mode buttons obey show-view-* switches');
-    viewOpts['show-view-year'] = false;
-    assert(vDesk._calendarMode() === 'week', 'falls back to next enabled view when current view button disabled');
-    vDesk._updateCalendarControls({mode:'week', year:2026, start:'2026-11-30', end:'2026-12-06'}, '2026-12-02');
-    assert(!vDesk.calendarButtons.year.visible && vDesk.calendarButtons.week._lpClass.includes('lp-active'), 'active fallback highlighted cleanly');
-    viewOpts['show-view-week'] = false;
-    vDesk._updateCalendarControls({mode:'week', year:2026, start:'2026-11-30', end:'2026-12-06'}, '2026-12-02');
-    assert(!vDesk.modeBar.visible, 'hides segmented modeBar completely when all 3 view switches are off');
+    assert(!schema["schedule-view"].options.Plan,"Plan is not a Calendar default");
 
     // Year floor at 2023 + sync spin animation
     assert(ui.MIN_YEAR === 2023,'minimum year is 2023');
@@ -1419,7 +1364,7 @@ group('Calendar tab (Month, Week), B&W + calendar colors, live Week clock, and D
         'switching to Calendar tab hides heatmaps and shows ScheduleView');
     assert(desk.calendarsButton.visible && desk.calendarsBtnLabel.text === 'Calendars' && desk.calendarsDots.children.length === 2,
         'Calendar tab shows compact Calendars popover trigger with active color dots');
-    assert(!desk.modeBar.visible && desk.scheduleModeBar.visible && desk.periodButton.text === 'Dec 2026' && desk.periodButton.accessible_name.includes('December 2026'),
+    assert(desk.scheduleModeBar.visible && desk.periodButton.text === 'Dec 2026' && desk.periodButton.accessible_name.includes('December 2026'),
         'Calendar tab exposes Month|Week switcher and current month title');
     options['schedule-view'] = 'agenda';
     assert(desk._scheduleViewMode() === 'month', 'legacy agenda preference resolves to month');
@@ -1532,7 +1477,6 @@ group('Removed Tasks workspace preserves legacy settings and statistics',()=>{
     desk.p=k=>prefs[k];
     assert(!schema['show-tab-tasks'] && !schema['tasks-default-view'],'no retired settings');
     assert(desk._activeTab()==='today' && !desk._canOpenTab('tasks'),'legacy tab falls back safely');
-    assert(!desk._commands().some(c=>/Open Tasks|Find tasks|Add task/.test(c.label)),'no task shortcuts');
     assert(!desk._handleTaskAdd && !desk._tasksViewMode,'no old task controls');
     assert(!desk._visibleTabs().includes('tasks'),'no Tasks tab');
 });
@@ -1959,15 +1903,38 @@ group('Desktop position lock, drag inhibit, and frame button-press guard',() => 
     }
     assert(errors.length === 0, 'no Cinnamon/St errors during position lock checks');
 });
+group('Inline activity uses distinct dates, real units and source cutoffs',()=>{
+    const activity=mod('activity'),today='2026-03-02';
+    const data={
+        anki:{days:{'2026-02-28':0,'2026-03-01':7,'2026-03-02':1},study_minutes:{'2026-02-28':2},today:'2026-03-01'},
+        super_productivity:{days:{'2026-02-28':0},task_counts:{'2026-02-28':1}},
+        activitywatch:{days:{'2026-02-28':0}}
+    };
+    const get=activity.series(data,Object.keys(data),today,today,true);
+    const cells=cal.rangeDates({start:'2026-02-28',end:today}).map(get);
+    const m=activity.metrics(cells,today);
+    assert(cells.map(c=>c.value).join()==='2,1,0','timed-only and task-only days included, rollover respected');
+    assert(m.active===2 && m.best===2 && m.current===2 && m.consistency==='66.7%','today grace and no double counting');
+    assert(activity.metrics(cells,'2026-03-03').current===0,'historical end has no grace');
+    assert(activity.series(data,['anki'],today,today)('2026-03-01').value===7,'source uses reviews');
+    assert(activity.series(data,['anki'],today,today,true)('2026-03-01').value===1,'single-source overview uses active sources');
+    const computer=activity.series(data,['activitywatch'],today,today);
+    assert(computer(today).value===null && computer('2026-02-28').value===0,'missing differs from zero');
+    assert(activity.periodStart('2026-01-01','7d')==='2025-12-26','rolling range crosses year');
+    const pair=activity.comparison('2024-03-31',()=>({value:1,active:['chess']}));
+    assert(pair.span===29 && pair.counts.join()==='29,29','match leap February to first 29 days of March');
+});
 group('Statistics launcher passes active desklet tab', () => {
     const launched = [];
     const origSpawn = GLib.spawn_async;
     const origWatch = GLib.child_watch_add;
     const desk = Object.create(ui.Lifeprint.prototype);
-    const tabs = ['heatmaps', 'schedule', 'habits'];
+    const tabs = ['schedule', 'habits'];
+    let inline=null;
     let curTab = 'heatmaps';
     Object.assign(desk, {
         cli: '/tmp/fake-lifeprintctl',
+        _heatMode:(show,patch)=>{inline=show && patch;},
         today: '2026-12-12',
         workspaceDay: '2026-12-09',
         year: 2025,
@@ -1981,6 +1948,9 @@ group('Statistics launcher passes active desklet tab', () => {
     GLib.spawn_async = (_wd, argv) => { launched.push(argv); return [true, 99999]; };
     GLib.child_watch_add = () => 1;
     try {
+        desk._openStats();
+        assert(inline?.page==='Sources' && inline.src==='readest' && inline.period==='Year' && !launched.length,
+            'Heatmaps opens the selected source in place');
         for (const tab of tabs) {
             curTab = tab;
             desk._openStats();
@@ -1993,19 +1963,18 @@ group('Statistics launcher passes active desklet tab', () => {
         GLib.spawn_async = origSpawn;
         GLib.child_watch_add = origWatch;
     }
-    assert(launched.length === 5, 'launched scoped reports, Life Overview and Languages');
+    assert(launched.length === 4, 'launched scoped reports, Life Overview and Languages');
     const arg = (i, flag) => launched[i][launched[i].indexOf(flag)+1];
     const ctx = i => JSON.parse(arg(i,'--context'));
-    assert(ctx(0).source==='readest' && arg(0,'--year')==='2025', 'source and year');
-    assert(ctx(1).start==='2026-12-07' && ctx(1).end==='2026-12-13', 'calendar week');
-    assert(ctx(2).habit==='demo_read', 'selected habit');
-    assert(arg(3,'--tab')==='life' && !ctx(3).habit && !ctx(3).project, 'independent Life Overview');
-    assert(arg(4,'--tab')==='life' && ctx(4).languages && ctx(4).start==='2026-12-09' &&
-        ctx(4).end===ctx(4).start && arg(4,'--preset')==='custom','open language results for one day');
+    assert(arg(0,'--tab')==='heatmaps' && !ctx(0).calendar, 'Calendar menu opens Activity without a calendar filter');
+    assert(ctx(1).habit==='demo_read', 'selected habit');
+    assert(arg(2,'--tab')==='life' && !ctx(2).habit && !ctx(2).project, 'independent Life Overview');
+    assert(arg(3,'--tab')==='life' && ctx(3).languages && ctx(3).start==='2026-12-09' &&
+        ctx(3).end===ctx(3).start && arg(3,'--preset')==='custom','open language results for one day');
     for (let i = 0; i < tabs.length; i++) {
         const argv = launched[i];
         const idx = argv.indexOf('--tab');
-        assert(idx >= 0 && argv[idx + 1] === tabs[i], 'argv passes active tab ' + tabs[i]);
+        assert(idx >= 0 && argv[idx + 1] === (tabs[i]==='schedule'?'heatmaps':tabs[i]), 'argv passes active tab ' + tabs[i]);
         assert(argv.includes('--demo'), 'argv forwards demo flag');
     }
 });
@@ -2229,7 +2198,6 @@ group('Desktop tab visibility, shortcuts and fallback',()=>{
     desk._openPlanner('rules');
     desk._setDesktopTab('tasks');
     assert(!desk.habitsModeOverride && desk._activeTab()==='today','block hidden destinations');
-    assert(!desk._commands().some(c=>/habit|task/i.test(c.label)),'filter hidden shortcuts');
     hide('today');
     hide('heatmaps');
     hide('schedule');
@@ -2286,6 +2254,42 @@ group('Task Inbox filters projects, schedules and Vietnamese search',()=>{
     assert(ids(false,'trung DOC sach')==='a' && !ids(false,'other'),'accent-insensitive search');
 });
 
+group('Pulse parses trailing dates and estimates without changing literal titles',()=>{
+    const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
+    const parse=text=>model.parseQuick(text,'2026-12-31');
+    const t=parse('Đọc sách ngày mai 30 phút');
+    assert(t.title==='Đọc sách' && t.date==='2027-01-01' && t.estimate===1800000,'Vietnamese');
+    const u=parse('Learn 1h30m next Monday');
+    assert(u.title==='Learn' && u.date==='2027-01-04' && u.estimate===5400000,'duration first');
+    assert(parse('Run 2027-02-29').error && parse('Run 2028-02-29').date==='2028-02-29','validate');
+    assert(parse('\\Meet Mai').title==='Meet Mai' && parse('mai').title==='mai','literal');
+    assert(parse('Read tomorrow morning').title==='Read tomorrow morning','suffix only');
+    assert(parse('Walk 1 giờ').estimate===3600000 && parse('Run 0m').title==='Run 0m','hours');
+});
+
+group('Pulse bulk selection excludes groups, pending changes, timers and scheduled reminders',()=>{
+    const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
+    const items=['parent','child','active','timed','pending','done','due','older'].map(id=>({id,dueDay:'2026-12-31'}));
+    items[1].parentId='parent';
+    items[4].pending=true;
+    items[5].isDone=true;
+    items[7].dueDay='2026-12-30';
+    const t={items,currentTaskId:'active',inboxExcluded:['timed']};
+    assert(model.overdueTasks({day:'2027-01-01',t}).map(x=>x.id).join(',')==='older,due','safe order');
+    assert(model.overdueTasks({day:'2026-12-30',t}).length===0,'today excluded');
+});
+
+group('Pulse calendar uses local day keys across DST, leap days and year boundaries',()=>{
+    const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
+    assert(model.shiftDay('2024-03-01',-1)==='2024-02-29','leap day');
+    assert(model.nextMonday('2026-12-28')==='2027-01-04','next week from Monday');
+    assert(model.nextMonday('2027-01-03')==='2027-01-04','Sunday');
+    assert(model.overdueText('2026-03-07','2026-03-09')==='2d overdue','DST');
+    assert(!model.overdueText('2026-03-07','2026-03-07'),'today');
+    const grid=model.calendarDays('2026-03-01');
+    assert(grid.length===42 && grid[0]==='2026-02-23' && grid[36]==='2026-03-31','six rows');
+});
+
 group('Pulse keeps only current history and preserves sync deadlines',()=>{
     const model=FU.requireModule('./model',GLib.get_current_dir()+'/applet/lifeprint-pulse@phu');
     const day='2026-12-31';
@@ -2309,7 +2313,7 @@ group('Pulse P1 switches, drag, Smart Sync and confirmed Auto Next',()=>{
     const dir=GLib.get_current_dir()+'/applet/lifeprint-pulse@phu';
     const model=FU.requireModule('./model',dir);
     const prefs=JSON.parse(Bytes.toString(GLib.file_get_contents(dir+'/settings-schema.json')[1]));
-    for (const key of ['quick','drag','smart','undo','advance','inbox'])
+    for (const key of ['quick','drag','smart','undo','advance','inbox','parseQuick','historyEnabled','editEnabled','batchEnabled','hotkeys'])
         assert(prefs[key].type==='switch' && prefs[key].default===(key!=='advance'),key);
     const day='2026-12-31';
     const tasks={sourceKey:'a',sampled:100,apiConnected:true,
@@ -2398,5 +2402,18 @@ group('Lifeprint Pulse uses root counts, live time and Focus phases',()=>{
     tasks.focus.paused=true;
     assert(model.state(today(),120,day,true).time==='24:55','paused');
     assert(model.state(model.today({today:day,tasks:{items:[],sampled:100,apiConnected:true}}),101,day,true).name==='0/0 today','empty');
+});
+group('Google Calendar double click opens only the event link',()=>{
+    const view=Object.create(sched.ScheduleView.prototype);
+    let opened='',details=0;
+    view.callbacks={onSelectEvent:()=>details++};
+    view._openUrl=url=>{opened=url;return true;};
+    const ev={htmlLink:'https://calendar.google.com/calendar/event?eid=abc'};
+    view._activateEvent(ev);
+    assert(!opened && !details,'wait for second click');
+    view._activateEvent(ev);
+    assert(opened===ev.htmlLink && !details && !view.pendingClick,'open once');
+    view._activateEvent({htmlLink:'https://calendar.google.com.example.org/calendar/event?eid=abc'});
+    assert(details===1,'other hosts keep details');
 });
 print(passed + ' CJS groups passed');

@@ -82,6 +82,30 @@ def character_level_from_xp(xp: float) -> dict:
     return _level_from_xp(xp, base=300.0, exponent=1.40)
 
 
+def _event_time(event, zone):
+    if event["kind"] == "event" and event["occurred_at_utc"]:
+        try:
+            return iso_time(event["occurred_at_utc"]).astimezone(zone)
+        except ValueError:
+            pass
+    return None
+
+
+def peak_hour(db, zone, start, end, sources):
+    """Read only timed streams on demand for the desktop Insights view."""
+    hours = [0] * 24
+    for src in SOURCES:
+        if src not in sources or not get_capability(src).has_intraday_timestamps:
+            continue
+        for event in effective_event_rows(db, src, start, end, analytics=True):
+            count = int(event["activity_count"] or 0)
+            local = _event_time(event, zone) if count > 0 else None
+            if local is not None:
+                hours[local.hour] += count
+    peak = max(hours)
+    return {"hour": hours.index(peak) if peak else None, "events": peak}
+
+
 def extract_window_events_analytics(
     db,
     daily_matrix: dict,
@@ -151,19 +175,14 @@ def extract_window_events_analytics(
 
         for ev in events:
             cnt = int(ev["activity_count"] or 0)
-            at = ev["occurred_at_utc"]
-            # CRITICAL DATA INTEGRITY: Only bucket hours when the source genuinely records intra-day timestamps!
-            if cap.has_intraday_timestamps and ev["kind"] == "event" and at and cnt > 0:
-                try:
-                    dt_local = iso_time(at).astimezone(zone)
-                    h = dt_local.hour
-                    wd = dt_local.weekday()
-                    hourly_by_src[src][h] += cnt
-                    hourly_by_src["all"][h] += cnt
-                    punch_by_src[src][wd][h] += cnt
-                    punch_by_src["all"][wd][h] += cnt
-                except ValueError:
-                    pass
+            dt_local = _event_time(ev, zone) if cap.has_intraday_timestamps and cnt > 0 else None
+            if dt_local is not None:
+                h = dt_local.hour
+                wd = dt_local.weekday()
+                hourly_by_src[src][h] += cnt
+                hourly_by_src["all"][h] += cnt
+                punch_by_src[src][wd][h] += cnt
+                punch_by_src["all"][wd][h] += cnt
 
             meta = metadata(ev["metadata_json"])
 

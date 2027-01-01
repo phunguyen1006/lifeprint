@@ -267,3 +267,14 @@ class GCalTests(unittest.TestCase):
         self.assertEqual(migrated.execute("PRAGMA user_version").fetchone()[0], VERSION)
         row = migrated.execute("SELECT summary, description, meta_json, url FROM calendar_events WHERE id='e1'").fetchone()
         self.assertEqual(tuple(row), ("Saved Event", "", "{}", "https://meet.google.com/old"))
+
+
+class GoogleDeepLink(unittest.TestCase):
+    def test_occurrence_and_calendar_identity(self):
+        import base64
+        at = datetime(2027, 1, 1, 9, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
+        for instant, suffix in [(None, ""), (at, "_20270101T020000Z"), (at.date(), "_20270101")]:
+            link = gcal.google_event_link("group@example.com", "abc123@google.com", instant)
+            raw = base64.urlsafe_b64decode(link.split("eid=")[1] + "===")
+            self.assertEqual(raw.decode(), "abc123" + suffix + " group@example.com")
+        self.assertFalse(gcal.google_event_link("group@example.com", "external@example.com"))

@@ -148,6 +148,11 @@ function sortScheduleCalendars(calendars) {
     return sorted;
 }
 
+function googleLink(ev) {
+    const link=cleanEventUrl(ev?.htmlLink);
+    return /^https:\/\/(?:calendar|www)\.google\.com\/calendar\/(?:u\/\d+\/)?(?:event\?|r\/eventedit\/|eventedit\/)/i.test(link)?link:'';
+}
+
 function openSafeUrl(url) {
     if (!/^https:\/\//i.test(url || '')) return false;
     try {
@@ -1150,6 +1155,7 @@ class ScheduleView {
         addBoxChild(this.inspector, this.inspectorScroll, {expand: true, x_fill: true, y_fill: true});
         this.contentArea.add_actor(this.inspector);
 
+        this.canvasWrap.connect('notify::mapped',actor=>{if (!actor.mapped) this._cancelClick();});
         this.resetSource();
 
         this.paintId = this.canvas.connect('repaint', area => {
@@ -1197,7 +1203,32 @@ class ScheduleView {
         ];
     }
 
+    _cancelClick() {
+        if (this.pendingClick) GLib.source_remove(this.pendingClick.timer);
+        this.pendingClick=null;
+    }
+
+    _activateEvent(ev,rect,day) {
+        const url=googleLink(ev);
+        const previous=this.pendingClick;
+        this._cancelClick();
+        const details=()=>this.callbacks.onSelectEvent?.(ev,rect,day);
+        if (!url) return details();
+        if (previous?.url===url) {
+            this.callbacks.onHover?.(null);
+            if (!this._openUrl(url)) details();
+            return;
+        }
+        const timer=GLib.timeout_add(GLib.PRIORITY_DEFAULT,Clutter.Settings.get_default().double_click_time||400,()=>{
+            this.pendingClick=null;
+            details();
+            return GLib.SOURCE_REMOVE;
+        });
+        this.pendingClick={timer,url};
+    }
+
     resetSource() {
+        this._cancelClick();
         // A queued repaint must not leave the previous calendar clickable.
         this.state = this.summary = null;
         this.hitInfo = {hitCells: [], hitEvents: []};
@@ -1260,7 +1291,7 @@ class ScheduleView {
             const timePart = ev.allDay ? 'All day' : `${ev.startTime || ''}–${ev.endTime || ''}`;
             const locPart = ev.loc ? `\n${ev.loc}` : '';
             const hasLinks = eventLinks(ev).length > 0;
-            const hint = hasLinks ? '\nClick for details & links' : '\nClick for details';
+            const hint = googleLink(ev)?'\nClick for details · Double-click to open Google Calendar':hasLinks ? '\nClick for details & links' : '\nClick for details';
             this.callbacks.onHover?.(`${ev.title}\n${timePart}  ·  ${ev.calName}${locPart}${hint}`, stageX, stageY, this.canvasWrap);
         } else if (cellHit && this.state.mode === 'month' && this.state.tooltips) {
             const evs = this.state.dayMap[cellHit.date] || [];
@@ -1331,7 +1362,7 @@ class ScheduleView {
                 this.callbacks.onSelectDate?.(eventHit.date);
             }
             const rect = this._stageRectForBox(eventHit.x, eventHit.y, eventHit.w, eventHit.h);
-            this.callbacks.onSelectEvent?.(eventHit.ev, rect, eventHit.date);
+            this._activateEvent(eventHit.ev,rect,eventHit.date);
             return true;
         }
         if (cellHit) {
@@ -1398,7 +1429,7 @@ class ScheduleView {
         });
         btn.set_child(body);
         btn.connect('clicked', () => {
-            this.callbacks.onSelectEvent?.(ev, this._stageRectForActor(btn), date || ev.startDate);
+            this._activateEvent(ev, this._stageRectForActor(btn), date || ev.startDate);
         });
         addBoxChild(box, btn, {expand: true, x_fill: true});
         return box;
@@ -1464,7 +1495,7 @@ class ScheduleView {
                 row.add_child(txt);
                 upBtn.set_child(row);
                 upBtn.connect('clicked', () => {
-                    this.callbacks.onSelectEvent?.(ev, this._stageRectForActor(upBtn), date);
+                    this._activateEvent(ev, this._stageRectForActor(upBtn), date);
                 });
                 this.inspectorList.add_actor(upBtn);
             }
@@ -1533,6 +1564,7 @@ class ScheduleView {
     }
 
     dispose() {
+        this._cancelClick();
         if (this.paintId) this.canvas.disconnect(this.paintId);
         this.paintId = 0;
         for (const id of this.ids || []) this.canvasWrap.disconnect(id);

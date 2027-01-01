@@ -99,3 +99,11 @@ select.ctrl-date:focus-visible {outline:2px solid var(--focus-ring)}
 .language-record .report-bar span {width:52%}
 @media(max-width:960px) {.language-grid {grid-template-columns:1fr; gap:24px}}
 @media(max-width:520px) {.language-record summary {grid-template-columns:minmax(0,1fr) minmax(0,40%) 12px; gap:8px}}
+#workspace-heatmaps .report-strip .kpi-cell {
+  min-height:0; padding-block:0; gap:2px; border-right:none; border-bottom:none;
+}
+#workspace-heatmaps .report-strip strong {overflow-wrap:anywhere}
+#sec-overview .panel + .panel {margin-top:16px}
+#sec-overview .chart-box {min-height:0}
+#sec-overview .panel {gap:6px;padding:12px 16px}
+#sec-overview .report-heading,#sec-overview .report-note {margin:0}

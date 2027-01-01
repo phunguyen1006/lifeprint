@@ -28,7 +28,7 @@ _PROJECTIONS = {
     "sp_habits": " WHERE source='super_productivity'",
     "sp_habit_days": " WHERE habit_id NOT GLOB 'local:*'",
     "sp_habit_overrides": " WHERE habit_id NOT GLOB 'local:*'",
-    "app_state": """ WHERE key IN ('task_tags','task_series') OR key GLOB 'sp_history:*'
+    "app_state": """ WHERE key IN ('task_tags','task_series','completion_dates') OR key GLOB 'sp_history:*'
                      OR (key GLOB 'habit:*' AND key NOT GLOB 'habit:local:*')""",
 }
 

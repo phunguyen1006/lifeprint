@@ -77,7 +77,8 @@ function today(snapshot, preferred, priority='') {
     const focus = t.focus;
     const active = focus ? (focus.kind==='task' ? focus.target : null) : t.currentTaskId;
     const selected = index.get(preferred);
-    const suggestion = selected && !selected.isDone && !children.has(preferred) ? selected :
+    const suggestion = selected && !selected.isDone && (!selected.dueDay || selected.dueDay<=day) &&
+        !children.has(preferred) ? selected :
         queue.find(x=>!x.pending) || queue[0];
     const task = focus || active ? index.get(active) : suggestion;
     const rest = queue.filter(x=>x.id!==task?.id);
@@ -172,4 +173,64 @@ function backlogPageSize(m) {
 // A changed destination type or a right click always shows the live details first.
 function openDirectly(source,links) {
     return !!source && links.length===1 && links[0].source===source;
+}
+
+// Use calendar days, independent of DST and the Cinnamon host time zone.
+function shiftDay(day,delta) {
+    const date=new Date(day+'T00:00:00Z');
+    date.setUTCDate(date.getUTCDate()+delta);
+    return date.toISOString().slice(0,10);
+}
+
+function nextMonday(day) {
+    return shiftDay(day,7-(new Date(day+'T00:00:00Z').getUTCDay()+6)%7);
+}
+
+function overdueText(day,today) {
+    if (!day || day>=today) return '';
+    return Math.round((Date.parse(today)-Date.parse(day))/86400000)+'d overdue';
+}
+
+function calendarDays(month) {
+    const first=month.slice(0,7)+'-01';
+    const offset=(new Date(first+'T00:00:00Z').getUTCDay()+6)%7;
+    return Array.from({length:42},(_,i)=>shiftDay(first,i-offset));
+}
+
+// Parse trailing tokens only. A leading backslash keeps a literal title.
+function parseQuick(text,day) {
+    let title=text.trim(), date=day, estimate=0, dated=false;
+    if (title.startsWith('\\')) return {title:title.slice(1).trim(),date,estimate};
+    for (let i=0;i<2;i++) {
+        const length=title.match(/\s+(?:(\d{1,4})\s*(?:giờ|h)\s*)?(\d{1,5})\s*(?:phút|min|m)$/iu)
+            || title.match(/\s+(\d{1,4})\s*(?:giờ|h)$/iu);
+        if (length && !estimate) {
+            const minutes=Number(length[1]||0)*60+Number(length[2]||0);
+            if (!minutes || minutes>99999) break;
+            estimate=minutes*60000;
+            title=title.slice(0,length.index).trim();
+            continue;
+        }
+        const match=title.match(/\s+(today|hôm nay|tomorrow|ngày mai|mai|ngày kia|next monday|thứ hai tới|\d{4}-\d\d-\d\d)$/iu);
+        if (!match || dated) break;
+        const key=match[1].toLowerCase();
+        if (/^\d/.test(key)) {
+            if (key<'1974-01-01' || key>'9998-12-31' || !Number.isFinite(Date.parse(key)) || shiftDay(key,0)!==key)
+                return {error:'Invalid date. Use YYYY-MM-DD.'};
+            date=key;
+        } else if (key==='next monday' || key==='thứ hai tới') date=nextMonday(day);
+        else if (key==='ngày kia') date=shiftDay(day,2);
+        else if (!['today','hôm nay'].includes(key)) date=shiftDay(day,1);
+        dated=true;
+        title=title.slice(0,match.index).trim();
+    }
+    return {title,date,estimate};
+}
+
+function overdueTasks(m) {
+    const blocked=new Set(m.t.inboxExcluded || []);
+    for (const x of m.t.items) if (x.parentId) blocked.add(x.parentId);
+    return m.t.items.filter(x=>x.dueDay && x.dueDay<m.day && !x.isDone && !x.pending &&
+        !x.parentId && !blocked.has(x.id) && x.id!==m.t.currentTaskId)
+        .sort((a,b)=>a.dueDay.localeCompare(b.dueDay));
 }

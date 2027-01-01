@@ -142,50 +142,6 @@
     root.querySelector('button').onclick=()=>window.print();
   }
   let startHour=7,endHour=23;
-  function schedule(root,p) {
-    const load=p.schedule_analytics.load;
-    root.innerHTML=panel('<div class="load-hours">'+heading('Time available')+
-      '<label>From <select class="ctrl-date" id="wake-hour"></select></label>'+
-      '<label>To <select class="ctrl-date" id="rest-hour"></select></label></div><div id="load-results"></div>');
-    const choose=(id,lo,hi,value)=>{
-      const select=$(id);
-      for(let i=lo;i<=hi;i++) select.add(new Option(String(i).padStart(2,'0')+':00',i));
-      select.value=value;
-      select.onchange=()=>{
-        startHour=Number($('wake-hour').value);
-        endHour=Number($('rest-hour').value);
-        redraw();
-      };
-    };
-    function redraw() {
-      if (endHour<=startHour) {
-        $('load-results').innerHTML=empty('Choose an end time after the start.');
-        return;
-      }
-      const covered=load.filter(d=>d.covered);
-      const capacity=covered.length*(endHour-startHour)*60;
-      let occupied=0;
-      for (const day of covered) {
-        let tail=startHour*60;
-        for (const [a,b] of day.intervals) {
-          occupied+=Math.max(0,Math.min(endHour*60,b)-Math.max(tail,a));
-          tail=Math.max(tail,b);
-        }
-      }
-      const match=covered.filter(d=>d.focus!=null);
-      const overlap=load.filter(d=>d.overlap>0);
-      $('load-results').innerHTML=strip([
-        ['Planned',fmt(total(load,'busy')),'Overlaps merged'],
-        ['Free time',fmt(capacity?capacity-occupied:null),covered.length+' fully covered days'],
-        ['Schedule density',rate(occupied,capacity),'Within selected hours'],
-        ['Overlapping time',fmt(total(load,'busy')==null?null:sum(load,'overlap')),overlap.length+' days']
-      ])+row('Planned vs recorded focus · '+match.length+' matched days',fmt(total(match,'busy'))+' / '+fmt(total(match,'focus')))+
-      (overlap.length?'<details><summary>Days with overlapping events</summary>'+overlap.map(d=>row(d.date,fmt(d.overlap))).join('')+'</details>':'');
-    }
-    choose('wake-hour',0,23,startHour);
-    choose('rest-hour',1,24,endHour);
-    redraw();
-  }
   function languages(node, data) {
     const hsk = data.filter(r=>r.source==='study4' && r.kind==='test');
     const ielts = data.filter(r=>r.source==='metroielts' && r.kind==='test');
@@ -248,7 +204,6 @@
     if (section==='sec-year') yearReport($(section),p);
     if (section==='sec-best') $(section).innerHTML=records(p)+heading('Milestones')+
       '<div class="report-grid">'+(milestones(h.habits_breakdown)||empty('Add a habit to track milestones.'))+'</div>';
-    if (section==='sec-sched-overview') schedule($('sched-extra'),p);
     if (section==='sec-tasks-overview') {
       const f=p.tasks_analytics.flow;
       $('tasks-extra').innerHTML=strip([

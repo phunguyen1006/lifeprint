@@ -32,6 +32,8 @@ def water(days):
 class SuperProductivityRecovery(Store):
     def setUp(self):
         super().setUp()
+        # Keep automatic Flatpak backup discovery inside the temporary profile.
+        self.enterContext(patch("pathlib.Path.home", return_value=self.paths.data.parent))
         self.cfg["timezone"] = "UTC"
         service.initialize(self.db, self.cfg)
         self.enterContext(patch.object(sp, "lookup", return_value=""))

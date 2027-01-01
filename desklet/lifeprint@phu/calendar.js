@@ -1048,5 +1048,5 @@ function paint(cr, g, cells, view) {
     else paintWeek(cr, g, cells, view);
 }
 
-module.exports = {geometry, rangeGeometry, preferredWidth, calendarCells, iso, bounds, dayBounds, hit, paint, intensity,
+module.exports = {rounded,geometry, rangeGeometry, preferredWidth, calendarCells, iso, bounds, dayBounds, hit, paint, intensity,
     axisLabels, computerTimePalette, tilePalette, themeColors, contrastInk, resolveTheme, rangeFor, rangeDates, moveDate, rangeTitle, dateRange};

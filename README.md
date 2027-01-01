@@ -35,15 +35,17 @@ Pick a date once and move between **Heatmaps**, **Calendar** and **Habits**. Eac
 | Tab | On the desktop | In Statistics |
 | --- | --- | --- |
 | **Lifeprint** (Today) | Review task progress and check off habits, start Focus, set goals and review insights. | Open Life Overview for a combined report. |
-| **Heatmaps** | Explore a year, month or week. Pin a day to see activity across sources. | Compare trends or open a source such as Readest to see reading time by book. |
-| **Calendar** | Review your week or month and drag tasks or habits onto the day in Plan. | See free time, overlapping events and how planned time compares with recorded focus. |
+| **Heatmaps** | Scan a year of activity and select a day to inspect it. | Choose Statistics in the toolbar to explore trends in the same frame. |
+| **Calendar** | Browse a month or week. Double-click a linked event to edit it in Google Calendar. | Life Overview and Weekly Review include scheduled time. |
 | **Habits** | Check off a routine, count progress or run a timer. Set weekdays or a weekly target. | See 7, 30 and 90 day completion rates, streaks and how often you return after a missed day. |
 
-Click **Lifeprint** to open Today or press **Ctrl+K → Open Today**. Start a session in **Lifeprint → Focus** and select **Mini** to keep the countdown visible while you work. Use **Calendar → Plan** to make time for a task and **Habits → Rules** to automate check-ins. These actions run directly on the Cinnamon desktop. [Set up the planner](docs/CONFIGURATION.md#daily-planner).
+Click **Lifeprint** to open Today or press **Ctrl+K → Open Today**. Start a session in **Lifeprint → Focus** and select **Mini** to keep the countdown visible while you work. Open **Plan** from a task to schedule it and **Habits → Rules** to automate check-ins. These actions run directly on the Cinnamon desktop. [Set up the planner](docs/CONFIGURATION.md#daily-planner).
 
 **Try a reading goal.** Create a habit in **Habits → Options**, select Readest under **Tracking** and set a target of 15 minutes. Schedule a reading block in Calendar. Once Readest records enough time, Lifeprint marks the goal as met. Open the habit and select its source to see that day in Heatmaps. You can also [link a manual habit to a task](docs/CONFIGURATION.md#connect-a-habit).
 
 ### Lifeprint Pulse
+
+Expand **Overdue** to review missed deadlines or **Completed** to browse finished tasks. Smart Quick Add recognizes dates and time estimates at the end of a task name.
 
 Click a task’s source icon to open its single web link. For multiple links, choose a destination from the list. Right-click the icon to read notes. Super Productivity can stay in the background with its Local REST API enabled.
 
@@ -76,22 +78,22 @@ The calendar shows the day's events alongside the week.
 
 </details>
 
-### Statistics for the current tab
+### Statistics in Lifeprint 1.9.1
 
-Click the **bar chart beside Sync**. The report opens in one reusable window with the selected source, calendar range, project or habit. Click a filter to isolate it, click again to restore defaults, or Shift-click to compare.
+In **Heatmaps**, select **Statistics** in the toolbar. The report uses the same desktop frame. Select **Heatmaps** to return to the grid.
+
+- **Overview** counts each active day once across visible sources. Compare the last 7, 30 or 90 days, or select **Year**.
+- **Sources** shows one activity at a time in its own units. Use the arrows beside the source name to switch.
+- **Insights** compares weekdays, matching days of consecutive months and streak records. Peak hour uses only events with real timestamps.
+
+Select a day in the calendar or a bar in the 30-day trend to inspect that date. On the annual grid, source headings stay fixed.
+
+In **Lifeprint** and **Habits**, the bar chart beside Sync opens a reusable report window. Calendar has no separate Statistics report.
 
 ![Daily Reading statistics showing completion rates, recovery after missed days and progress toward milestones](docs/images/stats-habit.png)
 
 <details>
-<summary><strong>Heatmaps, Calendar and Tasks reports</strong></summary>
-
-**Heatmaps** · Select Readest to see daily reading minutes, cumulative time and the books you spent the most time reading.
-
-![Readest activity by day and by book](docs/images/stats-readest.png)
-
-**Calendar** · Choose the hours you want to count. Free time uses days with full calendar coverage and counts overlapping intervals once.
-
-![Calendar report showing available time, schedule density and planned versus recorded hours](docs/images/stats-calendar.png)
+<summary><strong>Tasks report</strong></summary>
 
 **Tasks** · Select a project to review its workload, completion rate and focus time.
 

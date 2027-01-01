@@ -299,13 +299,14 @@ def _apply_pending_overlay(db, target_url):
             db.execute(
                 """INSERT OR REPLACE INTO sp_tasks
                    (id,title,project_id,parent_id,due_day,notes,is_done,done_on,time_spent,time_estimate,tag_ids_json,sort_order,created,modified)
-                   VALUES (?,?,?,?,?,'',0,NULL,0,0,'[]',?,?,?)""",
+                   VALUES (?,?,?,?,?,'',0,NULL,0,?,'[]',?,?,?)""",
                 (
                     tid,
                     payload.get("title", "Untitled task"),
                     payload.get("projectId", "INBOX_PROJECT"),
                     payload.get("parentId", ""),
                     payload.get("dueDay") or "",
+                    payload.get("timeEstimate", 0),
                     cur_min - row["seq"],
                     stamp,
                     stamp,
@@ -429,6 +430,29 @@ def _timed(task):
     return any(task.get(key) for key in ("dueWithTime", "plannedAt", "hasPlannedTime", "reminderId"))
 
 
+def _dated_tasks(db, tasks, *, authoritative=False):
+    """Apply a local day only to the exact remote completion it was saved for."""
+    from ..focus import state
+    dates = state(db, "completion_dates", {})
+    if not dates:
+        return tasks
+    result = []
+    dirty = False
+    for task in tasks:
+        tid = task[0]
+        if tid in dates:
+            stamp, local = dates[tid]
+            if task[6] and task[7] == stamp:
+                task = (*task[:7], local, *task[8:])
+            elif authoritative:
+                del dates[tid]
+                dirty = True
+        result.append(task)
+    if dirty:
+        db.execute("UPDATE app_state SET value=? WHERE key='completion_dates'", (json.dumps(dates),))
+    return result
+
+
 def _inbox_patch(client, path, target, payload, created):
     # Never replay a day change over a newer schedule, reminder or active timer.
     task = client.request("GET", path)
@@ -436,7 +460,8 @@ def _inbox_patch(client, path, target, payload, created):
             or task.get("parentId") or task.get("subTaskIds") or _timed(task)):
         return False
     day = task.get("dueDay") or ""
-    if day == (payload["dueDay"] or ""):
+    backdate = "completionDate" in payload
+    if not backdate and day == (payload["dueDay"] or ""):
         return True
     status = client.request("GET", "/status")
     if (now().astimezone(get_zone(payload["zone"])).date().isoformat() != payload["inboxDay"]
@@ -444,8 +469,16 @@ def _inbox_patch(client, path, target, payload, created):
             or status["currentTaskId"] == target or status.get("trackingOnOtherDevice")
             or not 0 <= (now() - datetime.fromisoformat(created)).total_seconds() <= 150):
         return False
-    client.request("PATCH", path, body={"dueDay": payload["dueDay"]})
-    return True
+    # v20.1 filters doneOn out of PATCH. Bind the correction only after a
+    # read-back, never to a speculative timestamp or an unrelated completion.
+    client.request("PATCH", path, body={"isDone": True} if backdate else {"dueDay": payload["dueDay"]})
+    updated = client.request("GET", path)
+    if not isinstance(updated, dict) or updated.get("id") != target:
+        return False
+    if backdate:
+        stamp = updated.get("doneOn")
+        return stamp if updated.get("isDone") and type(stamp) is int and stamp > 0 else False
+    return (updated.get("dueDay") or "") == (payload["dueDay"] or "")
 
 
 def _flush_pending_ops(db, client, target_url, scope):
@@ -499,8 +532,13 @@ def _flush_pending_ops(db, client, target_url, scope):
                     raise RequestError("error", "Unconfirmed task creation.", uncertain=True)
             elif op == "patch":
                 path = f"/tasks/{urllib.parse.quote(target, safe='')}"
-                if "expectedDay" in payload:
-                    if not _inbox_patch(client, path, target, payload, row["created_at"]):
+                if "guard" in payload:
+                    if not _guarded_patch(client, path, target, payload, row["created_at"]):
+                        _mark(db, seq, "attention", "Task changed or edit expired. Check Super Productivity.")
+                        continue
+                elif "expectedDay" in payload:
+                    confirmed = _inbox_patch(client, path, target, payload, row["created_at"])
+                    if not confirmed:
                         _mark(db, seq, "attention", "Schedule changed or request expired. Check Super Productivity.")
                         continue
                 else:
@@ -546,6 +584,15 @@ def _flush_pending_ops(db, client, target_url, scope):
                 raise
             continue
         with transaction(db):
+            if op == "patch" and "expectedDay" in payload and "completionDate" in payload:
+                if active_scope(db) != scope:
+                    _mark(db, seq, "attention", "Source changed. Verify completion in Super Productivity.")
+                    break
+                from ..focus import state
+                dates = state(db, "completion_dates", {})
+                dates[target] = [confirmed, payload["completionDate"]]
+                db.execute("INSERT OR REPLACE INTO app_state VALUES ('completion_dates',?)", (json.dumps(dates),))
+                db.execute("UPDATE sp_tasks SET is_done=1,done_on=? WHERE id=?", (payload["completionDate"], target))
             if active_scope(db) != scope and op == "add":
                 _mark(db, seq, "attention", "Creation unconfirmed. Check the original Super Productivity source.")
                 break
@@ -650,7 +697,7 @@ def _reconcile_backup(db, backup, active):
                 if extra:
                     retire(db, "details", [(tid, extra[0])])
                 forget_completion(db, tid)
-    for task in archived.values():
+    for task in _dated_tasks(db, archived.values()):
         remember_completion(db, task)
     if backup.stamp:
         db.execute("INSERT OR REPLACE INTO app_state VALUES ('sp_tasks_backup',?)", (backup.stamp,))
@@ -689,10 +736,10 @@ def sync_tasks_state(db, paths, cfg, *, backup_data=None, rest_client=None):
         current_id = ""
         if live:
             projects, tasks, current_id, records, other_device = live
-            _replace_tasks_cache(db, projects, tasks)
+            _replace_tasks_cache(db, projects, _dated_tasks(db, tasks, authoritative=True))
             mode = "live"
         elif backup and not prior_live:
-            _replace_tasks_cache(db, backup.projects, backup.tasks, partial=not backup.complete)
+            _replace_tasks_cache(db, backup.projects, _dated_tasks(db, backup.tasks), partial=not backup.complete)
             mode = "backup"
         if backup:
             active = {r[0] for r in db.execute("SELECT id FROM sp_tasks")}
@@ -711,8 +758,112 @@ def sync_tasks_state(db, paths, cfg, *, backup_data=None, rest_client=None):
     return {"connected": False, "mode": mode, "error": api_err}
 
 
+def _check_sample(db, cfg, pulse, op, target_id):
+    # Validate the displayed sample under the same lock used to enqueue the action.
+    from ..focus import state
+    api = _get_api_state(db)
+    current = api.get("current_task_id", "")
+    sampled = api.get("sampled", 0)
+    if (not cfg["enabled"] or not api.get("connected") or api.get("other_device")
+            or sampled != pulse.get("sampled") or not 0 <= now().timestamp() - sampled <= 150
+            or active_scope(db) != provider_scope(cfg) or state(db, "focus")
+            or current != pulse.get("current") or (op == "stop" and current != target_id)):
+        raise ValueError("Timer changed or offline. Refresh Lifeprint first.")
+    if db.execute(PENDING + """ WHERE s.value=? AND (o.task_id=? OR
+            (o.op IN ('track','stop') AND o.state!='attention'))""",
+            (provider_scope(cfg), target_id)).fetchone():
+        raise ValueError("Wait for the previous change or check the Tasks queue.")
+    return api, current
+
+
+def _estimate(value):
+    if type(value) is not int or not 0 <= value <= 99999 * 60000:
+        raise ValueError("Invalid estimate.")
+    return value
+
+
+def _guarded_patch(client, path, target, payload, created):
+    before, changes = payload["guard"], payload["changes"]
+
+    def matches(task, expected):
+        return (isinstance(task, dict) and task.get("id") == target
+                and not task.get("parentId") and not task.get("subTaskIds")
+                and all(task.get(k, 0 if k == "timeEstimate" else None) == v for k, v in expected.items()))
+
+    task = client.request("GET", path)
+    status = client.request("GET", "/status")
+    if (not matches(task, before) or not isinstance(status, dict) or "currentTaskId" not in status
+            or status["currentTaskId"] == target or status.get("trackingOnOtherDevice")
+            or not 0 <= (now() - datetime.fromisoformat(created)).total_seconds() <= 150):
+        return False
+    client.request("PATCH", path, body=changes)
+    return matches(client.request("GET", path), changes)
+
+
+def manage_tasks(db, paths, cfg, pulse):
+    from ..config import enqueue
+    from ..focus import state
+    action, day = pulse["action"], pulse["day"]
+    batch = action == "bulk"
+    items = pulse["items"] if batch else [pulse]
+    if not isinstance(items, list) or not 1 <= len(items) <= 100 or len({x["id"] for x in items}) != len(items):
+        raise ValueError("Select up to 100 different tasks.")
+    with transaction(db):
+        dates = state(db, "completion_dates", {})
+        for item in items:
+            tid = item["id"]
+            api, current = _check_sample(db, cfg, pulse, "patch", tid)
+            task = db.execute("SELECT * FROM sp_tasks WHERE id=?", (tid,)).fetchone()
+            completed = action in ("reopen", "correct")
+            if (pulse.get("source") != provider_scope(cfg) or not task or tid == current
+                    or task["parent_id"] or bool(task["is_done"]) != completed
+                    or db.execute("SELECT 1 FROM sp_tasks WHERE parent_id=?", (tid,)).fetchone()):
+                raise ValueError("Task changed. Refresh first.")
+            if completed:
+                stamp = task["done_on"]
+                if not stamp or stamp != pulse["doneOn"]:
+                    raise ValueError("Completion changed.")
+                remote = dates.get(tid, [stamp])[0]
+                if action == "correct":
+                    selected = valid_day(pulse["date"])
+                    if not "1974-01-01" <= selected <= day:
+                        raise ValueError("Invalid completion day.")
+                    zone = get_zone(cfg["timezone"])
+                    anchor = datetime.fromisoformat(selected + "T12:00").replace(tzinfo=zone)
+                    if datetime.fromtimestamp(anchor.timestamp(), zone).date() != anchor.date():
+                        raise ValueError("Invalid local day.")
+                    local = int(anchor.timestamp()*1000)
+                    dates[tid] = [remote, local]
+                    db.execute("INSERT OR REPLACE INTO app_state VALUES ('completion_dates',?)", (json.dumps(dates),))
+                    db.execute("UPDATE sp_tasks SET done_on=? WHERE id=?", (local, tid))
+                    return
+                payload = {"guard": {"isDone": True, "doneOn": remote}, "changes": {"isDone": False}}
+            elif batch:
+                target = valid_day(pulse["date"])
+                due = task["due_day"]
+                if (not due or due != item["expected"] or due >= day or not day <= target <= "9998-12-31"
+                        or tid in api.get("inbox_excluded", ())):
+                    raise ValueError("Overdue selection changed.")
+                payload = dict(expectedDay=due, dueDay=target, inboxDay=day, zone=cfg["timezone"])
+            else:
+                old = dict(title=task["title"], timeEstimate=task["time_estimate"], projectId=task["project_id"])
+                new = dict(title=pulse["title"].strip(), timeEstimate=_estimate(pulse["estimate"]),
+                           projectId=pulse["projectId"])
+                if (old != pulse["expected"] or not 1 <= len(new["title"]) <= 400
+                        or (new["projectId"] != old["projectId"] and not db.execute(
+                            "SELECT 1 FROM sp_projects WHERE id=? AND is_archived=0", (new["projectId"],)).fetchone())):
+                    raise ValueError("Invalid edit or task changed.")
+                changes = {k: v for k, v in new.items() if v != old[k]}
+                if not changes:
+                    return
+                payload = {"guard": dict(old, isDone=False), "changes": changes}
+            queue_change(db, cfg, "patch", tid, payload, now().isoformat())
+        _apply_pending_overlay(db, cfg["sp-api-url"])
+    enqueue(paths, "sp_tasks")
+
+
 def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, project_id=None,
-                        due_day=None, done=None, pulse=None):
+                        due_day=None, done=None, pulse=None, estimate=0):
     """Apply the local projection and schedule the service to send the change."""
     if action in ("track", "stop"):
         if not _get_api_state(db).get("connected"):
@@ -729,12 +880,30 @@ def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, pro
         clean_due = valid_day(due_day) if due_day else ""
         op, target_id = "add", "pending:" + uuid.uuid4().hex[:12]
         payload = {"title": clean_title, "projectId": clean_proj}
+        if _estimate(estimate):
+            payload["timeEstimate"] = estimate
         if clean_due:
             payload["dueDay"] = clean_due
-    elif pulse is not None and action in ("schedule", "backlog"):
+    elif pulse is not None and action in ("schedule", "backlog", "reschedule", "completed_on"):
         op, target_id = "patch", str(task_id)
-        payload = {"dueDay": pulse["day"] if action == "schedule" else None,
-                   "expectedDay": pulse.get("expected"), "inboxDay": pulse["day"], "zone": cfg["timezone"]}
+        payload = {"expectedDay": pulse.get("expected"), "inboxDay": pulse["day"], "zone": cfg["timezone"]}
+        if action in ("reschedule", "completed_on"):
+            selected = valid_day(pulse.get("date"))
+            if not "1974-01-01" <= selected <= "9998-12-31":
+                raise ValueError("Invalid date.")
+            if action == "completed_on":
+                if selected >= pulse["day"]:
+                    raise ValueError("Choose a past completion date.")
+                # Use local noon as the day anchor, never as logged work.
+                zone = get_zone(cfg["timezone"])
+                anchor = datetime.fromisoformat(selected + "T12:00").replace(tzinfo=zone)
+                if datetime.fromtimestamp(anchor.timestamp(), zone).date() != anchor.date():
+                    raise ValueError("This day does not exist in your time zone.")
+                payload["completionDate"] = int(anchor.timestamp()*1000)
+            else:
+                payload["dueDay"] = selected
+        else:
+            payload["dueDay"] = pulse["day"] if action == "schedule" else None
     elif action == "toggle":
         if not task_id:
             raise ValueError("Missing task ID.")
@@ -750,20 +919,7 @@ def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, pro
 
     with transaction(db):
         if pulse is not None:
-            # Validate the displayed sample under the same lock used to enqueue the action.
-            from ..focus import state
-            api = _get_api_state(db)
-            current = api.get("current_task_id", "")
-            sampled = api.get("sampled", 0)
-            if (not cfg["enabled"] or not api.get("connected") or api.get("other_device")
-                    or sampled != pulse.get("sampled") or not 0 <= now().timestamp() - sampled <= 150
-                    or active_scope(db) != provider_scope(cfg) or state(db, "focus")
-                    or current != pulse.get("current") or (op == "stop" and current != target_id)):
-                raise ValueError("Timer changed or offline. Refresh Lifeprint first.")
-            if db.execute(PENDING + """ WHERE s.value=? AND (o.task_id=? OR
-                    (o.op IN ('track','stop') AND o.state!='attention'))""",
-                    (provider_scope(cfg), target_id)).fetchone():
-                raise ValueError("Wait for the previous change or check the Tasks queue.")
+            api, current = _check_sample(db, cfg, pulse, op, target_id)
             if not target_id or target_id.startswith("pending:") or not db.execute(
                     "SELECT 1 FROM sp_tasks WHERE id=? AND is_done=0", (target_id,)).fetchone():
                 raise ValueError("Task changed. Refresh Lifeprint first.")
@@ -775,7 +931,7 @@ def perform_task_action(db, paths, cfg, action, *, task_id=None, title=None, pro
                 due = task["due_day"] or ""
                 if (pulse.get("source") != provider_scope(cfg) or target_id == current or task["parent_id"]
                         or target_id in api.get("inbox_excluded", ()) or due != payload["expectedDay"]
-                        or due > pulse["day"] or bool(due) != (action == "backlog")):
+                        or (action == "backlog" and not due) or (action == "schedule" and due)):
                     raise ValueError("Task changed. Refresh Task Inbox first.")
             if op == "patch" and current == target_id:
                 # Operations for one ID are sent in sequence. A failed stop blocks completion.

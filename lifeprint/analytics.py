@@ -1150,6 +1150,36 @@ def compute_dashboard_analytics(
             })
 
         from .analytics_engine.metrics import compute_streaks
+        # Count a day once across sources. Never add unlike units or invent hours.
+        active_days = set().union(*(daily_matrix["active_sets"][s] for s in selected_sources))
+        active = [d for d in curr_dates if d in active_days]
+        streak = compute_streaks(active_days, curr_dates[0], curr_dates[-1], today_iso)
+        end = min(window.end, today_date)
+        month = end.replace(day=1)
+        last = month - timedelta(days=1)
+        previous = last.replace(day=1)
+        span = min(end.day, last.day)
+        def count_days(first, days):
+            return sum((first + timedelta(days=i)).isoformat() in active_days for i in range(days))
+        recent = iter_dates(end - timedelta(days=29), end)
+        if end == today_date:
+            first = end - timedelta(days=364)
+            contribution = dict(contribution, rolling=True, calendar_range=[first.isoformat(), end.isoformat()])
+            cells = []
+            for day in iter_dates(first, end):
+                names = [get_capability(src).short_label for src in selected_sources
+                         if day in daily_matrix["active_sets"][src]]
+                cells.append([day, len(names), ", ".join(names)])
+            contribution["cells"] = cells
+        weekdays = Counter(date.fromisoformat(d).weekday() for d in active)
+        summary = {
+            "active": len(active), "days": len(curr_dates),
+            "current": streak["current"], "best": streak["longest"],
+            "weekdays": [weekdays[i] for i in range(7)],
+            "months": [previous.isoformat(), month.isoformat()],
+            "span": span, "counts": [count_days(previous, span), count_days(month, span)],
+            "recent": [[d, sum(d in daily_matrix["active_sets"][s] for s in selected_sources)] for d in recent],
+        }
         for src, detail in source_details.items():
             active = daily_matrix["active_sets"].get(src, set())
             detail["best_streak"] = compute_streaks(active, curr_dates[0], curr_dates[-1], today_iso)["longest"]
@@ -1167,6 +1197,7 @@ def compute_dashboard_analytics(
                 "insights": insights,
                 "timeline": timeline,
                 "contribution": contribution,
+                "summary": summary,
             },
             "trends": {
                 "timeline": timeline,

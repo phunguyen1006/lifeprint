@@ -107,13 +107,17 @@ def change(db, paths, cfg, req):
         from .adapters.super_productivity_tasks import perform_task_action
 
         action = req["action"]
-        if action not in ("add", "track", "stop", "toggle", "schedule", "backlog") or req.get("day") != today.isoformat():
+        if action in ("bulk", "edit", "correct", "reopen") and req.get("day") == today.isoformat():
+            from .adapters.super_productivity_tasks import manage_tasks
+            return manage_tasks(db, paths, cfg, req)
+        if action not in ("add", "track", "stop", "toggle", "schedule", "backlog", "reschedule", "completed_on") or req.get("day") != today.isoformat():
             raise ValueError("Refresh Today and try again.")
         if action == "add":
             from .sp_scope import provider_scope
             if req.get("source") != provider_scope(cfg) or not cfg["enabled"]:
                 raise ValueError("Refresh Lifeprint first.")
-            perform_task_action(db, paths, cfg, action, title=req["title"], due_day=today.isoformat())
+            perform_task_action(db, paths, cfg, action, title=req["title"], due_day=req.get("date") or today.isoformat(),
+                                estimate=req.get("estimate", 0))
             return
         result = perform_task_action(db, paths, cfg, action, task_id=req["id"], done=True, pulse=req)
         if not result["ok"]:

@@ -339,6 +339,16 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(c_std["status"], "compared")
         self.assertEqual(c_std["delta_pct"], 50.0)
 
+    def test_inline_peak_hour_excludes_daily_counts_and_respects_local_dates(self):
+        from lifeprint.analytics_engine.sources import peak_hour
+        self.ingest("chess", [Event("game", at=datetime(2026, 3, 1, 19, 10, tzinfo=timezone.utc))])
+        self.ingest("github", [Event("gh", at=datetime(2026, 3, 2, 0, 0, tzinfo=timezone.utc), count=20)])
+        zone = config.get_zone(self.cfg["timezone"])
+        day = "2026-03-02"
+        self.assertEqual(peak_hour(self.db, zone, day, day, ["chess", "github"]), {"hour": 2, "events": 1})
+        self.assertIsNone(peak_hour(self.db, zone, day, day, ["github"])["hour"])
+        self.assertIsNone(peak_hour(self.db, zone, "2026-03-01", "2026-03-01", ["chess"])["hour"])
+
     def test_dashboard_date_filters_duration_integrity_and_hourly_strictness(self):
         # Populate multi-source events across 40 days ending 2026-03-15
         chess_evs = [
@@ -385,6 +395,12 @@ class AnalyticsTests(unittest.TestCase):
         for preset, expected_days in (("7d", 7), ("30d", 30), ("90d", 90), ("1y", 365)):
             d_res = compute_dashboard_analytics(self.db, self.paths, self.cfg, preset=preset, moment=moment)
             self.assertEqual(d_res["window"]["days"], expected_days)
+            summary = d_res["overview"]["summary"]
+            self.assertEqual(summary["days"], expected_days)
+            self.assertEqual(len(summary["recent"]), 30)
+            self.assertEqual(len(d_res["overview"]["contribution"]["cells"]), 365)
+            self.assertEqual(summary["active"], sum(summary["weekdays"]))
+            self.assertLessEqual(summary["current"], summary["best"])
             self.assertIsNotNone(d_res["window"]["prev_start"])
 
         all_res = compute_dashboard_analytics(self.db, self.paths, self.cfg, preset="all", moment=moment)
@@ -472,7 +488,7 @@ class AnalyticsTests(unittest.TestCase):
         # Valid dashboard JSON & index.html
         with urllib.request.urlopen(f"{srv.base_url}/index.html", timeout=5) as r_html:
             html = r_html.read().decode("utf-8")
-            self.assertIn("Unified Activity Timeline", html)
+            self.assertIn("Last 30 days", html)
             self.assertIn("echarts.bundle.min.js", html)
 
         with urllib.request.urlopen(f"{srv.base_url}/api/dashboard?preset=90d", timeout=5) as r_api:
@@ -696,13 +712,13 @@ class AnalyticsTests(unittest.TestCase):
         idx_html = (Path(__file__).resolve().parents[1] / "lifeprint" / "ui" / "index.html").read_text(encoding="utf-8")
         for marker in (
             'data-domain="heatmaps"',
-            'data-domain="schedule"',
             'data-domain="tasks"',
             'data-domain="habits"',
-            "tab-schedule.js",
             "tab-tasks.js",
             "tab-habits.js",
         ):
             self.assertIn(marker, idx_html)
+        self.assertNotIn('data-domain="schedule"', idx_html)
+        self.assertNotIn("tab-schedule.js", idx_html)
         self.assertTrue(is_light_theme("clay"))
         self.assertFalse(is_light_theme("seamless_dark"))

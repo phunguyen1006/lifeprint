@@ -13,7 +13,12 @@ const LINK_ACTIONS = {
 };
 const WIDTH = 364, PAGE = 5;
 const FEATURES = [['drag','Drag and drop'],['quick','Quick Add'],['inbox','Backlog'],['undo','Undo completion (5s)'],
-    ['smart','Smart Sync'],['advance','Auto Next']];
+    ['smart','Smart Sync'],['advance','Auto Next'],['dates','Date management'],
+    ['parseQuick', 'Smart Quick Add'],
+    ['historyEnabled', 'Completed history'],
+    ['editEnabled', 'Inline editing'],
+    ['batchEnabled', 'Manage overdue tasks'],
+    ['hotkeys', 'Shortcuts · Super + Alt + P / A']];
 const center = Clutter.ActorAlign.CENTER;
 const cli = GLib.get_user_data_dir()+'/lifeprint/app/lifeprintctl';
 const label = (text,style='') => {
@@ -50,7 +55,12 @@ class LifeprintPulse extends Applet.Applet {
         this.count.opacity = 210;
         this.group.add_child(this.count);
         this.settings = new Settings.AppletSettings(this,meta.uuid,id);
-        for (const [key] of FEATURES) this.settings.bind(key,key,()=>this.update(true));
+        this.bound=new Set();
+        for (const [key] of FEATURES) this.settings.bind(key,key,()=>{
+            this.syncKeys();
+            this.update(true);
+        });
+        this.syncKeys();
         this.menu.connect('open-state-changed',(_menu,open)=>{
             if (this.releaseTimer) {
                 Mainloop.source_remove(this.releaseTimer);
@@ -58,6 +68,7 @@ class LifeprintPulse extends Applet.Applet {
             }
             if (open) this.armWatch();
             if (!open) {
+                this.section=this.editor=this.dateView=null;
                 this.endDrag();
                 if (this.detail) {
                     this.detail=null;
@@ -140,6 +151,7 @@ class LifeprintPulse extends Applet.Applet {
                         data.tasks.currentTaskId!==this.preferred) || data.tasks.focus ||
                         this.source!==data.tasks.sourceKey) this.preferred = null;
                     if (data.today!==this.m?.day || data.tasks.sourceKey!==this.source) {
+                        this.section=this.editor=this.dateView=null;
                         this.editing=false;
                         this.draft='';
                         this.detail=null;
@@ -149,8 +161,13 @@ class LifeprintPulse extends Applet.Applet {
                     this.zone = data.timezone;
                     this.enabled = data.enabled;
                     this.snapshot = Model.pulseSnapshot(data);
+                    this.completed=data.tasks.items.filter(x=>x.isDone && x.doneDay && !x.parentId)
+                        .concat(Object.values(data.tasks.history || {}).flat()).sort((a,b)=>b.doneOn-a.doneOn);
                     this.m = Model.today(this.snapshot,this.preferred,this.settings.getValue('priority'));
                     this.backlogKey = null;
+                    this.hasUpcoming=data.tasks.items.some(x=>!x.isDone && x.dueDay>data.today);
+                    this.overdue=Model.overdueTasks(this.m);
+                    if (this.dateView) this.popupKey=null;
                     this.readError = false;
                 }
             } catch (_) {
@@ -205,7 +222,7 @@ class LifeprintPulse extends Applet.Applet {
         if (this.nextIntent && this.checkNext()) return;
         if (!this.menu.isOpen && !opening) return;
         if (!force && this.detail) return;
-        if (!force && (this.dragSignal || (this.editing && this.entry))) return;
+        if (!force && (this.editor || this.dragSignal || (this.editing && this.entry))) return;
         if (this.undoTask && this.undoLabel)
             this.undoLabel.text='Undo '+Math.max(0,Math.ceil(this.undoTask.until-now))+'s';
         // A new sample alone must not destroy rows, keyboard focus or search results.
@@ -213,6 +230,9 @@ class LifeprintPulse extends Applet.Applet {
             this.backlogKey=JSON.stringify(Model.inboxTasks(m,false,'').map(({task,project})=>
                 [task.id,task.title,task.linkSource,task.pending,project]));
         const popupKey = JSON.stringify([m?.day,m?.t.sourceKey,this.inboxOpen && m?.t.inboxExcluded,
+            this.dates && this.hasUpcoming,this.overdue?.length,this.completed?.length,
+            this.section==='Completed' && this.completed.slice(this.listPage*6,this.listPage*6+6),
+            this.section==='Overdue' && this.overdue.slice(this.listPage*6,this.listPage*6+6),
             m?.task,m?.focus,m?.queue.slice(this.page*PAGE,(this.page+1)*PAGE),
             m?.queue.length,m?.active,m?.paused,m?.grouped,m?.done,m?.total,m?.t.currentTaskId,m?.t.attention.length,v.error,v.updating,this.busy,this.message,this.dark]);
         if (force || popupKey!==this.popupKey || this.backlogKey!==this.drawnBacklogKey) {
@@ -306,7 +326,10 @@ class LifeprintPulse extends Applet.Applet {
         else this.menu.actor.remove_style_class_name('lp-night');
         this.muted = 'font-size:13px;color:'+(this.dark?'#b8b8b8':'#606060')+';';
         this.warning = 'font-size:13px;font-weight:bold;';
-        if (this.detail) this.drawDetails();
+        if (!this.dates && !this.editEnabled && !this.batchEnabled) this.dateView=null;
+        if (this.editor && this.editEnabled) this.drawEdit(this.editor);
+        else if (this.dateView) this.drawDates(this.dateView);
+        else if (this.detail) this.drawDetails();
         else if (this.preferences) this.drawSettings();
         else this.drawToday();
         if (this.entry && !this.busy) {
@@ -344,8 +367,9 @@ class LifeprintPulse extends Applet.Applet {
             if (selected) b.add_accessible_state(Atk.StateType.CHECKED);
         }
         for (const [key,name] of [['privacy','Hide task names'],['estimates','Show estimates'],...FEATURES]) {
-            const row = this.row('lp-queue',name,()=>{
+            const row = this.row('lp-task',name,()=>{
                 this[key] = !this[key];
+                this.syncKeys();
                 this.update(true);
             });
             row.owner.accessible_role = Atk.Role.CHECK_MENU_ITEM;
@@ -462,6 +486,166 @@ class LifeprintPulse extends Applet.Applet {
         }
     }
 
+    dateTarget(actor,task) {
+        if ((!this.dates && !this.editEnabled) || !task) return;
+        actor.reactive=true;
+        actor.connect('button-release-event',(_a,event)=>{
+            if (event.get_button()!==3) return Clutter.EVENT_PROPAGATE;
+            this.defer(()=>this.openDates(task));
+            return Clutter.EVENT_STOP;
+        });
+        actor.connect('key-press-event',(_a,event)=>{
+            if (event.get_key_symbol()!==Clutter.KEY_Menu) return Clutter.EVENT_PROPAGATE;
+            this.defer(()=>this.openDates(task));
+            return Clutter.EVENT_STOP;
+        });
+    }
+
+    openDates(task=null,extra={}) {
+        const m=this.m;
+        this.editing=false;
+        this.dateView={task,day:m.day,source:m.t.sourceKey,...extra};
+        this.update(true);
+    }
+
+    dateProblem(view) {
+        const {task,day,source}=view, m=this.m;
+        if (this.view.error) return this.view.error;
+        if (!m || day!==m.day || source!==m.t.sourceKey) return 'Today changed. Refresh tasks.';
+        const current=m.t.items.find(x=>x.id===task.id);
+        if (!current || current.isDone || current.dueDay!==task.dueDay) return 'Task changed. Refresh tasks.';
+        if (this.busy || this.view.updating || current.pending || this.undoTask) return 'Wait for the pending change.';
+        if (m.focus || m.active===task.id) return 'Pause the task or stop Focus first.';
+        if (current.parentId || m.t.items.some(x=>x.parentId===task.id) ||
+            m.t.inboxExcluded?.includes(task.id)) return 'Edit this task in Super Productivity.';
+        return '';
+    }
+
+    applyDate(view,action,date) {
+        if (!this.dates || this.dateView!==view || this.dateProblem(view)) return this.update(true);
+        const m=this.m, task=view.task;
+        this.dateView=null;
+        this.inboxOpen=false;
+        if (action==='toggle') return this.action(action,task,m);
+        this.planner({op:'pulse',action,id:task.id,date,expected:task.dueDay || '',
+            source:view.source,day:view.day,current:m.t.currentTaskId,sampled:m.t.sampled},
+            this.preferred===task.id ? null : this.preferred);
+    }
+
+    drawDates(view) {
+        const {task,day,month,confirm,action}=view;
+        const back=()=>{
+            if ((month || confirm) && !['correct','bulk'].includes(action)) return this.openDates(task);
+            this.dateView=null;
+            this.update(true);
+        };
+        const head=this.row('lp-heading','Back',back);
+        head.add_child(icon('go-previous'));
+        expand(head,label(task?Model.clean(task.title):'Upcoming','font-weight:bold;font-size:16px;'));
+        this.divider();
+        const option=(title,glyph,run,hint='')=>{
+            const row=this.row('lp-queue',title,run);
+            row.add_child(icon(glyph));
+            expand(row,label(title));
+            if (hint) row.add_child(label(hint,this.muted));
+        };
+        if (!task) {
+            const list=this.m.t.items.filter(x=>!x.isDone && x.dueDay>day)
+                .sort((a,b)=>a.dueDay.localeCompare(b.dueDay));
+            const start=Math.min(view.start || 0,Math.max(0,Math.floor((list.length-1)/7)*7));
+            for (const item of list.slice(start,start+7))
+                option(Model.clean(item.title),'x-office-calendar',()=>this.openDates(item),item.dueDay);
+            if (!list.length) this.row().add_child(label('No upcoming tasks',this.muted));
+            if (list.length>7) {
+                const nav=this.row();
+                if (start) this.button(nav,'Previous','go-previous',()=>this.openDates(null,{start:start-7}));
+                expand(nav,label((start/7+1)+' / '+Math.ceil(list.length/7),'text-align:center;'));
+                if (start+7<list.length) this.button(nav,'Next','go-next',()=>this.openDates(null,{start:start+7}));
+            }
+            return;
+        }
+        if (action==='correct' && confirm) {
+            this.row().add_child(label('Completed on '+confirm,'font-weight:bold;'));
+            this.row('lp-detail').add_child(label('Lifeprint only. Tracked time stays unchanged.',this.muted));
+            option('Save day','object-select',()=>this.manage('correct',{id:task.id,doneOn:task.doneOn,date:confirm}));
+            return;
+        }
+        const special=action==='correct' || action==='bulk';
+        const problem=special?'':this.dateProblem(view);
+        if (!month && !confirm && !problem && this.editEnabled) {
+            option('Edit task','document-edit',()=>{
+                const {id,title,timeEstimate,projectId}=task;
+                const minutes=timeEstimate?String(Math.ceil(timeEstimate/60000)):'';
+                this.editor={id,title,minutes,original:minutes,projectId,expected:{title,timeEstimate,projectId}};
+                this.dateView=null;
+                this.update(true);
+            });
+            if (!this.dates) return;
+        }
+        if (problem) return this.row().add_child(label(problem,this.muted));
+        const complete=date=>this.openDates(task,{confirm:date});
+        const move=date=>this.applyDate(view,'reschedule',date);
+        if (confirm) {
+            this.row().add_child(label('Completed on '+confirm+' in Lifeprint','font-weight:bold;'));
+            this.row('lp-detail').add_child(label('Super Productivity records completion today.',this.muted));
+            this.row('lp-detail').add_child(label('Tracked time stays on its original dates.',this.muted));
+            this.divider();
+            option('Confirm completion','object-select',()=>this.applyDate(view,'completed_on',confirm));
+            option('Cancel','go-previous',back);
+            return;
+        }
+        if (month) {
+            const past=action==='completed_on' || action==='correct';
+            const choose=d=>{
+                if (action==='correct') return this.openDates(task,{action,confirm:d});
+                if (action==='bulk') return this.moveBatch(d);
+                return past?complete(d):move(d);
+            };
+            const nav=this.row();
+            const change=delta=>this.openDates(task,{action,month:Model.shiftDay(month,delta).slice(0,7)+'-01'});
+            if (month>'1974-01-01') this.button(nav,'Previous month','go-previous',()=>change(-1));
+            expand(nav,label((past?'Completed on':'Plan for')+' · '+month.slice(0,7),'font-weight:bold;text-align:center;'));
+            if (month<'9998-12-01' && (!past || month.slice(0,7)<day.slice(0,7)))
+                this.button(nav,'Next month','go-next',()=>change(31));
+            const weekdays=this.row('lp-detail');
+            for (const name of ['Mo','Tu','We','Th','Fr','Sa','Su']) {
+                const l=label(name,this.muted+'text-align:center;');
+                l.set_width(44);
+                weekdays.add_child(l);
+            }
+            const days=Model.calendarDays(month);
+            for (let i=0;i<42;i+=7) {
+                const row=this.row('lp-task');
+                for (const d of days.slice(i,i+7)) {
+                    if (d.slice(0,7)!==month.slice(0,7)) {
+                        row.add_child(new St.Widget({width:44}));
+                        continue;
+                    }
+                    const b=this.button(row,String(Number(d.slice(-2))),null,()=>choose(d),
+                        d===(action==='correct'?task.doneDay:past?Model.shiftDay(day,-1):task.dueDay)?'lp-primary':'');
+                    b.set_width(44);
+                    b.accessible_name=d;
+                    if ((past && (d>day || (d===day && action!=='correct'))) || (action==='bulk' && d<day)) { b.reactive=b.can_focus=false; b.opacity=75; }
+                }
+            }
+            return;
+        }
+        const pick=(action,date)=>this.openDates(task,{action,month:date.slice(0,7)+'-01'});
+        this.row('lp-detail').add_child(label(task.dueDay?'Planned for '+task.dueDay:'Backlog',this.muted));
+        option('Complete today','object-select',()=>this.applyDate(view,'toggle'));
+        option('Completed yesterday','document-open-recent',()=>complete(Model.shiftDay(day,-1)));
+        option('Completed on…','x-office-calendar',()=>pick('completed_on',Model.shiftDay(day,-1)));
+        this.divider();
+        if (task.dueDay!==day) option('Move to today','go-home',()=>move(day));
+        option('Tomorrow','go-next',()=>move(Model.shiftDay(day,1)),Model.shiftDay(day,1));
+        option('Next Monday','go-last',()=>move(Model.nextMonday(day)),Model.nextMonday(day));
+        option('Pick a date…','x-office-calendar',()=>pick('reschedule',task.dueDay || day));
+        if (task.dueDay && this.inbox) {
+            this.divider();
+            option('Move to backlog','list-remove',()=>this.applyDate(view,'backlog'));
+        }
+    }
+
     drawToday() {
         const m = this.m, v = this.view;
         const head = this.row('lp-heading');
@@ -477,17 +661,12 @@ class LifeprintPulse extends Applet.Applet {
             const {focus:f,task} = m;
             if (f) head.add_child(label(f.phase==='rest'?'Break':'Focus',this.muted));
             if (m.paused || (f?.paused && f.phase!=='ready')) head.add_child(label('Paused',this.muted));
-            if (!f && !m.active && task?.date && task.date<m.day) head.add_child(label('Overdue',this.warning));
+
         }
         expand(head,new St.Widget());
-        if (this.quick && m && this.live && !this.undoTask) this.button(head,'Quick Add','list-add',()=>{
-            this.inboxOpen=false;
-            this.editing=!this.editing;
-            if (this.draftSource!==this.source || this.draftDay!==this.m.day) this.draft='';
-            this.draftSource=this.source;
-            this.draftDay=this.m.day;
-            this.update(true);
-        });
+        if (this.dates && m && this.hasUpcoming)
+            this.button(head,'Upcoming','x-office-calendar',()=>this.openDates());
+        if (this.quick && m && this.live && !this.undoTask) this.button(head,'Quick Add','list-add',()=>this.quickEntry(!this.editing));
         this.button(head,'Refresh tasks','view-refresh',()=>this.send(['task','sync']));
         this.button(head,'Settings','emblem-system',()=>this.showSettings(true));
         this.divider();
@@ -507,6 +686,11 @@ class LifeprintPulse extends Applet.Applet {
         const notice = this.message || v.error;
         if (notice) this.row().add_child(label(notice,this.warning));
         if (m) {
+            if (this.section==='Completed' && this.historyEnabled)
+                return this.drawSection('Completed',this.completed);
+            if (this.section==='Overdue' && this.batchEnabled && this.overdue.length)
+                return this.drawSection('Overdue',this.overdue);
+            this.section=null;
             this.returnable=new Set();
             if (this.inbox && this.inboxOpen && !notice && !this.busy && !v.updating && !m.focus && !this.undoTask)
                 for (const {task} of Model.inboxTasks(m,true,''))
@@ -518,6 +702,10 @@ class LifeprintPulse extends Applet.Applet {
                 empty.add_child(label(m.total>m.done?'Check subtasks in Lifeprint':m.done?'All done for today':'No tasks due today'));
             }
             if (m.queue.length) this.drawQueue(m);
+            if (!this.inboxOpen && !this.editing) {
+                if (this.batchEnabled && this.overdue.length) this.drawSection('Overdue',this.overdue);
+                if (this.historyEnabled) this.drawSection('Completed',this.completed);
+            }
             if (this.inbox) this.drawInbox(m);
             else this.inboxOpen=false;
         }
@@ -551,10 +739,13 @@ class LifeprintPulse extends Applet.Applet {
         column.add_child(row);
         const title = label(v.name,'font-size:16px;font-weight:bold;');
         title.reactive = true;
-        new Tooltips.Tooltip(title,v.name);
+        new Tooltips.Tooltip(title,v.name+(this.dates && task?' · Right-click for dates':''));
+        if (!f) this.dateTarget(title,task);
         expand(row,title);
         this.face = label(v.time,(f || paused || m.active) ? 'font-size:16px;font-weight:bold;' : this.muted);
         row.add_child(this.face);
+        const late=Model.overdueText(task?.date || task?.dueDay,m.day);
+        if (!f && late) column.add_child(label(this.dates?late:'Overdue',this.muted));
         this.detailButton(bar,task);
         const size = 32; // 30px icon button plus its two 1px borders.
         if (v.ratio!==null && (m.active || f || paused || v.ratio>0))
@@ -602,13 +793,15 @@ class LifeprintPulse extends Applet.Applet {
             start.connect('clicked',()=>this.defer(()=>this.action('track',x,m)));
             this.controls.push(start);
             expand(box,start);
-            if (enabled) new Tooltips.Tooltip(start,'Start '+name);
+            this.dateTarget(start,x);
+            if (enabled) new Tooltips.Tooltip(start,'Start '+name+(this.dates?' · Right-click for dates':''));
             else {
                 tick.reactive = tick.can_focus = false;
                 tick.opacity = 85;
             }
             const overdue = x.date<m.day;
-            box.add_child(label(x.pending?'Pending':[overdue?'Overdue':'',Model.estimate(x)].filter(Boolean).join(' · '),
+            const age=this.dates?Model.overdueText(x.date,m.day):overdue?'Overdue':'';
+            box.add_child(label(x.pending?'Pending':[age,Model.estimate(x)].filter(Boolean).join(' · '),
                 overdue?this.warning:this.muted));
             this.detailButton(box,x);
             if (this.returnable.has(x.id))
@@ -701,6 +894,7 @@ class LifeprintPulse extends Applet.Applet {
                 text.add_child(label(Model.clean(task.title)));
                 if (project) text.add_child(label(project,this.muted));
                 expand(row,text);
+                this.dateTarget(text,task);
                 this.detailButton(row,task);
                 if (task.pending || task.id===m.t.currentTaskId)
                     row.add_child(label(task.pending?'Pending':'Active',this.muted));
@@ -725,6 +919,176 @@ class LifeprintPulse extends Applet.Applet {
         render();
     }
 
+    syncKeys() {
+        const manager=imports.ui.main.keybindingManager;
+        if (!manager) return;
+        for (const key of ['p','a']) {
+            const name='lifeprint-pulse-'+key;
+            if (this.dead || !this.hotkeys || (key==='a' && !this.quick)) {
+                if (this.bound.delete(name)) manager.removeHotKey(name);
+            } else if (!this.bound.has(name)) {
+                const ok=manager.addHotKey(name,'<Super><Alt>'+key,()=>{
+                    if (key==='p') return this.on_applet_clicked();
+                    if (!this.menu.isOpen) this.on_applet_clicked();
+                    if (this.live && this.m && !this.undoTask && !this.busy) this.quickEntry(true);
+                });
+                if (ok) this.bound.add(name);
+                else this.message='Shortcut unavailable · Super + Alt + '+key.toUpperCase();
+            }
+        }
+    }
+
+    quickEntry(open) {
+        this.detail=this.section=this.dateView=this.editor=null;
+        this.preferences=this.inboxOpen=false;
+        this.editing=open;
+        if (this.draftSource!==this.source || this.draftDay!==this.m.day) this.draft='';
+        this.draftSource=this.source;
+        this.draftDay=this.m.day;
+        this.update(true);
+    }
+
+    manage(action,values) {
+        const m=this.m;
+        if (!m || this.busy || this.view.error || this.view.updating || this.undoTask || m.focus) {
+            this.message=this.view.error || 'Wait for sync or stop Focus first.';
+            this.section=this.editor=this.dateView=null;
+            return this.update(true);
+        }
+        this.section=this.editor=this.dateView=null;
+        this.send(['planner','-'],this.preferred,JSON.stringify({op:'pulse',source:this.source,
+            day:m.day,current:m.t.currentTaskId,sampled:m.t.sampled,action,...values}));
+    }
+
+    drawEdit(edit) {
+        const back=()=>{ this.editor=null; this.update(true); };
+        const head=this.row('lp-heading','Cancel edit',back);
+        head.add_child(icon('go-previous'));
+        expand(head,label('Edit task','font-weight:bold;font-size:16px;'));
+        this.divider();
+        const field=(name,key,limit)=>{
+            const row=this.row();
+            const caption=label(name,this.muted);
+            caption.set_width(76);
+            row.add_child(caption);
+            const entry=new St.Entry({style_class:'lp-quick',can_focus:true,accessible_name:name});
+            entry.clutter_text.set_max_length(limit);
+            entry.set_text(edit[key]);
+            entry.clutter_text.connect('text-changed',()=>edit[key]=entry.get_text());
+            expand(row,entry);
+            return entry;
+        };
+        this.entry=field('Title','title',400);
+        const time=field('Minutes','minutes',5);
+        const projects=this.m.t.projects.slice();
+        if (!projects.some(x=>x.id===edit.projectId)) projects.push({id:edit.projectId,title:'Current project'});
+        const project=this.row();
+        project.add_child(label('Project',this.muted));
+        let index=projects.findIndex(x=>x.id===edit.projectId);
+        const projectName=label(Model.clean(projects[index].title));
+        expand(project,projectName);
+        const cycle=step=>{
+            index=(index+step+projects.length)%projects.length;
+            edit.projectId=projects[index].id;
+            projectName.text=Model.clean(projects[index].title);
+        };
+        if (projects.length>1) {
+            this.button(project,'Previous project','go-previous',()=>cycle(-1));
+            this.button(project,'Next project','go-next',()=>cycle(1));
+        }
+        const footer=this.row();
+        const status=label('',this.muted);
+        expand(footer,status);
+        const save=()=>{
+            if (this.editor!==edit || !this.menu.isOpen) return;
+            if (!edit.title.trim() || !/^\d{0,5}$/.test(edit.minutes)) {
+                status.text='Check title and minutes.';
+                return;
+            }
+            const estimate=edit.minutes===edit.original ? edit.expected.timeEstimate : Number(edit.minutes)*60000;
+            this.manage('edit',{id:edit.id,title:edit.title,estimate,projectId:edit.projectId,expected:edit.expected});
+        };
+        for (const entry of [time,this.entry]) entry.clutter_text.connect('activate',()=>this.defer(save));
+        this.button(footer,'Cancel',null,back);
+        this.button(footer,'Save',null,save,'lp-primary');
+    }
+
+    drawSection(kind,list) {
+        const history=kind==='Completed';
+        const open=this.section===kind;
+        const show=page=>{
+            this.section=page<0?null:kind;
+            this.listPage=page;
+            this.editing=this.inboxOpen=false;
+            this.update(true);
+        };
+        this.divider();
+        const header=this.row('lp-task',kind,()=>{ this.selected=new Map(); show(open?-1:0); });
+        header.add_child(icon(open?'go-down':'go-next',14));
+        expand(header,label(kind,'font-weight:bold;'));
+        header.add_child(label(String(list.length),this.muted));
+        if (!open) return;
+        const start=Math.max(0,Math.min(this.listPage,Math.ceil(list.length/6)-1))*6;
+        for (const task of list.slice(start,start+6)) {
+            const row=this.row('lp-task');
+            if (!history) {
+                const checked=this.selected.has(task.id);
+                this.button(row,checked?'Deselect':'Select',checked?'checkbox-checked':'checkbox',()=>{
+                    if (checked) this.selected.delete(task.id);
+                    else if (this.selected.size<100) this.selected.set(task.id,task.dueDay);
+                    this.update(true);
+                });
+            }
+            expand(row,label(Model.clean(task.title)));
+            row.add_child(label(history?task.doneDay:task.dueDay,this.muted));
+            if (history) {
+                this.detailButton(row,task);
+                if (task.pending) {
+                    row.add_child(label('Pending',this.muted));
+                    continue;
+                }
+                if (this.m.t.items.some(x=>x.parentId===task.id)) {
+                    row.add_child(label('Group',this.muted));
+                    continue;
+                }
+                if (this.dates) this.button(row,'Correct day in Lifeprint','x-office-calendar',()=>
+                    this.openDates(task,{action:'correct',month:task.doneDay.slice(0,7)+'-01'}));
+                this.button(row,'Reopen task','edit-undo',()=>this.manage('reopen',{id:task.id,doneOn:task.doneOn}));
+            }
+        }
+        if (!list.length) this.row().add_child(label('No completed tasks',this.muted));
+        if (list.length>6) {
+            const nav=this.row();
+            if (start) this.button(nav,'Previous page','go-previous',()=>show(start/6-1));
+            expand(nav,label((start/6+1)+' / '+Math.ceil(list.length/6),'text-align:center;'));
+            if (start+6<list.length) this.button(nav,'Next page','go-next',()=>show(start/6+1));
+        }
+        if (!history) {
+            const tools=this.row();
+            const n=this.selected.size;
+            if (n && Array.from(this.selected).some(([id,due])=>!list.some(t=>t.id===id && t.dueDay===due))) {
+                expand(tools,label('Tasks changed. Select again.',this.muted));
+                this.button(tools,'Reset',null,()=>{ this.selected.clear(); show(0); });
+                return;
+            }
+            this.button(tools,n?'Clear':list.length>100?'First 100':'All',null,()=>{
+                this.selected=new Map(n?[]:list.slice(0,100).map(x=>[x.id,x.dueDay]));
+                this.update(true);
+            });
+            expand(tools,label(n?n+' selected':'Select tasks',this.muted));
+            if (n) {
+                this.button(tools,'Today',null,()=>this.moveBatch(this.m.day));
+                this.button(tools,'Tomorrow',null,()=>this.moveBatch(Model.shiftDay(this.m.day,1))).set_width(86);
+                this.button(tools,'Choose day','x-office-calendar',()=>this.openDates({title:'Move '+n+' tasks'},
+                    {action:'bulk',month:this.m.day.slice(0,7)+'-01'}));
+            }
+        }
+    }
+
+    moveBatch(date) {
+        this.manage('bulk',{date,items:Array.from(this.selected,([id,expected])=>({id,expected}))});
+    }
+
     drawEditor() {
         const box = this.row('lp-task');
         const entry = new St.Entry({hint_text:'Task for today',can_focus:true,
@@ -732,17 +1096,29 @@ class LifeprintPulse extends Applet.Applet {
         this.entry = entry;
         entry.clutter_text.set_max_length(400);
         entry.set_text(this.draft || '');
+        const parse=()=>this.parseQuick?Model.parseQuick(entry.get_text(),this.m.day):
+            {title:entry.get_text().trim(),date:this.m.day,estimate:0};
+        const hint=this.parseQuick?label('',this.muted):null;
+        if (hint) {
+            expand(this.row('lp-detail'),hint);
+            const preview=()=>{
+                const {error,date,estimate,title}=parse();
+                hint.text=error || (title?date+(estimate?' · '+estimate/60000+' min':'')+' · '+title:'Try “Read tomorrow 30m”');
+            };
+            entry.clutter_text.connect('text-changed',preview);
+            preview();
+        }
         entry.clutter_text.connect('text-changed',()=>this.draft=entry.get_text());
         const submit = ()=>{
-            const title = entry.get_text().trim();
+            const {title,date,estimate}=parse();
             if (!title || this.busy || !this.live || this.draftSource!==this.source || this.draftDay!==this.m.day) return;
             this.editing=false;
             this.send(['planner','-'],this.preferred,JSON.stringify({op:'pulse',action:'add',
-                title,source:this.source,day:this.m.day}));
+                title,date,estimate,source:this.source,day:this.m.day}));
         };
         entry.clutter_text.connect('activate',()=>this.defer(submit));
         expand(box,entry);
-        this.button(box,'Add to Today','object-select',submit);
+        this.button(box,'Add task','object-select',submit);
         this.button(box,'Cancel','window-close',()=>{
             this.editing=false;
             this.draft='';
@@ -881,15 +1257,16 @@ class LifeprintPulse extends Applet.Applet {
         this.busy = true;
         this.message = '';
         this.update(true);
+        const adding=input && JSON.parse(input).action==="add";
         const finish = ok=>{
             if (this.dead) return;
             this.busy = false;
             if (!ok) {
-                if (input && this.menu.isOpen) this.editing=true;
+                if (adding && this.menu.isOpen) this.editing=true;
                 this.nextIntent=null;
                 this.message='Change failed. Refresh and check Super Productivity.';
             } else {
-                if (input) { this.editing=false; this.draft=''; }
+                if (adding) { this.editing=false; this.draft=''; }
                 this.preferred=preferred;
             }
             this.read('snapshot');
@@ -926,6 +1303,7 @@ class LifeprintPulse extends Applet.Applet {
 
     on_applet_removed_from_panel() {
         this.dead = true;
+        this.syncKeys();
         this.endDrag();
         if (this.undoTimer) Mainloop.source_remove(this.undoTimer);
         if (this.watch) Mainloop.source_remove(this.watch);

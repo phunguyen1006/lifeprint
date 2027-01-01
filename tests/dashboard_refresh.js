@@ -109,13 +109,9 @@ async function checkDashboardRefresh() {
   await until(() => !oldChip.isConnected, 'Tasks did not refresh on a tasks revision');
   check(requests.length === count + 1, 'Tasks also reloaded for an unrelated calendar change');
 
-  LP_APP.navigate('schedule');
-  await until(() => find('.js-cal-chip'), 'Missing calendar filter');
-  const schedule = requests.length;
-  click('.js-cal-chip[data-cal^="long"]');
-  check(requests.length === schedule && !find('#dashboard-load-error').hidden, 'Query exceeded server size limit');
-  click('.js-cal-chip[data-cal=c]');
-  await until(() => find('.js-cal-chip[data-cal^="long"]').ariaPressed === 'false', 'Calendar did not recover');
+  check(!find('#workspace-schedule') && !window.LP_TAB_SCHEDULE, 'Calendar report still loaded');
+  LP_APP.navigate('habits',null,{context:JSON.stringify({habit:'long'+'&'.repeat(180)})});
+  await until(() => !find('#dashboard-load-error').hidden, 'Query exceeded server size limit');
 
   LP_APP.navigate('habits');
   await until(() => document.querySelectorAll('.js-habit-chip').length === 16, 'Missing habit filters');
@@ -127,10 +123,11 @@ async function checkDashboardRefresh() {
   await until(() => find('#kpi-strip .kpi-cell'), 'Missing Heatmaps summary');
   check(last().get('details') === '0', 'Overview requested event details');
   click('[data-subview=sec-records]');
+  await until(() => find("#activity-insights strong"), "Missing insights");
   const oldSource = find('.js-global-src');
   refresh();
   await until(() => !oldSource.isConnected, 'Records did not refresh');
-  check(last().get('details') === '0', 'Records requested event details');
+  check(!last().has('details'), 'Insights need timestamped events');
   click('[data-subview=sec-sources]');
   await until(() => find('.js-src-tab'), 'Sources did not reload details from a summary');
   check(!last().has('details'), 'Sources requested a summary');

@@ -85,8 +85,6 @@ def main():
             {preset:'custom',context:'{"languages":true,"start":"2025-05-05","end":"2025-05-05"}'})"""),
         ("heatmaps", ".js-src-tab[data-src=readest][aria-pressed=true]",
          """LP_APP.navigate('heatmaps',null,{year:2025,preset:'year',context:'{"source":"readest"}'})"""),
-        ("schedule", "#load-results .report-strip", """LP_APP.navigate('schedule',null,
-            {preset:'custom',context:'{"start":"2025-05-05","end":"2025-05-11"}'})"""),
         ("tasks", ".js-proj-chip[data-proj=proj_chinese][aria-pressed=true]",
          """LP_APP.navigate('tasks',null,{context:'{"project":"proj_chinese"}'})"""),
         ("habits", "#habits-extra meter", """LP_APP.navigate('habits',null,{context:'{"habit":"demo_read"}'})"""),
@@ -137,7 +135,7 @@ def main():
                         && ('{selector}' !== '#sec-year .year-heading' ||
                             document.querySelector('#sec-year h2').textContent.startsWith(
                                 document.querySelector('#review-year').options[1].value))
-                        && ('{tab}'!=='schedule' || document.querySelector('#period-caption').textContent.includes('2025-05-05'))""",
+""",
                     checked,
                 )
             return GLib.SOURCE_CONTINUE

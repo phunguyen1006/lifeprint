@@ -94,10 +94,6 @@
       "type": "section",
       "title": "Calendar",
       "keys": [
-        "calendar-mode",
-        "show-view-year",
-        "show-view-month",
-        "show-view-week",
         "schedule-view",
         "schedule-show-weekends",
         "habits-default-view",
@@ -610,44 +606,14 @@
       "Habits": "habits"
     }
   },
-  "calendar-mode": {
-    "type": "combobox",
-    "description": "Default calendar view",
-    "tooltip": "Choose which period loads by default when Lifeprint starts.",
-    "default": "year",
-    "options": {
-      "Year": "year",
-      "Month": "month",
-      "Week": "week"
-    }
-  },
-  "show-view-year": {
-    "type": "switch",
-    "description": "Show Year view button",
-    "tooltip": "Show or hide the Year button on the desklet top bar.",
-    "default": true
-  },
-  "show-view-month": {
-    "type": "switch",
-    "description": "Show Month view button",
-    "tooltip": "Show or hide the Month button on the desklet top bar.",
-    "default": true
-  },
-  "show-view-week": {
-    "type": "switch",
-    "description": "Show Week view button",
-    "tooltip": "Show or hide the Week button on the desklet top bar.",
-    "default": true
-  },
   "schedule-view": {
     "type": "combobox",
     "description": "Default Calendar tab view",
-    "tooltip": "Choose Month, Week or Plan in Calendar.",
+    "tooltip": "Choose Month or Week in Calendar.",
     "default": "month",
     "options": {
       "Month": "month",
-      "Week": "week",
-      "Plan": "plan"
+      "Week": "week"
     }
   },
   "schedule-show-weekends": {

@@ -55,7 +55,7 @@ from .statistics import publish  # noqa: E402
 
 UI_ROOT = Path(__file__).resolve().parent / "ui"
 SAFE_LINK_DOMAINS = frozenset({"github.com", "chess.com", "www.chess.com", "lichess.org"})
-VALID_STATS_TABS = frozenset({"heatmaps", "schedule", "tasks", "habits", "review", "life", "planner"})
+VALID_STATS_TABS = frozenset({"heatmaps", "tasks", "habits", "review", "life", "planner"})
 DASHBOARD_FILTER_LIMITS = {"ids": 256, "query_bytes": 32 * 1024}
 
 
@@ -110,7 +110,7 @@ def _dashboard(db, paths, cfg, query, demo):
     payload = compute_dashboard_analytics(
         db, paths, cfg, preset=first("preset", "30d").strip(), year=int(first("year", "0")),
         start_date=first("start"), end_date=first("end"), sources=first("sources"),
-        tab=_norm_tab(first("tab")), calendars=query.get("calendar_id") or first("calendars"),
+        tab="schedule" if first("tab") == "schedule" else _norm_tab(first("tab")), calendars=query.get("calendar_id") or first("calendars"),
         projects=query.get("project_id") or first("projects"), habits=query.get("habit_id") or first("habits"),
         include_inactive_habits=first("include_inactive_habits", "0").lower() in ("1", "true", "yes"),
         demo=demo, compact=True, week=first("week"), details=first("details", "1") != "0",

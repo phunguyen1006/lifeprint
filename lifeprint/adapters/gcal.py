@@ -1,5 +1,6 @@
 """Google Calendar schedule adapter using Evolution Data Server / GNOME Online Accounts or gcalendar CLI."""
 
+import base64
 import html
 from html.parser import HTMLParser
 import json
@@ -7,7 +8,7 @@ import re
 import shutil
 import subprocess
 from datetime import date, datetime, time as dt_time, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .common import SyncError
@@ -514,6 +515,35 @@ def _load_eds_modules():
     return EDataServer, ECal, ICalGLib
 
 
+def google_event_link(calendar, uid, occurrence=None):
+    """Encode the Google event and calendar IDs, never the local EDS source ID."""
+    if not calendar or not re.fullmatch(r"[a-v0-9]+@google\.com", uid):
+        return ""
+    event = uid.split("@")[0]
+    if occurrence:
+        if isinstance(occurrence, datetime):
+            occurrence = occurrence.astimezone(timezone.utc)
+            event += occurrence.strftime("_%Y%m%dT%H%M%SZ")
+        else:
+            event += occurrence.strftime("_%Y%m%d")
+    eid = base64.urlsafe_b64encode(f"{event} {calendar}".encode()).decode().rstrip("=")
+    return "https://calendar.google.com/calendar/event?eid=" + eid
+
+
+def google_calendar_id(src, eds):
+    try:
+        ext = eds.SOURCE_EXTENSION_WEBDAV_BACKEND
+        if src.has_extension(ext):
+            dav = src.get_extension(ext)
+            if dav.dup_uri().get_host() in ("apidata.googleusercontent.com", "www.google.com", "calendar.google.com"):
+                match = re.fullmatch(r"/caldav/v2/([^/]+)/events/?", dav.get_resource_path() or "")
+                if match:
+                    return unquote(match[1])
+    except (AttributeError, TypeError):
+        pass
+    return ""
+
+
 def fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint=None):
     """Read local Evolution Data Server calendars and expanded recurrence instances."""
     EDataServer, ECal, ICalGLib = _load_eds_modules()
@@ -548,6 +578,7 @@ def fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint=None):
         except Exception:
             failed[cal_id] = source
             continue
+        google_id = google_calendar_id(src, EDataServer)
         callback_errors = []
 
         def read_instance(comp, istart, iend, *_, cal_id=cal_id, cal_name=cal_name):
@@ -575,6 +606,18 @@ def fetch_eds_schedule(zone, start_epoch, end_epoch, checkpoint=None):
                     iend.get_hour(), iend.get_minute(), iend.get_second(),
                     tzinfo=e_tz,
                 )
+            if google_id and not meta.get("htmlLink"):
+                occurrence = s_val if meta.get("recurrence") else None
+                rid = comp.get_recurrenceid() if hasattr(comp, "get_recurrenceid") else None
+                if rid and not rid.is_null_time():
+                    occurrence = date(rid.get_year(), rid.get_month(), rid.get_day())
+                    if not rid.is_date():
+                        tz = _resolve_tz(rid.get_tzid(), rid.is_utc(), zone)
+                        occurrence = datetime.combine(occurrence, dt_time(rid.get_hour(), rid.get_minute(),
+                                                                          rid.get_second()), tz)
+                link = google_event_link(google_id, uid, occurrence)
+                if link:
+                    meta["htmlLink"] = link
             rec = build_event_record(
                 cal_id, uid, summary,
                 all_day=all_day, start_dt=s_val, end_dt=e_val, zone=zone,

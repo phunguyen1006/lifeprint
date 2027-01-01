@@ -54,6 +54,7 @@ def parser():
     an.add_argument("--end", default=None)
     an.add_argument("--sources", default=None)
     an.add_argument("--tab", default="heatmaps")
+    an.add_argument("--peak-hour", action="store_true")
     an.add_argument("--dashboard", action="store_true")
     an.add_argument("--demo", action="store_true")
     sui = sub.add_parser("stats-ui")
@@ -224,9 +225,16 @@ def main(argv=None):
             daemon(db, paths)
             return
         if args.cmd == "analytics":
-            from .analytics import compute_analytics, compute_dashboard_analytics
             if db is not None:
                 db.execute("BEGIN")
+            if args.peak_hour:
+                if demo_analytics:
+                    return {"hour": None, "events": 0}
+                from .analytics_engine.sources import peak_hour
+                from .config import get_zone
+                return peak_hour(db, get_zone(cfg["timezone"]), valid_day(args.start), valid_day(args.end),
+                                 args.sources.split(",") if args.sources else SOURCES)
+            from .analytics import compute_analytics, compute_dashboard_analytics
             if args.dashboard or args.preset or args.start or args.end or args.sources:
                 return compute_dashboard_analytics(
                     db,
@@ -243,7 +251,9 @@ def main(argv=None):
             return compute_analytics(db, paths, cfg, year=args.year, demo=demo_analytics)
         if args.cmd == "planner":
             from .planner import change
-            raw = sys.stdin.read(4096) if args.request == "-" else args.request
+            raw = sys.stdin.read(65537) if args.request == "-" else args.request
+            if len(raw) > 65536:
+                raise ValueError("Planner request too large.")
             change(db, paths, cfg, json.loads(raw))
             publish(db, paths, cfg)
             return {"ok": True}

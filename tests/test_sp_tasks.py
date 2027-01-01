@@ -59,7 +59,7 @@ class _MockSpClient:
                 "dueDay": body.get("dueDay", ""),
                 "isDone": False,
                 "timeSpent": 0,
-                "timeEstimate": 0,
+                "timeEstimate": body.get("timeEstimate", 0),
                 "tagIds": [],
                 "created": 1700000000000,
                 "modified": 1700000000000,

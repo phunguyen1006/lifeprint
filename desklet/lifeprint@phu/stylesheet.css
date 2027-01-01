@@ -1128,3 +1128,6 @@
 .lp-light .lp-planner .lp-muted, .lp-light .lp-planner .lp-item-due-chip { color: #525f6a; }
 .lp-pl-item:focus { box-shadow: inset 0 0 0 1px #90b9e5; }
 .lp-light .lp-pl-item:focus { box-shadow: inset 0 0 0 1px #315f91; }
+
+/* In-place activity statistics */
+.lp-activity-number { font-size: 1.65em; font-weight: 600; }
